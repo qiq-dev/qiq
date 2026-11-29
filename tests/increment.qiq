@@ -97,6 +97,25 @@ function(): int bump = function(): int {
 };
 values[index] += bump();
 print(values, index);
+// So is the array: a value that reassigns it still changes the one it was.
+int[] items = [1, 2];
+int[] original = items;
+function(): int replace = function(): int {
+    items = [10, 20];
+    return 5;
+};
+items[0] += replace();
+print(original, items);
+// A value that runs no code (operators, elements, len, and to_double) can't
+// change the target, so the array is used as it is.
+double[] ys = [1.0, 2.0];
+double[] xs = [3.0, 4.0];
+int j = 0;
+while (j < len(ys)) {
+    ys[j] += 0.5 * xs[j] + to_double(len(xs));
+    j++;
+}
+print(ys);
 
 // Inside loops, the same statement runs every time round.
 int total = 0;

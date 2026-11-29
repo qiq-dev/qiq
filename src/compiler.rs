@@ -2884,7 +2884,13 @@ impl Parser {
     /// `value` evaluated, then the result stored. The statements that save
     /// parts go into `before`; the result is the assignment.
     fn update_target(&mut self, target: Expr, op: BinaryOp, value: Expr, at: (usize, usize), before: &mut Vec<StatementKind>) -> Result<StatementKind, String> {
-        let force = !is_pure(&value);
+        // The target's parts are worked out before the value, so a value that
+        // runs code, which could reassign them (through a closure that
+        // captured them), needs them held in hidden variables first. A value
+        // that runs none, such as `aik * b[j]`, can't change them, so `c[j] +=
+        // aik * b[j]` uses `c` itself: a hidden copy of an array or object
+        // costs a reference count increment and release each time.
+        let force = !runs_no_code(&value);
         let increments = matches!(value, Expr::One);
         let hoist = |this: &mut Self, part: Expr, before: &mut Vec<StatementKind>| -> Expr {
             let literal = matches!(part, Expr::Number(_) | Expr::Decimal(_) | Expr::Boolean(_) | Expr::Null | Expr::Text(_) | Expr::Character(_));
@@ -15437,6 +15443,38 @@ fn sprintf_arguments_required(format: &str) -> Result<usize, String> {
 /// arrays, maps, objects, or variables, so a value borrowed before it stays
 /// valid: literals, variables, and element and property reads of those (which
 /// at most throw). See emit_borrowed.
+/// Whether evaluating the expression can't run any of the program's code (a
+/// function, a method, or a closure), so it can't assign any variable:
+/// literals, variables, operators, and reading elements and properties.
+/// The conversions that never call a method are allowed too, but not
+/// to_string, which calls an object's __toString.
+fn runs_no_code(expression: &Expr) -> bool {
+    match expression {
+        Expr::Number(_)
+        | Expr::Decimal(_)
+        | Expr::Boolean(_)
+        | Expr::Null
+        | Expr::Text(_)
+        | Expr::Character(_)
+        | Expr::Variable(_)
+        | Expr::One
+        | Expr::ClassName(_)
+        | Expr::StaticProperty(..) => true,
+        Expr::Negate(operand) | Expr::BitNot(operand) | Expr::Not(operand) | Expr::ClassOf(operand) => runs_no_code(operand),
+        Expr::Binary(_, left, right)
+        | Expr::Compare(_, left, right)
+        | Expr::Logical(_, left, right)
+        | Expr::Coalesce(left, right)
+        | Expr::Index(left, right) => runs_no_code(left) && runs_no_code(right),
+        Expr::Ternary(condition, yes, no) => runs_no_code(condition) && runs_no_code(yes) && runs_no_code(no),
+        Expr::Member(object, _) => runs_no_code(object),
+        Expr::Call(name, arguments) => {
+            matches!(name.as_str(), "to_int" | "to_double" | "to_byte" | "len") && arguments.iter().all(runs_no_code)
+        }
+        _ => false,
+    }
+}
+
 fn is_pure(expression: &Expr) -> bool {
     match expression {
         Expr::Number(_) | Expr::Decimal(_) | Expr::Boolean(_) | Expr::Null | Expr::Text(_) | Expr::Character(_) | Expr::Variable(_) | Expr::One => true,
