@@ -1,0 +1,48 @@
+// Methods and properties can have keywords as names, since after -> and ::
+// (and where they're declared) a name can't mean anything else: a Reply's
+// string(), a JSON document's "default" key.
+class Value {
+    public string default = "d";
+    public int class = 7;
+    function string(): string { return "text"; }
+    function int(): int { return 42; }
+    static function new(): Value { return new Value(); }
+    function print(): void { print("printing", this->default); }
+}
+Value v = Value::new();
+print(v->string(), v->int(), v->default, v->class);
+v->print();
+Value decoded = json_decode("{\"default\": \"from json\", \"class\": 3}");
+print(decoded->default, decoded->class, json_encode(decoded));
+
+// `parent` is a keyword only in parent::member, so it can name a variable,
+// a parameter, a property, or a method.
+class Node {
+    public string name;
+    public Node parent;
+    function __construct(string name, Node parent = null) {
+        this->name = name;
+        this->parent = parent;
+    }
+    function parent(): Node { return this->parent; }
+}
+function depth(Node parent): int {
+    int n = 0;
+    Node at = parent;
+    while (at != null) {
+        n++;
+        at = at->parent();
+    }
+    return n;
+}
+Node root = new Node("root");
+Node leaf = new Node("leaf", root);
+Node parent = leaf->parent;
+print(depth(leaf), parent->name);
+
+// A statement can start with new, for a call on the new object.
+class Logger {
+    function __construct(public string name) {}
+    function start(): void { print("started", this->name); }
+}
+new Logger("main")->start();

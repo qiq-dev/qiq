@@ -125,6 +125,31 @@ enum FStringPart {
 /// with `+`, each expression converted by __interpolate (like to_string, with
 /// null as "null"), or by sprintf with its format spec, as in `{price:.2f}`.
 /// The text takes the same escapes as a string; `{{` and `}}` are braces.
+/// After `\u` in a string, f-string, or char literal: `{hex}`, one to six
+/// hex digits naming a Unicode character, as in `\u{e9}` for é. Returns the
+/// character and how many characters the braces and digits take. Not U+0000,
+/// which a qiq string can't hold (strings end at a 0 byte), nor a surrogate.
+fn unicode_escape(chars: &[char], at: usize) -> Result<(char, usize), String> {
+    const USAGE: &str = "\\u takes a character's code in hex, in braces, as in \\u{e9} for é";
+    if chars.get(at) != Some(&'{') {
+        return Err(USAGE.to_string());
+    }
+    let mut end = at + 1;
+    while chars.get(end).is_some_and(char::is_ascii_hexdigit) {
+        end += 1;
+    }
+    let digits: String = chars[at + 1..end].iter().collect();
+    if digits.is_empty() || digits.len() > 6 || chars.get(end) != Some(&'}') {
+        return Err(USAGE.to_string());
+    }
+    let code = u32::from_str_radix(&digits, 16).expect("hex digits");
+    if code == 0 {
+        return Err("\\u{0} can't be used: a qiq string can't hold a 0 character".to_string());
+    }
+    let character = char::from_u32(code).ok_or_else(|| format!("\\u{{{digits}}} isn't a Unicode character"))?;
+    Ok((character, end + 1 - at))
+}
+
 fn lex_fstring(chars: &[char], cursor: &mut usize, line: usize, column: &mut usize, tokens: &mut Vec<Token>) -> Result<(), String> {
     let start_column = *column;
     let at = |column: usize| format!("{line}:{column}");
@@ -145,11 +170,19 @@ fn lex_fstring(chars: &[char], cursor: &mut usize, line: usize, column: &mut usi
             '\n' => return Err(format!("{}: newline in string literal", at(start_column))),
             '\\' => {
                 let escaped = chars.get(*cursor + 1).copied().ok_or_else(|| format!("{}: unterminated string escape", at(start_column)))?;
+                if escaped == 'u' {
+                    let (character, length) = unicode_escape(chars, *cursor + 2).map_err(|error| format!("{}: {error}", at(*column)))?;
+                    text.push(character);
+                    *cursor += 2 + length;
+                    *column += 2 + length;
+                    continue;
+                }
                 text.push(match escaped {
                     'n' => '\n',
                     'r' => '\r',
                     't' => '\t',
                     '"' => '"',
+                    '\'' => '\'',
                     '\\' => '\\',
                     _ => return Err(format!("{}: unsupported string escape \\{escaped}", at(*column))),
                 });
@@ -436,7 +469,16 @@ fn lex(source: &str) -> Result<Vec<Token>, String> {
                 "extends" => TokenKind::Extends,
                 "interface" => TokenKind::Interface,
                 "implements" => TokenKind::Implements,
-                "parent" => TokenKind::Parent,
+                // A keyword only in parent::member (and parent(...), to say
+                // that's written parent::__construct(...)); otherwise a name,
+                // so a variable or parameter can be called parent.
+                "parent" if {
+                    let mut next = cursor;
+                    while chars.get(next).is_some_and(|c| *c == ' ' || *c == '\t') {
+                        next += 1;
+                    }
+                    matches!(chars.get(next), Some(':' | '('))
+                } => TokenKind::Parent,
                 "int" => TokenKind::Int,
                 "double" => TokenKind::Double,
                 "bool" => TokenKind::Bool,
@@ -520,6 +562,13 @@ fn lex(source: &str) -> Result<Vec<Token>, String> {
                 cursor += 1;
                 column += 1;
                 match escaped {
+                    'u' => {
+                        let (character, length) = unicode_escape(&chars, cursor)
+                            .map_err(|error| format!("{token_line}:{token_column}: {error}"))?;
+                        cursor += length;
+                        column += length;
+                        character
+                    }
                     'n' => '\n',
                     'r' => '\r',
                     't' => '\t',
@@ -569,11 +618,20 @@ fn lex(source: &str) -> Result<Vec<Token>, String> {
                         })?;
                         cursor += 1;
                         column += 1;
+                        if escaped == 'u' {
+                            let (character, length) = unicode_escape(&chars, cursor)
+                                .map_err(|error| format!("{token_line}:{token_column}: {error}"))?;
+                            value.push(character);
+                            cursor += length;
+                            column += length;
+                            continue;
+                        }
                         value.push(match escaped {
                             'n' => '\n',
                             'r' => '\r',
                             't' => '\t',
                             '"' => '"',
+                            '\'' => '\'',
                             '\\' => '\\',
                             _ => {
                                 return Err(format!(
@@ -872,6 +930,54 @@ impl Generics {
 }
 
 /// The element types of `value_type` when it's a tuple type, `(int, string)`.
+/// The word a keyword token is written as, or None for another token.
+fn keyword_text(kind: &TokenKind) -> Option<&'static str> {
+    Some(match kind {
+        TokenKind::Function => "function",
+        TokenKind::Return => "return",
+        TokenKind::Try => "try",
+        TokenKind::Catch => "catch",
+        TokenKind::Finally => "finally",
+        TokenKind::Throw => "throw",
+        TokenKind::If => "if",
+        TokenKind::Else => "else",
+        TokenKind::New => "new",
+        TokenKind::Map => "map",
+        TokenKind::Foreach => "foreach",
+        TokenKind::While => "while",
+        TokenKind::Switch => "switch",
+        TokenKind::Case => "case",
+        TokenKind::Default => "default",
+        TokenKind::As => "as",
+        TokenKind::Break => "break",
+        TokenKind::Continue => "continue",
+        TokenKind::Class => "class",
+        TokenKind::Abstract => "abstract",
+        TokenKind::Final => "final",
+        TokenKind::Static => "static",
+        TokenKind::Public => "public",
+        TokenKind::Private => "private",
+        TokenKind::Protected => "protected",
+        TokenKind::Extends => "extends",
+        TokenKind::Interface => "interface",
+        TokenKind::Implements => "implements",
+        TokenKind::Parent => "parent",
+        TokenKind::Int => "int",
+        TokenKind::Double => "double",
+        TokenKind::Bool => "bool",
+        TokenKind::String => "string",
+        TokenKind::CharType => "char",
+        TokenKind::ByteType => "byte",
+        TokenKind::Void => "void",
+        TokenKind::Print => "print",
+        TokenKind::PrintLine => "println",
+        TokenKind::Boolean(true) => "true",
+        TokenKind::Boolean(false) => "false",
+        TokenKind::NullLiteral => "null",
+        _ => return None,
+    })
+}
+
 fn tuple_elements(value_type: ValueType, classes: &[ClassDef], generics: &Generics) -> Option<Vec<ValueType>> {
     match value_type {
         ValueType::Class(class_id) => match &classes.get(class_id as usize)?.instance_of {
@@ -2454,7 +2560,7 @@ impl Parser {
                 if value_type == ValueType::Void {
                     return Err(self.error("class properties cannot have type void"));
                 }
-                let property_name = self.expect_identifier("expected property name")?;
+                let property_name = self.expect_member_name("expected property name")?;
                 if properties.iter().any(|property: &Property| property.name == property_name)
                     || static_properties.iter().any(|property: &StaticProperty| property.name == property_name)
                     || (is_static_method && constants.iter().any(|constant| constant.name == property_name))
@@ -3075,7 +3181,8 @@ impl Parser {
                 }
                 Err(self.error(&format!("type '{type_name}' is not declared or imported{}", stdlib_hint(type_name))))
             }
-            TokenKind::Identifier(_) | TokenKind::Parent | TokenKind::Static | TokenKind::LeftParen => {
+            // `new Logger()->start();`, as well as calls, assignments, ...
+            TokenKind::Identifier(_) | TokenKind::Parent | TokenKind::Static | TokenKind::LeftParen | TokenKind::New => {
                 let at = (self.current().line, self.current().column);
                 let expression = self.parse_expression()?;
                 if matches!(expression, Expr::Nullsafe(..))
@@ -4739,10 +4846,13 @@ impl Parser {
     /// A property or method name, where `map` is a name rather than the
     /// start of a map type: after `->`, `?->`, or `::`, and in a class's
     /// `function map(...)`.
+    /// A method's or property's name, after `->`, `?->`, or `::`, or in its
+    /// declaration: any name, keywords included, since it can't be mistaken
+    /// for anything else there: `reply->string()`, `config->default`.
     fn expect_member_name(&mut self, message: &str) -> Result<String, String> {
-        if matches!(self.current().kind, TokenKind::Map) {
+        if let Some(word) = keyword_text(&self.current().kind) {
             self.advance();
-            return Ok("map".to_string());
+            return Ok(word.to_string());
         }
         self.expect_identifier(message)
     }
@@ -17203,6 +17313,14 @@ mod tests {
         assert!(error(r#"string s = f"{1:,d}";"#).starts_with("1:14: invalid format spec ',d' in an f-string"));
         assert!(error(r#"string s = f"{1:%d}";"#).starts_with("1:14: invalid format spec '%d'"));
         assert_eq!(error(r#"string s = f"\q";"#), "1:14: unsupported string escape \\q");
+        // \u{...} in each kind of literal, and its errors.
+        assert!(compile_source(r#"string a = "\u{e9}"; string b = f"\u{1F600}"; char c = '\u{41}';"#).is_ok());
+        assert_eq!(error(r#"string s = "\u{110000}";"#), "1:12: \\u{110000} isn't a Unicode character");
+        assert_eq!(error(r#"string s = "\u{d800}";"#), "1:12: \\u{d800} isn't a Unicode character");
+        assert_eq!(error(r#"string s = "\u{0}";"#), "1:12: \\u{0} can't be used: a qiq string can't hold a 0 character");
+        assert_eq!(error(r#"string s = "\u41";"#), "1:12: \\u takes a character's code in hex, in braces, as in \\u{e9} for é");
+        assert_eq!(error(r#"char c = '\u{1234567}';"#), "1:10: \\u takes a character's code in hex, in braces, as in \\u{e9} for é");
+        assert_eq!(error(r#"string s = f"\u{}";"#), "1:14: \\u takes a character's code in hex, in braces, as in \\u{e9} for é");
         // Errors inside the expression point into it.
         assert_eq!(error(r#"int a = 1; string s = f"x {a @ 2}";"#), "1:30: unexpected character '@'");
         assert!(error(r#"string s = f"{[1, 2]}";"#).contains("an f-string can't include a value of type int[]"));
