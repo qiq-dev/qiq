@@ -20,6 +20,9 @@
 #include "qiq_runtime.h"
 
 extern const char *const qiq_class_json[];
+// Per class, the function that sets its property defaults in a new object,
+// or NULL when it has none; defined by the compiler.
+extern void (*const qiq_class_defaults[])(void *object);
 // DateTime's formatter (time.c), or NULL when the program has no DateTimes;
 // defined by the compiler.
 extern char *(*const qiq_json_datetime_format)(const char *format, int64_t micros, const char *zone);
@@ -1060,6 +1063,9 @@ static bool qiq_decode_object(QiqDecoder *decoder, const char *descriptor, uint6
     } else {
         class_id = strtol(descriptor + 1, NULL, 10);
         container = qiq_object_new(qiq_class_fields(class_id, NULL, NULL), class_id);
+        // The properties' defaults, as `new` sets them; the JSON's values
+        // replace them (releasing them), and the others keep them.
+        if (qiq_class_defaults[class_id] != NULL) qiq_class_defaults[class_id](container);
     }
     decoder->cursor++;  // '{'
     qiq_skip_space(decoder);

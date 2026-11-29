@@ -1450,7 +1450,7 @@ JSON = {
             "description": """<p>Parses <code>text</code> and builds a value of the type the result is used as, checking that the JSON matches it:</p>
 <ul>
 <li>The type comes from where the call is used: <code>User user = json_decode(text);</code>, an assignment, a property, an argument, or a return value. Without one, such as in <code>print(json_decode(text))</code>, it's a compile error.</li>
-<li>For a class, the JSON object's keys are matched to public properties by name. Keys the class doesn't have are ignored, and properties the JSON doesn't mention keep their default (zero, <code>false</code>, or <code>null</code>). The constructor isn't called. The class, and every class reachable through its public properties, must be concrete, which the compiler checks.</li>
+<li>For a class, the JSON object's keys are matched to public properties by name. Keys the class doesn't have are ignored, and properties the JSON doesn't mention keep the default their class declares, as with <code>new</code> (<code>public int port = 80;</code> stays 80), or zero, <code>false</code>, or <code>null</code> for one without a default. The constructor isn't called. The class, and every class reachable through its public properties, must be concrete, which the compiler checks.</li>
 <li><code>null</code> is accepted wherever a string, char, array, map, or object is expected. If a key appears twice, the last value wins.</li>
 </ul>""",
             "return_description": "The decoded value.",

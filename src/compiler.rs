@@ -13108,6 +13108,25 @@ impl Emitter {
             json.len(),
             json.join(", ")
         ));
+        // Each class's defaults function, or null when it has no property
+        // defaults: json_decode builds objects without
+        // their constructors, but with their defaults, as `new` does, so a
+        // property the JSON doesn't mention keeps the default its class gives.
+        let defaults: Vec<String> = (0..self.classes.len())
+            .map(|class_id| {
+                let class = &self.classes[class_id];
+                if !class.is_interface && self.has_property_defaults(class_id as u32) {
+                    format!("ptr @qiq_defaults.{}", class.symbol)
+                } else {
+                    "ptr null".to_string()
+                }
+            })
+            .collect();
+        ir.push_str(&format!(
+            "@qiq_class_defaults = unnamed_addr constant [{} x ptr] [{}], align 8\n",
+            defaults.len(),
+            defaults.join(", ")
+        ));
         ir
     }
 

@@ -1,0 +1,7 @@
+a.example 80 true 0.5 ["web"] {"cpu" => 2} Low 3
+base 1 true 0
+8080 false [] true High null 2
+c 80 ["web"]
+["web", "changed"] ["web"]
+["two"]
+60000
