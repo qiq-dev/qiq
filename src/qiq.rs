@@ -164,6 +164,23 @@ fn build_ir(ir: &str, output: &Path, emit_llvm: Option<&Path>, cpu: &Cpu) -> Res
     link(&work.0, &object, output)
 }
 
+/// How much code LLVM inlines: less than -O2's 225. Hot/cold splitting
+/// makes functions look small (their exception paths are elsewhere), so at
+/// 225 LLVM inlined much more than before, making executables 5 to 30%
+/// larger; at 100 they're within a few percent of what they were, and as
+/// fast. Small functions, such as a helper that checks lengths and throws,
+/// are still inlined.
+const INLINE_THRESHOLD: i32 = 100;
+
+/// The optimizer's options: the inlining threshold, and merging functions
+/// that compile to the same code (as copies of generic code often do).
+fn pass_options() -> PassBuilderOptions {
+    let options = PassBuilderOptions::create();
+    options.set_merge_functions(true);
+    unsafe { llvm_sys::transforms::pass_builder::LLVMPassBuilderOptionsSetInlinerThreshold(options.as_mut_ptr(), INLINE_THRESHOLD) };
+    options
+}
+
 /// Optimizes the program's IR, with the runtime linked in, into an object file.
 fn emit_object(ir: &str, object: &Path, cpu: &Cpu) -> Result<(), String> {
     Target::initialize_x86(&InitializationConfig::default());
@@ -239,8 +256,16 @@ fn emit_object(ir: &str, object: &Path, cpu: &Cpu) -> Result<(), String> {
         // functions of its own, so that what's left inlines well. It runs
         // after SROA, so that locals are values rather than stack slots the
         // moved code would need the address of.
-        .run_passes("function(sroa,early-cse,simplifycfg),hotcoldsplit,default<O2>", &machine, PassBuilderOptions::create())
+        .run_passes("function(sroa,early-cse,simplifycfg),hotcoldsplit,default<O2>", &machine, pass_options())
         .map_err(|error| internal("optimizing", error.to_string()))?;
+    // Hot/cold splitting's functions (`f.cold.1`) are private: left out of
+    // the symbol table, where hundreds of them would add tens of kilobytes,
+    // while the program's own functions keep their names for profilers.
+    for function in module.get_functions() {
+        if function.count_basic_blocks() > 0 && function.get_name().to_bytes().windows(6).any(|part| part == b".cold.") {
+            function.set_linkage(Linkage::Private);
+        }
+    }
     machine
         .write_to_file(&module, FileType::Object, object)
         .map_err(|error| format!("could not write {}: {error}", object.display()))
