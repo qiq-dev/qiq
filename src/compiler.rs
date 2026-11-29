@@ -5063,6 +5063,21 @@ const CONVERSION_FUNCTIONS: [&str; 36] = [
 /// through this pointer.
 const ARRAY_DATA_OFFSET: usize = 8;
 
+/// Type-based alias analysis tags for arrays (defined by TBAA_DEFINITIONS at
+/// the end of the module). An array's header (its length and data pointer)
+/// and its elements are different memory, so a store to an element can't
+/// change the header: with these, LLVM can keep the length and data pointer
+/// in registers across a loop that writes elements, which lets it remove
+/// bounds checks it can prove and vectorize the loop. Accesses without a tag
+/// (the runtime's, and the compiler's other ones) may alias anything, so
+/// only accesses that are certainly to a header or an element are tagged.
+const TBAA_ARRAY_HEADER: &str = "!tbaa !9001";
+const TBAA_ARRAY_ELEMENT: &str = "!tbaa !9002";
+const TBAA_DEFINITIONS: &str = "\n!9000 = !{!\"qiq\"}\n!9003 = !{!\"array header\", !9000, i64 0}\n!9004 = !{!\"array element\", !9000, i64 0}\n!9001 = !{!9003, !9003, i64 0}\n!9002 = !{!9004, !9004, i64 0}\n";
+/// A check's failing branch: rarely taken.
+const UNLIKELY_TRUE: &str = "!prof !{!\"branch_weights\", i32 1, i32 1048575}";
+const LIKELY_TRUE: &str = "!prof !{!\"branch_weights\", i32 1048575, i32 1}";
+
 /// Every object starts with one i64 slot holding its class id, used for dynamic dispatch.
 const OBJECT_HEADER_FIELDS: usize = 1;
 /// QIQ_KIND_STRING in the runtime's QiqHeader.
@@ -5401,7 +5416,7 @@ impl Emitter {
             ir.push_str(&self.emit_dispatch_table(*owner, method_name, Some(supplied)));
         }
         ir.push_str(
-            "\ndeclare i32 @printf(ptr, ...)\ndeclare i32 @strcmp(ptr, ptr)\ndeclare ptr @calloc(i64, i64)\ndeclare ptr @qiq_map_new(i32, i32)\ndeclare void @qiq_retain(ptr)\ndeclare void @qiq_release(ptr)\ndeclare ptr @qiq_object_new(i64, i64)\ndeclare void @qiq_map_set(ptr, i64, i64)\ndeclare i64 @qiq_map_get(ptr, i64)\ndeclare i64 @qiq_map_iteration_end(ptr)\ndeclare i64 @qiq_map_version(ptr)\ndeclare zeroext i1 @qiq_map_entry_live(ptr, i64, i64)\ndeclare zeroext i1 @qiq_map_find(ptr, i64, ptr)\ndeclare zeroext i1 @qiq_map_has(ptr, i64)\ndeclare void @qiq_map_remove(ptr, i64)\ndeclare ptr @qiq_map_keys(ptr, i64, i32)\ndeclare ptr @qiq_map_values(ptr, i64, i32)\ndeclare zeroext i1 @qiq_map_contains_value(ptr, i64, ptr)\ndeclare zeroext i1 @qiq_values_equal(ptr, ptr, ptr)\ndeclare zeroext i1 @qiq_nullable_equals(ptr, ptr, i64)\ndeclare i64 @qiq_map_key_at(ptr, i64)\ndeclare i64 @qiq_map_value_at(ptr, i64)\ndeclare ptr @qiq_map_merge(ptr, ptr)\ndeclare ptr @qiq_array_sort(ptr, i64, i32, i32, i1 zeroext)\ndeclare ptr @qiq_array_usort(ptr, i64, i32, ptr, ptr)\ndeclare i64 @qiq_array_index_of(ptr, i64, ptr, i64)\ndeclare ptr @qiq_array_slice(ptr, i64, i32, i64, i64, i1 zeroext)\ndeclare ptr @qiq_array_reverse(ptr, i64, i32)\ndeclare ptr @qiq_array_unique(ptr, i64, i32, ptr)\ndeclare i64 @qiq_array_sum_int(ptr)\ndeclare double @qiq_array_sum_double(ptr)\ndeclare i64 @qiq_array_sum_nullable_int(ptr)\ndeclare double @qiq_array_sum_nullable_double(ptr)\ndeclare ptr @qiq_map_filter_keys(ptr, ptr, i1 zeroext)\ndeclare ptr @qiq_map_filter_entries(ptr, ptr, ptr, i1 zeroext)\ndeclare ptr @qiq_map_flip(ptr, i32, i32)\ndeclare i64 @qiq_string_len(ptr)\ndeclare ptr @qiq_sprintf(ptr, ptr, ptr, i64)\ndeclare void @qiq_bind_values(ptr, ptr, i64)\ndeclare ptr @qiq_json_encode(ptr, i64, i1 zeroext)\ndeclare i64 @qiq_json_decode(ptr, ptr)\ndeclare i64 @qiq_csv_decode(ptr, ptr, ptr)\ndeclare ptr @qiq_csv_encode(ptr, ptr, ptr, ptr)\ndeclare i32 @qiq_string_equality(ptr, ptr)\ndeclare i32 @qiq_string_compare(ptr, ptr)\ndeclare ptr @qiq_string_char_at(ptr, i64)\ndeclare ptr @qiq_string_concat(ptr, ptr)\ndeclare i64 @qiq_int_divide(i64, i64)\ndeclare i64 @qiq_int_modulo(i64, i64)\ndeclare i64 @qiq_int_power(i64, i64)\ndeclare i64 @qiq_int_power_unchecked(i64, i64)\ndeclare i64 @qiq_int_shift_left(i64, i64)\ndeclare i64 @qiq_int_shift_right(i64, i64)\ndeclare double @llvm.pow.f64(double, double)\ndeclare double @llvm.fabs.f64(double)\ndeclare i64 @qiq_math_min_int(ptr)\ndeclare i64 @qiq_math_max_int(ptr)\ndeclare double @qiq_math_min_double(ptr)\ndeclare double @qiq_math_max_double(ptr)\ndeclare i64 @qiq_math_clamp_int(i64, i64, i64)\ndeclare double @qiq_math_clamp_double(double, double, double)\ndeclare void @qiq_uncaught(ptr, ptr, ptr, i64, ptr)\ndeclare void @qiq_fibers_finish()\ndeclare ptr @qiq_array_new(i64, i64, i32)\ndeclare void @qiq_set_arguments(i32, ptr)\ndeclare void @qiq_check_callable(ptr)\ndeclare void @qiq_array_push(ptr, i64, i64)\ndeclare i64 @qiq_range_plan(i64, i64, i64, i1 zeroext, ptr)\ndeclare ptr @qiq_range_int(i64, i64, i64, i1 zeroext)\ndeclare ptr @qiq_range_count(i64)\ndeclare ptr @qiq_range_double(double, double, double, i1 zeroext)\ndeclare ptr @qiq_range_char(ptr, ptr, i64, i1 zeroext)\ndeclare i64 @qiq_array_pop(ptr, i64)\ndeclare i64 @qiq_array_shift(ptr, i64)\ndeclare void @qiq_array_insert(ptr, i64, i64, i64)\ndeclare ptr @qiq_array_splice(ptr, i64, i64, i64, i1 zeroext, ptr)\ndeclare ptr @qiq_array_with_tail(i64, ptr, i64, i32)\ndeclare i64 @qiq_array_length(ptr)\ndeclare i64 @qiq_len_string(ptr)\ndeclare i64 @qiq_len_array(ptr)\ndeclare i64 @qiq_len_map(ptr)\ndeclare void @qiq_array_check_index(ptr, i64)\ndeclare void @qiq_print_value(ptr, i64)\ndeclare ptr @qiq_describe_value(ptr, i64)\ndeclare void @qiq_print_space()\ndeclare void @qiq_print_newline()\ndeclare i64 @qiq_double_to_int(double)\ndeclare zeroext i8 @qiq_int_to_byte(i64)\ndeclare i64 @qiq_string_to_int(ptr)\ndeclare double @qiq_string_to_double(ptr)\ndeclare ptr @qiq_int_to_string(i64)\ndeclare ptr @qiq_double_to_string(double)\n",
+            "\ndeclare i32 @printf(ptr, ...)\ndeclare i32 @strcmp(ptr, ptr)\ndeclare ptr @calloc(i64, i64)\ndeclare ptr @qiq_map_new(i32, i32)\ndeclare void @qiq_retain(ptr)\ndeclare void @qiq_release(ptr)\ndeclare ptr @qiq_object_new(i64, i64)\ndeclare void @qiq_map_set(ptr, i64, i64)\ndeclare i64 @qiq_map_get(ptr, i64)\ndeclare i64 @qiq_map_iteration_end(ptr)\ndeclare i64 @qiq_map_version(ptr)\ndeclare zeroext i1 @qiq_map_entry_live(ptr, i64, i64)\ndeclare zeroext i1 @qiq_map_find(ptr, i64, ptr)\ndeclare zeroext i1 @qiq_map_has(ptr, i64)\ndeclare void @qiq_map_remove(ptr, i64)\ndeclare ptr @qiq_map_keys(ptr, i64, i32)\ndeclare ptr @qiq_map_values(ptr, i64, i32)\ndeclare zeroext i1 @qiq_map_contains_value(ptr, i64, ptr)\ndeclare zeroext i1 @qiq_values_equal(ptr, ptr, ptr)\ndeclare zeroext i1 @qiq_nullable_equals(ptr, ptr, i64)\ndeclare i64 @qiq_map_key_at(ptr, i64)\ndeclare i64 @qiq_map_value_at(ptr, i64)\ndeclare ptr @qiq_map_merge(ptr, ptr)\ndeclare ptr @qiq_array_sort(ptr, i64, i32, i32, i1 zeroext)\ndeclare ptr @qiq_array_usort(ptr, i64, i32, ptr, ptr)\ndeclare i64 @qiq_array_index_of(ptr, i64, ptr, i64)\ndeclare ptr @qiq_array_slice(ptr, i64, i32, i64, i64, i1 zeroext)\ndeclare ptr @qiq_array_reverse(ptr, i64, i32)\ndeclare ptr @qiq_array_unique(ptr, i64, i32, ptr)\ndeclare i64 @qiq_array_sum_int(ptr)\ndeclare double @qiq_array_sum_double(ptr)\ndeclare i64 @qiq_array_sum_nullable_int(ptr)\ndeclare double @qiq_array_sum_nullable_double(ptr)\ndeclare ptr @qiq_map_filter_keys(ptr, ptr, i1 zeroext)\ndeclare ptr @qiq_map_filter_entries(ptr, ptr, ptr, i1 zeroext)\ndeclare ptr @qiq_map_flip(ptr, i32, i32)\ndeclare i64 @qiq_string_len(ptr)\ndeclare ptr @qiq_sprintf(ptr, ptr, ptr, i64)\ndeclare void @qiq_bind_values(ptr, ptr, i64)\ndeclare ptr @qiq_json_encode(ptr, i64, i1 zeroext)\ndeclare i64 @qiq_json_decode(ptr, ptr)\ndeclare i64 @qiq_csv_decode(ptr, ptr, ptr)\ndeclare ptr @qiq_csv_encode(ptr, ptr, ptr, ptr)\ndeclare i32 @qiq_string_equality(ptr, ptr)\ndeclare i32 @qiq_string_compare(ptr, ptr)\ndeclare ptr @qiq_string_char_at(ptr, i64)\ndeclare ptr @qiq_string_concat(ptr, ptr)\ndeclare i64 @qiq_int_divide(i64, i64)\ndeclare i64 @qiq_int_modulo(i64, i64)\ndeclare i64 @qiq_int_power(i64, i64)\ndeclare i64 @qiq_int_power_unchecked(i64, i64)\ndeclare i64 @qiq_int_shift_left(i64, i64)\ndeclare i64 @qiq_int_shift_right(i64, i64)\ndeclare double @llvm.pow.f64(double, double)\ndeclare double @llvm.fabs.f64(double)\ndeclare void @llvm.assume(i1)\ndeclare i64 @qiq_math_min_int(ptr)\ndeclare i64 @qiq_math_max_int(ptr)\ndeclare double @qiq_math_min_double(ptr)\ndeclare double @qiq_math_max_double(ptr)\ndeclare i64 @qiq_math_clamp_int(i64, i64, i64)\ndeclare double @qiq_math_clamp_double(double, double, double)\ndeclare void @qiq_uncaught(ptr, ptr, ptr, i64, ptr)\ndeclare void @qiq_fibers_finish()\ndeclare ptr @qiq_array_new(i64, i64, i32)\ndeclare void @qiq_set_arguments(i32, ptr)\ndeclare void @qiq_check_callable(ptr)\ndeclare void @qiq_array_push(ptr, i64, i64)\ndeclare i64 @qiq_range_plan(i64, i64, i64, i1 zeroext, ptr)\ndeclare ptr @qiq_range_int(i64, i64, i64, i1 zeroext)\ndeclare ptr @qiq_range_count(i64)\ndeclare ptr @qiq_range_double(double, double, double, i1 zeroext)\ndeclare ptr @qiq_range_char(ptr, ptr, i64, i1 zeroext)\ndeclare i64 @qiq_array_pop(ptr, i64)\ndeclare i64 @qiq_array_shift(ptr, i64)\ndeclare void @qiq_array_insert(ptr, i64, i64, i64)\ndeclare ptr @qiq_array_splice(ptr, i64, i64, i64, i1 zeroext, ptr)\ndeclare ptr @qiq_array_with_tail(i64, ptr, i64, i32)\ndeclare i64 @qiq_array_length(ptr)\ndeclare i64 @qiq_len_string(ptr)\ndeclare i64 @qiq_len_array(ptr)\ndeclare i64 @qiq_len_map(ptr)\ndeclare void @qiq_array_check_index(ptr, i64)\ndeclare void @qiq_print_value(ptr, i64)\ndeclare ptr @qiq_describe_value(ptr, i64)\ndeclare void @qiq_print_space()\ndeclare void @qiq_print_newline()\ndeclare i64 @qiq_double_to_int(double)\ndeclare zeroext i8 @qiq_int_to_byte(i64)\ndeclare i64 @qiq_string_to_int(ptr)\ndeclare double @qiq_string_to_double(ptr)\ndeclare ptr @qiq_int_to_string(i64)\ndeclare ptr @qiq_double_to_string(double)\n",
         );
         ir.push_str(&extern_declarations);
         ir.push('\n');
@@ -5455,6 +5470,7 @@ impl Emitter {
         } else {
             ir.push_str("@qiq_json_datetime_format = constant ptr null\n");
         }
+        ir.push_str(TBAA_DEFINITIONS);
         Ok(ir)
     }
 
@@ -5839,7 +5855,7 @@ impl Emitter {
                             self.store_owned(&address, &operand, &mut body);
                         } else {
                             body.push_str(&format!(
-                                "  store {} {}, ptr {address}, align {}\n",
+                                "  store {} {}, ptr {address}, align {}, {TBAA_ARRAY_ELEMENT}\n",
                                 element_type.llvm(),
                                 value.operand,
                                 element_type.alignment()
@@ -6751,7 +6767,7 @@ impl Emitter {
                     // current length is checked before each element, as in Python.
                     let (length_now, bound) = if iterator_kind == 0 {
                         (
-                            format!("  %foreach.length{label_id} = load i64, ptr {}, align 8\n", collection.operand),
+                            format!("  %foreach.length{label_id} = load i64, ptr {}, align 8, {TBAA_ARRAY_HEADER}\n", collection.operand),
                             format!("%foreach.length{label_id}"),
                         )
                     } else {
@@ -6809,13 +6825,13 @@ impl Emitter {
                             let data = self.new_register();
                             let address = self.new_register();
                             body.push_str(&format!(
-                                "  {data}.at = getelementptr inbounds i8, ptr {}, i64 {ARRAY_DATA_OFFSET}\n  {data} = load ptr, ptr {data}.at, align 8\n  {address} = getelementptr inbounds {}, ptr {data}, i64 {index_at_body}\n",
+                                "  {data}.at = getelementptr inbounds i8, ptr {}, i64 {ARRAY_DATA_OFFSET}\n  {data} = load ptr, ptr {data}.at, align 8, {TBAA_ARRAY_HEADER}\n  {address} = getelementptr inbounds {}, ptr {data}, i64 {index_at_body}\n",
                                 collection.operand,
                                 element_type.llvm()
                             ));
                             let loaded = self.new_register();
                             body.push_str(&format!(
-                                "  {loaded} = load {}, ptr {address}, align {}\n",
+                                "  {loaded} = load {}, ptr {address}, align {}, {TBAA_ARRAY_ELEMENT}\n",
                                 element_type.llvm(), element_type.alignment()
                             ));
                             self.hold(
@@ -12004,6 +12020,21 @@ impl Emitter {
     /// `len(value)`: characters in a string, elements in an array, or entries
     /// in a map. A null value throws RuntimeException.
     fn emit_len(&mut self, value: Value, body: &mut String) -> Result<Value, String> {
+        if let ValueType::Array(_) = value.value_type {
+            // Inline, as the length the bounds checks load: LLVM sees they're
+            // the same value, so in `while (i < len(xs))` it can drop the
+            // check of `xs[i]`. A null array calls the runtime, which throws.
+            let id = self.next_label;
+            self.next_label += 1;
+            let operand = &value.operand;
+            body.push_str(&format!(
+                "  %len.null{id} = icmp eq ptr {operand}, null\n  br i1 %len.null{id}, label %len.slow{id}, label %len.fast{id}, {UNLIKELY_TRUE}\nlen.slow{id}:\n  call i64 @qiq_len_array(ptr {operand})\n"
+            ));
+            self.emit_exception_check(body);
+            let register = self.new_register();
+            body.push_str(&format!("  unreachable\nlen.fast{id}:\n  {register} = load i64, ptr {operand}, align 8, {TBAA_ARRAY_HEADER}\n"));
+            return Ok(Value { value_type: ValueType::Int, operand: register, slot: None });
+        }
         let function = match value.value_type {
             ValueType::String => "qiq_len_string",
             ValueType::Array(_) => "qiq_len_array",
@@ -12488,14 +12519,17 @@ impl Emitter {
         self.next_label += 1;
         let operand = &array.operand;
         body.push_str(&format!(
-            "  %chk.null{id} = icmp eq ptr {operand}, null\n  br i1 %chk.null{id}, label %chk.slow{id}, label %chk.length{id}\nchk.length{id}:\n  %chk.l{id} = load i64, ptr {operand}, align 8\n  %chk.in{id} = icmp ult i64 {index}, %chk.l{id}\n  br i1 %chk.in{id}, label %chk.fast{id}, label %chk.slow{id}\nchk.slow{id}:\n  call void @qiq_array_check_index(ptr {operand}, i64 {index})\n"
+            "  %chk.null{id} = icmp eq ptr {operand}, null\n  br i1 %chk.null{id}, label %chk.slow{id}, label %chk.length{id}, {UNLIKELY_TRUE}\nchk.length{id}:\n  %chk.l{id} = load i64, ptr {operand}, align 8, {TBAA_ARRAY_HEADER}\n  %chk.in{id} = icmp ult i64 {index}, %chk.l{id}\n  br i1 %chk.in{id}, label %chk.fast{id}, label %chk.slow{id}, {LIKELY_TRUE}\nchk.slow{id}:\n  call void @qiq_array_check_index(ptr {operand}, i64 {index})\n"
         ));
+        // The runtime only gets here for a null array or an index out of
+        // range, and then always throws: telling LLVM so keeps the call out
+        // of the loop the access is in, so the loop can be vectorized.
         self.emit_exception_check(body);
-        body.push_str(&format!("  br label %chk.fast{id}\nchk.fast{id}:\n"));
+        body.push_str(&format!("  unreachable\nchk.fast{id}:\n"));
         let data = self.new_register();
         let address = self.new_register();
         body.push_str(&format!(
-            "  {data}.at = getelementptr inbounds i8, ptr {}, i64 {ARRAY_DATA_OFFSET}\n  {data} = load ptr, ptr {data}.at, align 8\n  {address} = getelementptr inbounds {}, ptr {data}, i64 {index}\n",
+            "  {data}.at = getelementptr inbounds i8, ptr {}, i64 {ARRAY_DATA_OFFSET}\n  {data} = load ptr, ptr {data}.at, align 8, {TBAA_ARRAY_HEADER}\n  {address} = getelementptr inbounds {}, ptr {data}, i64 {index}\n",
             array.operand,
             element_type.llvm()
         ));
@@ -13144,6 +13178,15 @@ impl Emitter {
 
     /// The `unwind` block of a function: an exception is pending, so return a
     /// placeholder and let the caller's check propagate it.
+    ///
+    /// It tells LLVM that an exception is pending here (an assume, which
+    /// costs nothing when the program runs). Once LLVM inlines the function,
+    /// the caller's check after the call reads the same value, so LLVM knows
+    /// the exception is pending there too: a throwing path,
+    /// such as a helper's `if (len(a) != len(b)) throw ...`, then goes
+    /// straight to the caller's handler rather than joining the normal path,
+    /// and what the normal path checked (that the lengths are equal) stays
+    /// known after the call, where it can remove bounds checks.
     fn unwind_block(return_type: ValueType) -> String {
         let ret = match return_type {
             ValueType::Void => "ret void".to_string(),
@@ -13153,7 +13196,9 @@ impl Emitter {
             ValueType::Byte => "ret i8 0".to_string(),
             other => format!("ret {} null", other.llvm()),
         };
-        format!("unwind:\n  {ret}\n")
+        format!(
+            "unwind:\n  %unwind.pending = load ptr, ptr @qiq_pending_exception, align 8\n  %unwind.thrown = icmp ne ptr %unwind.pending, null\n  call void @llvm.assume(i1 %unwind.thrown)\n  {ret}\n"
+        )
     }
 
     /// Prefixes an error with the path of the module it occurred in.
@@ -13541,7 +13586,7 @@ impl Emitter {
                     let address = self.emit_element_address(&array, element_type, &index.operand, body);
                     let loaded = self.new_register();
                     body.push_str(&format!(
-                        "  {loaded} = load {}, ptr {address}, align {}\n",
+                        "  {loaded} = load {}, ptr {address}, align {}, {TBAA_ARRAY_ELEMENT}\n",
                         element_type.llvm(),
                         element_type.alignment()
                     ));
@@ -14463,6 +14508,15 @@ impl Emitter {
                 ));
                 // A negative size throws InvalidArgumentException.
                 self.emit_exception_check(body);
+                // Otherwise its length is the size, which LLVM can't see
+                // through the call. Knowing it, a loop to `len(z)` over a
+                // `new double[len(x)]` needs no checks of `x[i]` either.
+                let length = self.new_register();
+                let same = self.new_register();
+                body.push_str(&format!(
+                    "  {length} = load i64, ptr {array}, align 8, {TBAA_ARRAY_HEADER}\n  {same} = icmp eq i64 {length}, {}\n  call void @llvm.assume(i1 {same})\n",
+                    size.operand
+                ));
                 let array_type = self.array_of(*element_type);
                 Ok(self.own(Value {
                     value_type: array_type,
@@ -19509,6 +19563,22 @@ mod tests {
     }
 
     #[test]
+    fn array_accesses_tell_llvm_what_it_needs_to_vectorize_loops() {
+        let ir = compile_source("function axpy(double a, double[] x, double[] y): void { int i = 0; while (i < len(x)) { y[i] += a * x[i]; i++; } } double[] z = new double[3]; axpy(2.0, z, z);").unwrap();
+        // A failed bounds check always throws, so the path after it can't be reached.
+        assert!(ir.contains("call void @qiq_array_check_index(") && ir.contains("  unreachable\nchk.fast"), "{ir}");
+        // Headers and elements are told apart, and the checks are marked rarely failing.
+        assert!(ir.contains(" = load i64, ptr %arg2, align 8, !tbaa !9001\n  %chk.in"), "{ir}");
+        assert!(ir.contains("load double, ptr %v") && ir.contains("align 8, !tbaa !9002"), "{ir}");
+        assert!(ir.contains("!9001 = !{!9003, !9003, i64 0}") && ir.contains("!9002 = !{!9004, !9004, i64 0}"), "{ir}");
+        assert!(ir.contains(", !prof !{!\"branch_weights\", i32 1048575, i32 1}\nchk.slow"), "{ir}");
+        // len() of an array is a load, the runtime only called for a null one.
+        assert!(ir.contains("len.fast") && ir.contains("load i64, ptr %arg1, align 8, !tbaa !9001\n"), "{ir}");
+        // A new array's length is its size.
+        assert!(ir.contains("icmp eq i64 %v") && ir.contains("call void @llvm.assume(i1 %v"), "{ir}");
+    }
+
+    #[test]
     fn calls_are_followed_by_exception_checks() {
         let ir = compile_source("function f(): int { return 1; } print(f());").unwrap();
         let main = main_ir(&ir);
@@ -19518,7 +19588,8 @@ mod tests {
         // main reports uncaught exceptions; other functions return to their caller.
         assert!(main.contains("unwind:\n  %uncaught = load ptr, ptr @qiq_pending_exception"));
         assert!(main.contains("call void @qiq_uncaught(ptr %uncaught.name, ptr %uncaught.message, ptr %uncaught.file, i64 %uncaught.line, ptr %uncaught.trace)\n  unreachable"));
-        assert!(ir.contains("define i64 @f() {\nentry:\n  ret i64 1\nunwind:\n  ret i64 0\n}"), "{ir}");
+        // It tells LLVM an exception is pending there, for the caller's check after inlining.
+        assert!(ir.contains("define i64 @f() {\nentry:\n  ret i64 1\nunwind:\n  %unwind.pending = load ptr, ptr @qiq_pending_exception, align 8\n  %unwind.thrown = icmp ne ptr %unwind.pending, null\n  call void @llvm.assume(i1 %unwind.thrown)\n  ret i64 0\n}"), "{ir}");
         // Runtime calls that can fail are checked too; plain arithmetic is not.
         let runtime = compile_source("int a = 1; int b = 2; print(a / b); print(a + b);").unwrap();
         assert_eq!(main_ir(&runtime).matches("= icmp ne ptr %pending").count(), 1);
