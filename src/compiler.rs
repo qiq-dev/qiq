@@ -5128,6 +5128,10 @@ struct Emitter {
     /// Instructions placed at the top of the current function's entry block:
     /// variable slot allocations, so a slot declared inside a loop is allocated once.
     entry_allocas: String,
+    /// Arrays whose length and data pointer the loop being emitted keeps in
+    /// registers (see emit_array_cache): the variable's slot (or operand),
+    /// then the length's and the data pointer's registers.
+    array_cache: Vec<(String, String, String)>,
     /// The type the result of the method call being emitted is used as, for
     /// Database::queryAs and queryOneAs (see emit_query_as).
     call_expectation: Option<ValueType>,
@@ -5288,6 +5292,7 @@ impl Emitter {
             instanceof_tables: Vec::new(),
             adapter_tables: Vec::new(),
             entry_allocas: String::new(),
+            array_cache: Vec::new(),
             call_expectation: None,
             row_readers: Vec::new(),
             uses_postgres: false,
@@ -5798,8 +5803,11 @@ impl Emitter {
         // Each statement's temporaries are released when the next statement
         // starts (or after the last one), after any labels it ended with.
         let mut scope_open = false;
+        // Loops cache arrays for their own statement only (see emit_array_cache).
+        let cache_level = self.array_cache.len();
 
         for (statement_index, statement) in statements.iter().enumerate() {
+            self.array_cache.truncate(cache_level);
             self.position = Some((statement.line, statement.column));
             if terminated {
                 return Err("unreachable statement after return, throw, break, or continue".to_string());
@@ -5809,6 +5817,7 @@ impl Emitter {
             }
             self.open_scope();
             scope_open = true;
+            self.emit_array_cache(&statement.kind, &variables, &mut body)?;
             match &statement.kind {
                 StatementKind::Declare(declared_type, name, expression) => {
                     if variables.contains_key(name) {
@@ -5985,7 +5994,8 @@ impl Emitter {
                                 self.type_name(value.value_type)
                             ));
                         }
-                        let address = self.emit_element_address(&array, element_type, &index.operand, &mut body);
+                        let cached = self.cached_array(array_expression, &variables);
+                        let address = self.emit_element_address(&array, element_type, &index.operand, cached, &mut body);
                         if is_reference(element_type) {
                             let operand = self.take(&value, &mut body);
                             self.store_owned(&address, &operand, &mut body);
@@ -7028,6 +7038,7 @@ impl Emitter {
                 }
             }
         }
+        self.array_cache.truncate(cache_level);
         if scope_open {
             if terminated {
                 // Nothing runs after a return, throw, break, or continue.
@@ -9810,7 +9821,20 @@ impl Emitter {
             return Err(format!("{name} takes no named arguments"));
         }
         if name == "len" {
+            let cached = self.cached_array(argument, variables);
             let value = self.emit_borrowed(argument, None, variables, body)?;
+            if let Some((length, _)) = cached {
+                // The loop keeps the length; a null array still throws.
+                let id = self.next_label;
+                self.next_label += 1;
+                let operand = &value.operand;
+                body.push_str(&format!(
+                    "  %len.null{id} = icmp eq ptr {operand}, null\n  br i1 %len.null{id}, label %len.slow{id}, label %len.fast{id}, {UNLIKELY_TRUE}\nlen.slow{id}:\n  call i64 @qiq_len_array(ptr {operand}) {COLD}\n"
+                ));
+                self.emit_exception_check(body);
+                body.push_str(&format!("  unreachable\nlen.fast{id}:\n"));
+                return Ok(Value { value_type: ValueType::Int, operand: length, slot: None });
+            }
             return self.emit_len(value, body);
         }
         let value = self.emit_expression(argument, variables, body)?;
@@ -12651,14 +12675,99 @@ impl Emitter {
         (self.map_types.len() - 1) as u32
     }
 
+    /// Before a loop whose code runs none of the program's (no calls,
+    /// closures, try, or throw: see loop_is_simple), loads the length and
+    /// data pointer of each array variable it indexes and doesn't assign, for
+    /// its accesses to use (see cached_array). Nothing in such a loop can
+    /// resize or free those arrays, so they stay the same throughout. LLVM
+    /// can't know that: a data pointer loaded after a bounds check (which
+    /// may leave the loop) can't be moved before it unless the array is
+    /// known to be readable there. In registers, they let LLVM work out
+    /// which iterations are in bounds and vectorize the loop, as it does
+    /// for C, even for computed indexes such as `c[i * m + j]`.
+    fn emit_array_cache(&mut self, kind: &StatementKind, variables: &HashMap<String, Value>, body: &mut String) -> Result<(), String> {
+        let (parts, loop_body): (Vec<&Expr>, &[Statement]) = match kind {
+            StatementKind::While { condition, body } | StatementKind::DoWhile { body, condition } => (vec![condition], body),
+            StatementKind::Foreach { iterable: Expr::Call(name, arguments), body, .. } if name == "range" => (arguments.iter().collect(), body),
+            _ => return Ok(()),
+        };
+        let mut assigned = HashSet::new();
+        if let StatementKind::Foreach { key_name, value_name, .. } = kind {
+            assigned.insert(value_name.clone());
+            assigned.extend(key_name.iter().cloned());
+        }
+        if !parts.iter().all(|part| runs_no_code(part)) || !loop_is_simple(loop_body, &mut assigned) {
+            return Ok(());
+        }
+        let mut names = Vec::new();
+        for part in &parts {
+            indexed_variables(part, &mut names);
+        }
+        statements_indexed_variables(loop_body, &mut names);
+        let mut seen = HashSet::new();
+        for name in names {
+            if assigned.contains(&name) || !seen.insert(name.clone()) {
+                continue;
+            }
+            let Some(variable) = variables.get(&name) else { continue };
+            if !matches!(variable.value_type, ValueType::Array(_)) {
+                continue;
+            }
+            let key = match &variable.slot {
+                // Captured by a closure: read through its cell.
+                Some(slot) if slot.contains(':') => continue,
+                Some(slot) => slot.clone(),
+                None => variable.operand.clone(),
+            };
+            if self.array_cache.iter().any(|(cached, ..)| *cached == key) {
+                continue;
+            }
+            let array = self.emit_expression(&Expr::Variable(name.clone()), variables, body)?.operand;
+            let id = self.next_label;
+            self.next_label += 1;
+            body.push_str(&format!(
+                // No branch weights: hot/cold splitting takes the unlikely side
+                // of a branch as cold, and once the empty null block is merged
+                // away, that's the block both sides join at, which the loop
+                // follows. The branch runs once, before the loop.
+                "  %cache.null{id} = icmp eq ptr {array}, null\n  br i1 %cache.null{id}, label %cache.none{id}, label %cache.load{id}\ncache.none{id}:\n  br label %cache.done{id}\ncache.load{id}:\n  %cache.l{id} = load i64, ptr {array}, align 8, {TBAA_ARRAY_HEADER}\n  %cache.at{id} = getelementptr inbounds i8, ptr {array}, i64 {ARRAY_DATA_OFFSET}\n  %cache.d{id} = load ptr, ptr %cache.at{id}, align 8, {TBAA_ARRAY_HEADER}\n  br label %cache.done{id}\ncache.done{id}:\n  %cache.length{id} = phi i64 [ 0, %cache.none{id} ], [ %cache.l{id}, %cache.load{id} ]\n  %cache.data{id} = phi ptr [ null, %cache.none{id} ], [ %cache.d{id}, %cache.load{id} ]\n"
+            ));
+            self.array_cache.push((key, format!("%cache.length{id}"), format!("%cache.data{id}")));
+        }
+        Ok(())
+    }
+
+    /// The length and data pointer the loop keeps for the array `expression`
+    /// names, when it's a variable emit_array_cache cached.
+    fn cached_array(&self, expression: &Expr, variables: &HashMap<String, Value>) -> Option<(String, String)> {
+        let Expr::Variable(name) = expression else { return None };
+        let variable = variables.get(name)?;
+        let key = variable.slot.clone().unwrap_or_else(|| variable.operand.clone());
+        self.array_cache.iter().rev().find(|(cached, ..)| *cached == key).map(|(_, length, data)| (length.clone(), data.clone()))
+    }
+
     /// Checks `index` against the array's bounds (throwing OutOfRangeException,
     /// or RuntimeException for a null array) and returns the element's address.
     /// The check is inline (see emit_fast_path); only a null array or an
     /// index out of range calls the runtime, which throws.
-    fn emit_element_address(&mut self, array: &Value, element_type: ValueType, index: &str, body: &mut String) -> String {
+    fn emit_element_address(&mut self, array: &Value, element_type: ValueType, index: &str, cached: Option<(String, String)>, body: &mut String) -> String {
         let id = self.next_label;
         self.next_label += 1;
         let operand = &array.operand;
+        if let Some((length, data)) = cached {
+            // The loop keeps the length and data pointer (0 and null for a
+            // null array, whose access then fails the check and throws).
+            body.push_str(&format!(
+                "  %chk.in{id} = icmp ult i64 {index}, {length}\n  br i1 %chk.in{id}, label %chk.fast{id}, label %chk.slow{id}, {LIKELY_TRUE}\nchk.slow{id}:\n  call void @qiq_array_check_index(ptr {operand}, i64 {index}) {COLD}\n"
+            ));
+            self.emit_exception_check(body);
+            let address = self.new_register();
+            body.push_str(&format!(
+                "  unreachable\nchk.fast{id}:\n  {address} = getelementptr inbounds {}, ptr {data}, i64 {index}\n",
+                element_type.llvm()
+            ));
+            return address;
+        }
         body.push_str(&format!(
             "  %chk.null{id} = icmp eq ptr {operand}, null\n  br i1 %chk.null{id}, label %chk.slow{id}, label %chk.length{id}, {UNLIKELY_TRUE}\nchk.length{id}:\n  %chk.l{id} = load i64, ptr {operand}, align 8, {TBAA_ARRAY_HEADER}\n  %chk.in{id} = icmp ult i64 {index}, %chk.l{id}\n  br i1 %chk.in{id}, label %chk.fast{id}, label %chk.slow{id}, {LIKELY_TRUE}\nchk.slow{id}:\n  call void @qiq_array_check_index(ptr {operand}, i64 {index}) {COLD}\n"
         ));
@@ -13743,7 +13852,8 @@ impl Emitter {
                     if index.value_type != ValueType::Int {
                         return Err("array index must be an int".to_string());
                     }
-                    let address = self.emit_element_address(&array, element_type, &index.operand, body);
+                    let cached = self.cached_array(array_expression, variables);
+                    let address = self.emit_element_address(&array, element_type, &index.operand, cached, body);
                     let loaded = self.new_register();
                     body.push_str(&format!(
                         "  {loaded} = load {}, ptr {address}, align {}, {TBAA_ARRAY_ELEMENT}\n",
@@ -15686,6 +15796,129 @@ fn runs_no_code(expression: &Expr) -> bool {
             matches!(name.as_str(), "to_int" | "to_double" | "to_byte" | "len") && arguments.iter().all(runs_no_code)
         }
         _ => false,
+    }
+}
+
+/// Whether a loop's statements run none of the program's code (see
+/// runs_no_code), so nothing in them can resize or free an array: for
+/// emit_array_cache. Collects the variables they assign or declare.
+fn loop_is_simple(statements: &[Statement], assigned: &mut HashSet<String>) -> bool {
+    statements.iter().all(|statement| match &statement.kind {
+        StatementKind::Declare(_, name, value) | StatementKind::Assign(name, value) => {
+            assigned.insert(name.clone());
+            runs_no_code(value)
+        }
+        StatementKind::DeclareArray(_, name, initializer) => {
+            assigned.insert(name.clone());
+            matches!(initializer, ArrayInitializer::Existing(value) if runs_no_code(value))
+        }
+        StatementKind::DeclareMap(_, name, initializer) => {
+            assigned.insert(name.clone());
+            matches!(initializer, MapInitializer::Existing(value) if runs_no_code(value))
+        }
+        StatementKind::AssignIndex(target, index, value) => runs_no_code(target) && runs_no_code(index) && runs_no_code(value),
+        StatementKind::AssignMember(object, _, value) => runs_no_code(object) && runs_no_code(value),
+        StatementKind::AssignStatic(_, _, value) => runs_no_code(value),
+        StatementKind::Return(value) => value.as_ref().map_or(true, runs_no_code),
+        StatementKind::Break(_) | StatementKind::Continue(_) => true,
+        StatementKind::If { condition, then_body, else_body } => {
+            runs_no_code(condition) && loop_is_simple(then_body, assigned) && loop_is_simple(else_body, assigned)
+        }
+        StatementKind::While { condition, body } | StatementKind::DoWhile { body, condition } => {
+            runs_no_code(condition) && loop_is_simple(body, assigned)
+        }
+        StatementKind::Foreach { iterable: Expr::Call(name, arguments), key_name, value_name, body } if name == "range" => {
+            assigned.insert(value_name.clone());
+            assigned.extend(key_name.iter().cloned());
+            arguments.iter().all(runs_no_code) && loop_is_simple(body, assigned)
+        }
+        StatementKind::Switch { subject, cases, default } => {
+            runs_no_code(subject)
+                && cases.iter().all(|case| case.values.iter().all(runs_no_code) && loop_is_simple(&case.body, assigned))
+                && default.as_ref().map_or(true, |default| loop_is_simple(default, assigned))
+        }
+        // Allocating, printing, calling, throwing, foreach over a collection.
+        _ => false,
+    })
+}
+
+/// The variables `expression` indexes, or takes len() of.
+fn indexed_variables(expression: &Expr, found: &mut Vec<String>) {
+    match expression {
+        Expr::Index(container, key) => {
+            if let Expr::Variable(name) = container.as_ref() {
+                found.push(name.clone());
+            }
+            indexed_variables(container, found);
+            indexed_variables(key, found);
+        }
+        Expr::Call(name, arguments) => {
+            if let (true, [Expr::Variable(array)]) = (name == "len", arguments.as_slice()) {
+                found.push(array.clone());
+            }
+            for argument in arguments {
+                indexed_variables(argument, found);
+            }
+        }
+        Expr::Negate(operand) | Expr::BitNot(operand) | Expr::Not(operand) | Expr::ClassOf(operand) | Expr::Member(operand, _) => {
+            indexed_variables(operand, found);
+        }
+        Expr::Binary(_, left, right) | Expr::Compare(_, left, right) | Expr::Logical(_, left, right) | Expr::Coalesce(left, right) => {
+            indexed_variables(left, found);
+            indexed_variables(right, found);
+        }
+        Expr::Ternary(condition, yes, no) => {
+            indexed_variables(condition, found);
+            indexed_variables(yes, found);
+            indexed_variables(no, found);
+        }
+        _ => {}
+    }
+}
+
+fn statements_indexed_variables(statements: &[Statement], found: &mut Vec<String>) {
+    for statement in statements {
+        match &statement.kind {
+            StatementKind::Declare(_, _, value) | StatementKind::Assign(_, value) | StatementKind::AssignStatic(_, _, value) => {
+                indexed_variables(value, found)
+            }
+            StatementKind::DeclareArray(_, _, ArrayInitializer::Existing(value)) | StatementKind::DeclareMap(_, _, MapInitializer::Existing(value)) => {
+                indexed_variables(value, found)
+            }
+            StatementKind::AssignIndex(target, index, value) => {
+                indexed_variables(target, found);
+                indexed_variables(index, found);
+                indexed_variables(value, found);
+            }
+            StatementKind::AssignMember(object, _, value) => {
+                indexed_variables(object, found);
+                indexed_variables(value, found);
+            }
+            StatementKind::Return(Some(value)) => indexed_variables(value, found),
+            StatementKind::If { condition, then_body, else_body } => {
+                indexed_variables(condition, found);
+                statements_indexed_variables(then_body, found);
+                statements_indexed_variables(else_body, found);
+            }
+            StatementKind::While { condition, body } | StatementKind::DoWhile { body, condition } => {
+                indexed_variables(condition, found);
+                statements_indexed_variables(body, found);
+            }
+            StatementKind::Foreach { iterable, body, .. } => {
+                indexed_variables(iterable, found);
+                statements_indexed_variables(body, found);
+            }
+            StatementKind::Switch { subject, cases, default } => {
+                indexed_variables(subject, found);
+                for case in cases {
+                    statements_indexed_variables(&case.body, found);
+                }
+                if let Some(default) = default {
+                    statements_indexed_variables(default, found);
+                }
+            }
+            _ => {}
+        }
     }
 }
 
@@ -19732,7 +19965,9 @@ mod tests {
 
     #[test]
     fn array_accesses_tell_llvm_what_it_needs_to_vectorize_loops() {
-        let ir = compile_source("function axpy(double a, double[] x, double[] y): void { int i = 0; while (i < len(x)) { y[i] += a * x[i]; i++; } } double[] z = new double[3]; axpy(2.0, z, z);").unwrap();
+        // The print keeps the loop from caching the arrays (see the next test),
+        // so each access loads the header itself.
+        let ir = compile_source("function axpy(double a, double[] x, double[] y): void { int i = 0; while (i < len(x)) { y[i] += a * x[i]; print(i); i++; } } double[] z = new double[3]; axpy(2.0, z, z);").unwrap();
         // A failed bounds check always throws, so the path after it can't be reached.
         assert!(ir.contains("call void @qiq_array_check_index(") && ir.contains("  unreachable\nchk.fast"), "{ir}");
         // Headers and elements are told apart, and the checks are marked rarely failing.
@@ -19744,6 +19979,20 @@ mod tests {
         assert!(ir.contains("len.fast") && ir.contains("load i64, ptr %arg1, align 8, !tbaa !9001\n"), "{ir}");
         // A new array's length is its size.
         assert!(ir.contains("icmp eq i64 %v") && ir.contains("call void @llvm.assume(i1 %v"), "{ir}");
+    }
+
+    #[test]
+    fn loops_without_calls_keep_array_headers_in_registers() {
+        // No calls: the length and data pointer are loaded once, before the loop.
+        let cached = compile_source("function f(double[] x, int m): void { int i = 0; while (i < m) { x[i * 2] += 1.0; i++; } } f(new double[4], 2);").unwrap();
+        let f = cached.split("define void @f(").nth(1).unwrap().split("\n}\n").next().unwrap();
+        assert!(f.contains("%cache.length") && f.contains("icmp ult i64 %v") && f.contains(", %cache.length"), "{f}");
+        // A call in the loop could resize the array: it's read each time.
+        let called = compile_source("function f(int[] x): void { int i = 0; while (i < len(x)) { array_push(x, x[i]); i++; } } f([1]);").unwrap();
+        assert!(!called.contains("%cache.length"), "{called}");
+        // So is an array the loop assigns.
+        let assigned = compile_source("function f(int[] x, int[] y): void { int i = 0; while (i < len(x)) { x = y; i++; } } f([1], [2]);").unwrap();
+        assert!(!assigned.split("define void @f(").nth(1).unwrap().contains("%cache.length"), "{assigned}");
     }
 
     #[test]

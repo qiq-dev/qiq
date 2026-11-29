@@ -1,0 +1,103 @@
+// Loops over arrays that run no calls keep each array's length and data in
+// registers, so LLVM can vectorize them (see emit_array_cache). They behave
+// exactly as other loops do: errors at the same element, after the same
+// writes, and the same results.
+
+// A computed index, over a flat matrix.
+function matmul(double[] a, double[] b, double[] c, int m): void {
+    int i = 0;
+    while (i < m) {
+        int k = 0;
+        while (k < m) {
+            double aik = a[i * m + k];
+            int j = 0;
+            while (j < m) {
+                c[i * m + j] += aik * b[k * m + j];
+                j++;
+            }
+            k++;
+        }
+        i++;
+    }
+}
+double[] a = [1.0, 2.0, 3.0, 4.0];
+double[] b = [5.0, 6.0, 7.0, 8.0];
+double[] c = new double[4];
+matmul(a, b, c, 2);
+print(c);
+
+// Out of range: the elements before it are written, then it throws there.
+int[] small = [0, 0, 0];
+try {
+    foreach (range(5) as i) {
+        small[i] = i + 10;
+    }
+} catch (OutOfRangeException e) {
+    print(small, e->getMessage());
+}
+
+// A null array throws as it would anywhere: indexed, or measured.
+int[] missing = null;
+try {
+    int total = 0;
+    foreach (range(3) as i) {
+        total += missing[i];
+    }
+} catch (RuntimeException e) {
+    print("indexing:", e->getMessage());
+}
+try {
+    int i = 0;
+    while (i < len(missing)) {
+        i++;
+    }
+} catch (RuntimeException e) {
+    print("len:", e->getMessage());
+}
+
+// A loop that resizes an array (array_push is a call) reads it afresh.
+int[] growing = [1];
+int index = 0;
+while (index < len(growing) && len(growing) < 5) {
+    array_push(growing, growing[index] * 2);
+    index++;
+}
+print(growing);
+
+// So does one that assigns another array to the variable.
+int[] first = [1, 2, 3];
+int[] second = [10, 20, 30, 40];
+int[] current = first;
+int sum = 0;
+int at = 0;
+while (at < len(current)) {
+    sum += current[at];
+    if (at == 1) {
+        current = second;
+    }
+    at++;
+}
+print(sum, at);
+
+// Two names for one array: writes through one are read through the other.
+int[] shared = [1, 2, 3, 4];
+int[] alias = shared;
+int position = 1;
+do {
+    alias[position] = alias[position - 1] + shared[position];
+    position++;
+} while (position < len(shared));
+print(shared);
+
+// Arrays of arrays, with rows as variables.
+double[][] rows = [[1.0, 2.0], [3.0, 4.0]];
+double total = 0.0;
+foreach (range(len(rows)) as r) {
+    double[] row = rows[r];
+    int column = 0;
+    while (column < len(row)) {
+        total += row[column];
+        column++;
+    }
+}
+print(total);
