@@ -1,0 +1,5 @@
+High Archived High High
+{"name":"t","level":"High","status":"archived","priority":2,"history":["Low","High"]}
+Low active 1
+$.level: "Medium" is not a valid value for enum Level
+true ["High","Low"]

@@ -25,7 +25,7 @@ announce("done");
 <li>A non-void function must return a value on every path; the compiler checks this. A path may also end by throwing an exception, by an infinite <code>while (true)</code> loop, or by a <code>switch</code> whose every branch returns.</li>
 <li>A <code>void</code> function may use <code>return;</code> or simply reach the end of its body.</li>
 <li>Functions can be called before they're declared in the file.</li>
-<li>A call can stand alone as a statement; if it returns a value, the value is discarded.</li>
+<li>A call can stand alone as a statement; if it returns a value, the value is discarded. So can <code>new</code>, which calls the constructor: <code>new Plugin("metrics");</code>.</li>
 <li>Parameters can be reassigned inside the function, which doesn't affect the caller's variable. Arrays, maps, and objects are passed by reference, so changing their contents is visible to the caller.</li>
 </ul>
 

@@ -1,0 +1,36 @@
+// Enums in JSON: a backed enum as its value, and a pure enum as its case's
+// name.
+enum Level {
+    case Low;
+    case High;
+}
+enum Status: string {
+    case Active = "active";
+    case Archived = "archived";
+}
+enum Priority: int {
+    case Low = 1;
+    case High = 2;
+}
+class Task {
+    public string name;
+    public Level level = Level::Low;
+    public Status status = Status::Active;
+    public Priority priority = Priority::Low;
+    public Level[] history = [];
+}
+
+Task task = json_decode("{\"name\": \"t\", \"level\": \"High\", \"status\": \"archived\", \"priority\": 2, \"history\": [\"Low\", \"High\"]}");
+print(task->level->name, task->status->name, task->priority->name, task->history[1]->name);
+print(json_encode(task));
+
+// Defaults for what's missing; an unknown case is an error that says where.
+Task defaulted = json_decode("{\"name\": \"d\"}");
+print(defaulted->level->name, defaulted->status->value, defaulted->priority->value);
+try {
+    Task bad = json_decode("{\"level\": \"Medium\"}");
+} catch (JsonException e) {
+    print(e->getMessage());
+}
+Level[] levels = json_decode("[\"High\", \"Low\"]");
+print(levels[0] == Level::High, json_encode(levels));

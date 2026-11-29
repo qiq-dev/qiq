@@ -1840,6 +1840,14 @@ struct Parser {
 const APPLIED_STATIC_ASSIGNMENT: &str =
     "a generic class's static property can't be assigned with its type arguments (Box<int>::count = ...) yet; assign it inside the class, with self::count";
 
+/// The index of `items[]`, which only `items[] = value;` (an append) can use:
+/// a name no function can have.
+const APPEND: &str = "#append";
+/// `items[] = value;`, an array_push that says what was written when the
+/// target isn't an array.
+const APPEND_TO: &str = "#append_to";
+const APPEND_ONLY_ASSIGNED: &str = "`[]` without an index appends, and only in `items[] = value;`: give an index to read or change an element";
+
 const INCREMENT_IS_A_STATEMENT: &str = "'++' and '--' are statements in qiq: write `i++;` on its own, then use i";
 
 /// How many type parameters the declaration's `<...>` at `at` lists (0
@@ -3134,6 +3142,9 @@ impl Parser {
             Expr::Variable(name)
         };
         let combined = |current: Expr| Expr::Binary(op, Box::new(current), Box::new(value));
+        if matches!(&target, Expr::Index(_, index) if matches!(index.as_ref(), Expr::Call(name, _) if name == APPEND)) {
+            return Err(format!("{}:{}: {APPEND_ONLY_ASSIGNED}", at.0, at.1));
+        }
         match target {
             Expr::Variable(name) => Ok(StatementKind::Assign(name.clone(), combined(Expr::Variable(name)))),
             Expr::Index(container, key) => {
@@ -3341,6 +3352,10 @@ impl Parser {
                     if let Expr::Variable(name) = expression {
                         Ok(StatementKind::Assign(name, value))
                     } else if let Expr::Index(array, index) = expression {
+                        if matches!(index.as_ref(), Expr::Call(name, _) if name == APPEND) {
+                            // `items[] = value;` is `array_push(items, value);`.
+                            return Ok(StatementKind::Expression(Expr::Call(APPEND_TO.to_string(), vec![*array, value])));
+                        }
                         Ok(StatementKind::AssignIndex(*array, *index, value))
                     } else if let Expr::Member(object, property_name) = expression {
                         Ok(StatementKind::AssignMember(*object, property_name, value))
@@ -4397,6 +4412,12 @@ impl Parser {
                 expression = Expr::CallValue(Box::new(expression), arguments);
             } else if matches!(self.current().kind, TokenKind::LeftBracket) {
                 self.advance();
+                // `items[] = value;` appends (see APPEND).
+                if matches!(self.current().kind, TokenKind::RightBracket) {
+                    self.advance();
+                    expression = Expr::Index(Box::new(expression), Box::new(Expr::Call(APPEND.to_string(), Vec::new())));
+                    continue;
+                }
                 let index = self.parse_expression()?;
                 self.expect(TokenKind::RightBracket, "expected ']' after index")?;
                 expression = Expr::Index(Box::new(expression), Box::new(index));
@@ -6262,10 +6283,12 @@ impl Emitter {
                 }
                 StatementKind::Expression(expression) => {
                     // A call can stand alone; any result it returns is discarded
-                    // (and freed at the end of the statement).
+                    // (and freed at the end of the statement). So can `new`,
+                    // which calls the constructor.
                     fn ends_in_call(expression: &Expr) -> bool {
                         match expression {
                             Expr::Call(..) | Expr::MethodCall(..) | Expr::StaticCall(..) | Expr::CallValue(..) => true,
+                            Expr::NewObject(..) | Expr::NewGeneric(..) | Expr::NewStatic(..) => true,
                             Expr::TypeArguments(_, call) => ends_in_call(call),
                             // `logger?->log(message);`
                             Expr::Nullsafe(_, _, rest) => ends_in_call(rest),
@@ -6274,7 +6297,7 @@ impl Emitter {
                     }
                     let is_call = ends_in_call(expression);
                     if !is_call {
-                        return Err("only a function call can be used as a statement".to_string());
+                        return Err("only a call (or new) can be used as a statement".to_string());
                     }
                     self.emit_expression(expression, &variables, &mut body)?;
                 }
@@ -12202,14 +12225,8 @@ impl Emitter {
                     };
                     return Err(format!("json_decode can't create a {} yet: decode it as a string and read that with {reader}", class.name));
                 }
-                // A backed enum is read from its value; a pure enum has none.
-                if let Some(enumeration) = &class.enumeration {
-                    if enumeration.backing.is_none() {
-                        return Err(format!(
-                            "json_decode can't create enum {}: a pure enum has no value in JSON; give it values, as in `enum {}: string`",
-                            class.name, class.name
-                        ));
-                    }
+                // A backed enum is read from its value, a pure one from its case's name.
+                if class.enumeration.is_some() {
                     return Ok(());
                 }
                 if class.is_interface || class.is_abstract {
@@ -13437,15 +13454,15 @@ impl Emitter {
             } else if self.stdlib_class("Url") == Some(class_id) {
                 text = format!("!S{}", slot_of(&fields, "text").unwrap_or(0));
             } else if let Some(enumeration) = &self.classes[class_id as usize].enumeration {
-                // A backed enum is written as its value, as PHP does; a pure
-                // enum has no value to write ("!N", an error).
-                // "!E", the value's kind (S or I), and its slot; json.c
-                // decodes it with qiq_enum_cases.
-                let value = slot_of(&fields, "value").unwrap_or(0);
+                // A backed enum is written as its value, as PHP does, and a
+                // pure enum as its case's name, a string as a string-backed
+                // enum's value is: "!E", the value's kind (S or I), and the
+                // slot of the value (or name); json.c decodes it with
+                // qiq_enum_cases.
                 text = match enumeration.backing {
-                    Some(ValueType::String) => format!("!ES{value}"),
-                    Some(_) => format!("!EI{value}"),
-                    None => "!N".to_string(),
+                    Some(ValueType::String) => format!("!ES{}", slot_of(&fields, "value").unwrap_or(0)),
+                    Some(_) => format!("!EI{}", slot_of(&fields, "value").unwrap_or(0)),
+                    None => format!("!ES{}", slot_of(&fields, "name").unwrap_or(0)),
                 };
             }
             let special = text.starts_with('!');
@@ -14588,6 +14605,20 @@ impl Emitter {
                     }
                     None => Ok(variable.clone()),
                 }
+            }
+            Expr::Call(name, _) if name == APPEND => Err(APPEND_ONLY_ASSIGNED.to_string()),
+            Expr::Call(name, arguments) if name == APPEND_TO => {
+                let target = self.emit_borrowed(&arguments[0], None, variables, body)?;
+                if self.element_of(target.value_type).is_none() {
+                    let hint = match target.value_type {
+                        ValueType::Map(_) => "; set a map's entry with its key, as in counts[key] = value",
+                        ValueType::String => "; join strings with +, as in text = text + more",
+                        _ => "",
+                    };
+                    return Err(format!("`[] =` appends to an array, and this is a {}{hint}", self.type_name(target.value_type)));
+                }
+                self.emit_conversion("array_push", arguments, variables, body)
+                    .map_err(|error| error.replacen("array_push adds", "`[] =` adds", 1))
             }
             Expr::Call(name, arguments) if CONVERSION_FUNCTIONS.contains(&name.as_str()) => {
                 self.emit_conversion(name, arguments, variables, body)
@@ -18424,7 +18455,7 @@ mod tests {
             ("function act(): void {} x = 5; if (x == act()) { print(1); }", "comparison requires matching types, found int and null"),
             ("function act(): void {} if (act() < null) { print(1); }", "null values support only == and != comparisons"),
             ("function act(): void {} n = act(); n = 5;", "cannot assign int to null variable 'n'"),
-            ("x = 5; x;", "only a function call can be used as a statement"),
+            ("x = 5; x;", "only a call (or new) can be used as a statement"),
         ];
         for (source, message) in cases {
             let error = compile_source(source).unwrap_err();
@@ -18836,7 +18867,7 @@ mod tests {
             ("int[] xs; int[] r = array_splice(xs, \"1\");", "array_splice offset must be an int"),
             ("int[] xs; int[] r = array_splice(xs, 0, 1, [\"a\"]);", "array elements must all be int, found string"),
             ("int[] xs; string[] ys = [\"a\"]; int[] r = array_splice(xs, 0, 1, ys);", "array_splice replacement must be int[], found string[]"),
-            ("int x = 1; x;", "only a function call can be used as a statement"),
+            ("int x = 1; x;", "only a call (or new) can be used as a statement"),
         ] {
             let message = compile_source(source).unwrap_err();
             assert!(message.contains(error), "{source}: {message}");
@@ -20001,7 +20032,6 @@ mod tests {
             ("enum E extends Suit { case A; }", "enum 'E' can't extend a class; it can implement interfaces"),
             ("function f(Suit s = Suit::Clubs): void {}", "default for 's' must be one of the enum's cases, and 'Clubs' isn't one"),
             ("class K { public Suit s = Suit::Clubs; }", "the default for 's' must be a constant, and 'Clubs' isn't one"),
-            ("class T { public Suit s; } T t = json_decode(\"{}\");", "json_decode can't create enum Suit: a pure enum has no value in JSON"),
         ];
         for (code, message) in cases {
             let source = format!("{declared}{code}");
@@ -20124,6 +20154,23 @@ mod tests {
         // So is an array the loop assigns.
         let assigned = compile_source("function f(int[] x, int[] y): void { int i = 0; while (i < len(x)) { x = y; i++; } } f([1], [2]);").unwrap();
         assert!(!assigned.split("define void @f(").nth(1).unwrap().contains("%cache.length"), "{assigned}");
+    }
+
+    #[test]
+    fn empty_brackets_append_and_nothing_else() {
+        assert!(compile_source("int[] a = []; a[] = 1; int[][] g = [[]]; g[0][] = 2; print(a, g);").is_ok());
+        let cases = [
+            ("int[] a = []; print(a[]);", "1:15: `[]` without an index appends, and only in `items[] = value;`"),
+            ("int[] a = []; a[] += 1;", "1:15: `[]` without an index appends"),
+            ("int[] a = []; a[]++;", "1:15: `[]` without an index appends"),
+            ("map[string, int] m = {}; m[] = 1;", "`[] =` appends to an array, and this is a map[string, int]; set a map's entry with its key"),
+            ("string s = \"ab\"; s[] = \"c\";", "`[] =` appends to an array, and this is a string; join strings with +"),
+            ("int[] a = []; a[] = \"x\";", "`[] =` adds int values to this array, found string"),
+        ];
+        for (source, message) in cases {
+            let error = compile_source(source).unwrap_err();
+            assert!(error.contains(message), "{source}: expected '{message}', got '{error}'");
+        }
     }
 
     #[test]

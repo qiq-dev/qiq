@@ -1,0 +1,13 @@
+// `new` can stand alone as a statement: it calls the constructor, which
+// may be what matters, as for an object that registers itself.
+class Registry {
+    public static string[] names = [];
+}
+class Plugin {
+    function __construct(string name) {
+        array_push(Registry::names, name);
+    }
+}
+new Plugin("logging");
+new Plugin("metrics");
+print(Registry::names);
