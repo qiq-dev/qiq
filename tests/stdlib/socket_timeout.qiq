@@ -1,0 +1,47 @@
+// Socket::setTimeout changes how long reads wait. The server here, a task
+// of this program, answers after 2.5 seconds: a socket waiting 1 second
+// gives up, one waiting 5 seconds gets the reply. The server stops when the
+// program sends itself SIGTERM.
+import launch, Job from "std/async";
+import http_serve, Request, ResponseWriter from "std/net/http/server";
+import Socket from "std/net";
+import exec, getpid from "std/os";
+import hrtime, usleep from "std/time";
+
+Job server = launch(function(): void {
+    http_serve("127.0.0.1:18821", function(Request r, ResponseWriter w): void {
+        usleep(2500000);
+        w->write("late");
+    }, workers: 1, concurrency: 10);
+});
+usleep(100000);
+
+string request = "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
+
+Socket impatient = Socket::connect("127.0.0.1", 18821, timeout: 30);
+impatient->setTimeout(1);
+impatient->write(request);
+int start = hrtime();
+try {
+    impatient->readLine();
+    print("no timeout");
+} catch (NetworkException e) {
+    int took = (hrtime() - start) / 1000000;
+    print("timed out after about a second:", took >= 900 && took < 2000, str_starts_with(e->getMessage(), "timed out reading from"));
+}
+impatient->close();
+
+Socket patient = Socket::connect("127.0.0.1", 18821, timeout: 1);
+patient->setTimeout(5);
+patient->write(request);
+print(patient->readLine());
+try {
+    patient->setTimeout(0);
+} catch (InvalidArgumentException e) {
+    print(e->getMessage());
+}
+patient->close();
+
+exec(["kill", "-TERM", to_string(getpid())]);
+server->join();
+print("the server stopped");

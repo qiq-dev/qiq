@@ -47,6 +47,13 @@ final class Socket {
         return new Socket(__socket_connect(host, port, tls, timeout));
     }
 
+    // Changes how many seconds each later read and write waits, as
+    // connect's `timeout` set it: longer for a reply that's slow to come,
+    // such as a long poll. Throws InvalidArgumentException for less than 1.
+    function setTimeout(int timeout): void {
+        __socket_set_timeout(this->handle, timeout);
+    }
+
     function write(string text): void {
         __socket_write(this->handle, text);
     }

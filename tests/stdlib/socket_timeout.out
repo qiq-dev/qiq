@@ -1,0 +1,4 @@
+timed out after about a second: true true
+HTTP/1.1 200 OK
+the timeout must be at least 1 second
+the server stopped

@@ -2610,6 +2610,7 @@ SOCKET_CLASS = """<h1>The Socket class</h1>
 <h2>Class synopsis</h2>
 <div class="synopsis"><code><span class="kw">final class</span> <span class="cls">Socket</span> {<br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">static function</span> <span class="fn">connect</span>(<span class="type">string</span> host, <span class="type">int</span> port, <span class="type">bool</span> tls = <span class="default">false</span>, <span class="type">int</span> timeout = <span class="default">30</span>): <span class="cls">Socket</span><br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">setTimeout</span>(<span class="type">int</span> timeout): <span class="type">void</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">write</span>(<span class="type">string</span> text): <span class="type">void</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">writeBytes</span>(<span class="type">byte[]</span> data): <span class="type">void</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">readLine</span>(): <span class="type">string</span><br>
@@ -2622,6 +2623,7 @@ SOCKET_CLASS = """<h1>The Socket class</h1>
 <thead><tr><th>Method</th><th>Description</th></tr></thead>
 <tbody>
 <tr><td><code>Socket::connect(host, port, tls, timeout)</code></td><td>Connects to a host name or IP address (IPv4 or IPv6). With <code>tls</code>, encrypts the connection and checks the server's certificate and host name against the system's CA certificates (or <code>SSL_CERT_FILE</code> / <code>SSL_CERT_DIR</code>); TLS 1.2 and 1.3 are supported. Every connect, read, and write waits at most <code>timeout</code> seconds.</td></tr>
+<tr><td><code>setTimeout(timeout)</code></td><td>Changes how many seconds each later read and write waits, as <code>connect</code>'s <code>timeout</code> set it: longer for a reply that's slow to come, such as a long poll or a blocking queue command, then back again. Throws <code>InvalidArgumentException</code> for less than 1.</td></tr>
 <tr><td><code>write(text)</code>, <code>writeBytes(data)</code></td><td>Sends a string (as UTF-8) or bytes, all of it.</td></tr>
 <tr><td><code>readLine()</code></td><td>The next line without <code>\\n</code> or <code>\\r\\n</code>, or <code>null</code> once the server has closed the connection. Bytes that aren't valid UTF-8 become U+FFFD, since network data can't be trusted to be well formed.</td></tr>
 <tr><td><code>read(length)</code></td><td>Up to <code>length</code> bytes, as soon as any arrive; an empty array once the connection is closed.</td></tr>
