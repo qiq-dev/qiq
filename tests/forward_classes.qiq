@@ -1,0 +1,98 @@
+// A class can name a class, interface, or enum declared further down the
+// file: in property, parameter, and return types, with new, ::, catch, and
+// instanceof. So two classes can refer to each other. Only extends,
+// implements, and type parameter bounds need the class declared first.
+
+// A tree whose nodes and their parent refer to each other.
+class Tree {
+    private Node root = null;
+
+    function add(string name): Node {
+        Node node = new Node(name, this);
+        if (this->root == null) {
+            this->root = node;
+        } else {
+            array_push(this->root->children, node);
+        }
+        return node;
+    }
+
+    function size(): int {
+        return this->root == null ? 0 : 1 + len(this->root->children);
+    }
+}
+
+class Node {
+    public Node[] children = [];
+
+    function __construct(public string name, public Tree tree) {}
+}
+
+Tree tree = new Tree();
+Node first = tree->add("root");
+tree->add("leaf");
+print(first->name, tree->size(), first->tree == tree);
+
+// Generic classes, enums, interfaces, and exceptions declared later.
+class Shop {
+    function stock(): Box<int> {
+        return new Box<int>(Later::COUNT);
+    }
+
+    function label(Size size = null): string {
+        return (size ?? Size::Large)->name;
+    }
+
+    function check(Priced item): string {
+        if (item instanceof Lamp) {
+            return "a lamp at " + to_string(item->price());
+        }
+        return "something else";
+    }
+
+    function fail(): void {
+        throw new OutOfStockException("none left");
+    }
+
+    function tryFail(): string {
+        try {
+            this->fail();
+        } catch (OutOfStockException e) {
+            return "caught: " + e->getMessage();
+        }
+        return "not caught";
+    }
+}
+
+Shop shop = new Shop();
+print(shop->stock()->value, shop->label(), shop->label(Size::Small));
+print(shop->check(new Lamp()), shop->tryFail(), Later::make()->value);
+
+final class Box<T> {
+    function __construct(public T value) {}
+}
+
+enum Size {
+    case Small;
+    case Large;
+}
+
+interface Priced {
+    function price(): int;
+}
+
+class Lamp implements Priced {
+    function price(): int {
+        return 40;
+    }
+}
+
+class OutOfStockException extends RuntimeException {}
+
+class Later {
+    const COUNT = 3;
+
+    static function make(): Box<string> {
+        return new Box("made later");
+    }
+}

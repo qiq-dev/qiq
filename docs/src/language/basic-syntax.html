@@ -24,7 +24,7 @@ print(total);
 <li>Any <code>import</code> declarations (see <a href="modules.html">Modules</a>).</li>
 <li>Declarations of functions, classes, and interfaces, and top-level statements, in any order. Top-level statements run in order when the program starts.</li>
 </ol>
-<p>Functions can be called before they are declared in the file. Classes and interfaces must be declared before they are used by name, for example as a parent class or a variable's type.</p>
+<p>Functions can be called before they are declared in the file, and classes, interfaces, and enums can be used before they are declared, as a variable's, property's, or parameter's type, with <code>new</code>, and so on, so two classes can refer to each other. Only a parent class after <code>extends</code>, an interface after <code>implements</code>, a type parameter's bound, and an enum whose case is a parameter's default must be declared earlier in the file.</p>
 
 <h2>Identifiers</h2>
 <p>Names of variables, functions, classes, properties, and methods start with a letter or underscore and continue with letters, digits, and underscores. Names are case-sensitive. Unlike PHP, variables don't start with <code>$</code>.</p>

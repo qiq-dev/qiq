@@ -43,7 +43,7 @@ rectangle 10
 <li>An interface can extend other interfaces: <code>interface Scalable extends Shape</code>.</li>
 <li>A concrete class must implement every interface method as a <code>public</code> method with the same parameter and return types. The implementation may be inherited from a parent class. An abstract class may leave interface methods to its subclasses.</li>
 <li>Interfaces can declare <a href="classes.html">constants</a> (public ones), which implementing classes share: <code>interface Limits { const MAX = 10; }</code> lets a class implementing it use <code>self::MAX</code>.</li>
-<li>Interfaces can't declare properties, constructors, static methods, or <code>final</code> methods, and can't be instantiated. They must be declared before use.</li>
+<li>Interfaces can't declare properties, constructors, static methods, or <code>final</code> methods, and can't be instantiated. A class must come after the interfaces it implements, and an interface after those it extends.</li>
 </ul>
 
 <h2>Interface types and dispatch</h2>

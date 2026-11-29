@@ -1672,6 +1672,10 @@ struct Parser {
     class_params_in_progress: Option<(u32, usize)>,
     class_names: HashMap<String, u32>,
     classes: Vec<ClassDef>,
+    /// The classes, interfaces, and enums of this module not yet parsed,
+    /// with their number of type parameters: named by reserve_class_names
+    /// so that types can refer to one declared further down the file.
+    reserved_arity: HashMap<u32, usize>,
     module: u32,
     module_tag: String,
     /// Whether `extern function` is allowed (standard library modules only).
@@ -1698,6 +1702,30 @@ const APPLIED_STATIC_ASSIGNMENT: &str =
 
 const INCREMENT_IS_A_STATEMENT: &str = "'++' and '--' are statements in qiq: write `i++;` on its own, then use i";
 
+/// How many type parameters the declaration's `<...>` at `at` lists (0
+/// without one): `<K: key, V>` has 2, `<T: Comparable<T>>` has 1.
+fn type_parameter_count(tokens: &[Token], at: usize) -> usize {
+    if !matches!(tokens.get(at).map(|token| &token.kind), Some(TokenKind::Less)) {
+        return 0;
+    }
+    let mut depth = 0isize;
+    let mut count = 1;
+    for token in &tokens[at..] {
+        match token.kind {
+            TokenKind::Less => depth += 1,
+            TokenKind::Greater => depth -= 1,
+            TokenKind::ShiftRight => depth -= 2,
+            TokenKind::Comma if depth == 1 => count += 1,
+            TokenKind::LeftBrace | TokenKind::Semicolon => break,
+            _ => {}
+        }
+        if depth <= 0 {
+            break;
+        }
+    }
+    count
+}
+
 impl Parser {
     fn array_of(&mut self, element: ValueType) -> ValueType {
         array_type_of(&mut self.array_types, element)
@@ -1721,9 +1749,48 @@ impl Parser {
     }
 
     /// Parses the declarations and statements after the module's imports.
+    /// Before the module is parsed, gives each class, interface, and enum it
+    /// declares its id and makes its name known, so a type can name one
+    /// declared further down the file (two classes can refer to each other).
+    /// Ids are handed out in the order of the declarations, which is the
+    /// order parse_class and parse_interface add them to `classes`. A name
+    /// already taken (imported, built in, or declared twice) isn't
+    /// reserved, so parsing the declaration reports it as before.
+    fn reserve_class_names(&mut self) {
+        let mut next = self.classes.len() as u32;
+        let mut depth = 0usize;
+        for at in self.cursor..self.tokens.len() {
+            match self.tokens[at].kind {
+                TokenKind::LeftBrace => depth += 1,
+                TokenKind::RightBrace => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            // A declaration starts a top-level statement, after its modifiers.
+            let starts_statement = at == self.cursor
+                || matches!(
+                    self.tokens[at - 1].kind,
+                    TokenKind::Semicolon | TokenKind::RightBrace | TokenKind::Private | TokenKind::Abstract | TokenKind::Final
+                );
+            let declares = matches!(self.tokens[at].kind, TokenKind::Class | TokenKind::Interface) || self.at_enum(at);
+            if depth != 0 || !starts_statement || !declares {
+                continue;
+            }
+            let Some(TokenKind::Identifier(name)) = self.tokens.get(at + 1).map(|token| &token.kind) else {
+                continue;
+            };
+            if !self.class_names.contains_key(name) {
+                let arity = type_parameter_count(&self.tokens, at + 2);
+                self.class_names.insert(name.clone(), next);
+                self.reserved_arity.insert(next, arity);
+            }
+            next += 1;
+        }
+    }
+
     fn parse_module(&mut self) -> Result<(Vec<Function>, Vec<Statement>), String> {
         let mut functions = Vec::new();
         let mut statements = Vec::new();
+        self.reserve_class_names();
         while !matches!(self.current().kind, TokenKind::End) {
             if is_import_at(&self.tokens, self.cursor) {
                 return Err(self.error("imports must appear before other declarations"));
@@ -1888,7 +1955,12 @@ impl Parser {
                 let known = match self.classes.get(class_id as usize) {
                     Some(class) => class.enumeration.as_ref().map(|enumeration| enumeration.cases.iter().any(|known| known.name == *case)),
                     // The enum being parsed, whose methods these are.
-                    None => self.current_enum_cases.as_ref().map(|cases| cases.contains(case)),
+                    None if self.current_class == Some(class_id) => self.current_enum_cases.as_ref().map(|cases| cases.contains(case)),
+                    // Declared further down: its cases aren't known yet.
+                    None => {
+                        let enum_name = self.class_names.iter().find(|(_, id)| **id == class_id).map_or("", |(name, _)| name.as_str());
+                        return Err(error_at(self, format!("default for '{name}': enum '{enum_name}' must be declared before a default can name one of its cases")));
+                    }
                 };
                 match known {
                     Some(true) => return Ok(default),
@@ -2164,6 +2236,7 @@ impl Parser {
         let generic = !type_params.is_empty();
         // Known from here, so `implements Comparable<Money>` can name it.
         let class_id = self.classes.len() as u32;
+        self.check_reserved_id(&name, class_id)?;
         self.class_names.insert(name.clone(), class_id);
         if generic {
             self.class_params_in_progress = Some((class_id, type_params.len()));
@@ -2189,9 +2262,11 @@ impl Parser {
         let parent_class = if matches!(self.current().kind, TokenKind::Extends) {
             self.advance();
             let parent_name = self.expect_identifier("expected parent class name after extends")?;
-            let parent_id = *self.class_names.get(&parent_name).ok_or_else(|| {
-                self.error(&format!("parent class '{parent_name}' must be declared first"))
-            })?;
+            let parent_id = *self
+                .class_names
+                .get(&parent_name)
+                .filter(|id| (**id as usize) < self.classes.len())
+                .ok_or_else(|| self.error(&format!("parent class '{parent_name}' must be declared first")))?;
             if self.generic_arity(parent_id) > 0 {
                 applied_parent = Some(self.parse_type_arguments(parent_id, &parent_name)?);
                 parent_template = Some(parent_id);
@@ -2613,11 +2688,24 @@ impl Parser {
         methods.push(method(self, "from", parameter(), enum_type, from));
     }
 
+    /// The id a declaration gets must be the one reserve_class_names gave its
+    /// name, or the types that named it ahead of it would mean another class.
+    fn check_reserved_id(&mut self, name: &str, id: u32) -> Result<(), String> {
+        match self.reserved_arity.remove(&id) {
+            Some(_) if self.class_names.get(name) == Some(&id) => Ok(()),
+            Some(_) => Err(self.error(&format!("internal error: '{name}' was given id {id} ahead of its declaration, but it belongs to another class"))),
+            // Not reserved: its name was taken, which check_class_name_is_free reported.
+            None => Ok(()),
+        }
+    }
+
     /// A class or interface name must not repeat a declared, imported, or
     /// built-in one.
     fn check_class_name_is_free(&self, name: &str) -> Result<(), String> {
         match self.class_names.get(name) {
             None => Ok(()),
+            // Reserved for this declaration by reserve_class_names.
+            Some(&existing) if existing as usize >= self.classes.len() => Ok(()),
             Some(&existing) if self.classes[existing as usize].module == self.module => {
                 Err(self.error(&format!("class '{name}' is already declared")))
             }
@@ -2635,9 +2723,11 @@ impl Parser {
         loop {
             let interface_name =
                 self.expect_identifier(&format!("expected interface name after {keyword}"))?;
-            let interface_id = *self.class_names.get(&interface_name).ok_or_else(|| {
-                self.error(&format!("interface '{interface_name}' must be declared first"))
-            })?;
+            let interface_id = *self
+                .class_names
+                .get(&interface_name)
+                .filter(|id| (**id as usize) < self.classes.len())
+                .ok_or_else(|| self.error(&format!("interface '{interface_name}' must be declared first")))?;
             if !self.classes[interface_id as usize].is_interface {
                 return Err(self.error(&format!("'{interface_name}' is a class, not an interface")));
             }
@@ -2677,6 +2767,7 @@ impl Parser {
             (Vec::new(), Vec::new())
         };
         let interface_id = self.classes.len() as u32;
+        self.check_reserved_id(&name, interface_id)?;
         self.class_names.insert(name.clone(), interface_id);
         if !type_params.is_empty() {
             self.class_params_in_progress = Some((interface_id, type_params.len()));
@@ -4266,6 +4357,10 @@ impl Parser {
             } else if matches!(self.current().kind, TokenKind::Colon) {
                 self.advance();
                 let bound_at = self.error("");
+                let bound_name = match &self.current().kind {
+                    TokenKind::Identifier(name) => name.clone(),
+                    _ => String::new(),
+                };
                 let bound = match &self.current().kind {
                     TokenKind::Identifier(name) if self.class_names.contains_key(name) => self.parse_scalar_type()?,
                     TokenKind::Identifier(name) => {
@@ -4273,6 +4368,14 @@ impl Parser {
                     }
                     _ => return Err(self.error("expected the class or interface a type parameter must be, as in `T: Comparable`")),
                 };
+                let bound_class = match bound {
+                    ValueType::Class(class_id) => Some(class_id),
+                    ValueType::Applied(application) => Some(self.generics.applications[application as usize].generic),
+                    _ => None,
+                };
+                if bound_class.is_some_and(|class_id| class_id as usize >= self.classes.len()) {
+                    return Err(format!("{bound_at}'{bound_name}' must be declared before it's used as a bound"));
+                }
                 if let ValueType::Applied(application) = bound {
                     let generic = self.generics.applications[application as usize].generic;
                     if !self.classes.get(generic as usize).is_some_and(|class| class.is_interface) {
@@ -4311,7 +4414,10 @@ impl Parser {
     fn generic_arity(&self, class_id: u32) -> usize {
         match self.classes.get(class_id as usize) {
             Some(class) => class.type_params.len(),
-            None => self.class_params_in_progress.filter(|(id, _)| *id == class_id).map_or(0, |(_, count)| count),
+            None => match self.class_params_in_progress.filter(|(id, _)| *id == class_id) {
+                Some((_, count)) => count,
+                None => self.reserved_arity.get(&class_id).copied().unwrap_or(0),
+            },
         }
     }
 
@@ -16252,6 +16358,7 @@ impl<'a> Loader<'a> {
             class_params_in_progress: None,
             class_names,
             classes: std::mem::take(&mut self.classes),
+            reserved_arity: HashMap::new(),
             module: id,
             module_tag: tag,
             allow_extern: is_stdlib,
@@ -17537,6 +17644,40 @@ mod tests {
             assert!(error.contains(message), "{source}: expected '{message}', got '{error}'");
         }
     }
+    #[test]
+    fn types_can_name_classes_declared_later() {
+        let sources = [
+            "class A { B b = null; function make(): B { return new B(this); } } class B { function __construct(public A a) {} } print(new A()->make()->a);",
+            "class A { function box(): Box<int> { return new Box<int>(1); } } class Box<T> { function __construct(public T value) {} } print(new A()->box()->value);",
+            "function check(Shape s): bool { return s instanceof Square; } interface Shape {} class Square implements Shape {} print(check(new Square()));",
+            "class A { function run(): void { try { throw new Late(\"x\"); } catch (Late e) { print(e->getMessage()); } } } class Late extends Exception {}",
+            "class A { function size(): int { return Sizes::MAX; } } class Sizes { const MAX = 9; }",
+            "class Pair<A, B> { function swap(): Swapped<B, A> { return new Swapped<B, A>(); } } class Swapped<K, V> {}",
+        ];
+        for source in sources {
+            if let Err(error) = compile_source(source) {
+                panic!("{source}: {error}");
+            }
+        }
+    }
+
+    #[test]
+    fn extends_implements_and_bounds_still_need_earlier_declarations() {
+        let cases = [
+            ("class A extends A {}", "parent class 'A' must be declared first"),
+            ("interface I extends I {}", "interface 'I' must be declared first"),
+            ("class S<T: Later> {} interface Later {}", "'Later' must be declared before it's used as a bound"),
+            ("class A { function f(Size s = Size::Big): void {} } enum Size { case Big; }", "enum 'Size' must be declared before a default can name one of its cases"),
+            ("class A { B b = null; } class B {} class B {}", "class 'B' is already declared"),
+            ("class Exception {}", "class 'Exception' is already imported or built in"),
+            ("class A { Missing m = null; }", "expected a built-in or declared class type"),
+        ];
+        for (source, message) in cases {
+            let error = compile_source(source).unwrap_err();
+            assert!(error.contains(message), "{source}: expected '{message}', got '{error}'");
+        }
+    }
+
     #[test]
     fn objects_store_their_class_id_in_a_header_slot() {
         let source = "class A {} class B { private int value; function __construct() { this->value = 3; } } B b = new B();";
