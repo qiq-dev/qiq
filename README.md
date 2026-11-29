@@ -51,6 +51,7 @@ qiq run hello.qiq [arguments...]     # compile and run, like `go run` or `php he
 qiq build hello.qiq                  # write the executable ./hello
 qiq build hello.qiq -o app           # choose the output name
 qiq build hello.qiq --emit-llvm      # also write the generated LLVM IR (app.ll)
+qiq build hello.qiq --cpu x86-64-v3  # use AVX2 and FMA (CPUs since about 2015)
 qiq check hello.qiq                  # report compile errors without building
 qiq test                             # run the test_ functions in the .qiq files here
 qiq serve public --port 8080         # serve a directory over HTTP, like `php -S`

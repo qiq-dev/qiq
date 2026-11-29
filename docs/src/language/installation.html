@@ -50,6 +50,7 @@ qiq run hello.qiq [arguments...]    # compile to a temporary executable and run 
 qiq build hello.qiq                 # write the executable ./hello
 qiq build hello.qiq -o app          # choose the output name
 qiq build hello.qiq --emit-llvm     # also write hello.ll, the generated LLVM IR
+qiq build hello.qiq --cpu x86-64-v3 # build for newer CPUs, with AVX2 and FMA
 qiq test                            # run the test_ functions in the .qiq files here (see Testing)
 qiq serve public --port 8080        # serve a directory over HTTP, like `php -S`
 qiq mod init github.com/you/app     # make this directory a module (see Packages)
@@ -64,6 +65,7 @@ qiq version                         # show the version
 <li>Both commands optimize the program (like <code>-O2</code>). A small program compiles in about a fifth of a second.</li>
 <li>Compile errors name the file and, for syntax errors, the line and column: <code>hello.qiq:3:12: expected ';' after declaration</code>.</li>
 <li><code>qiq serve [directory] [--host host] [--port port] [--workers n]</code> serves a directory's files (the current one by default) at <code>http://127.0.0.1:8000/</code>; see <a href="ref.http-server.html">HTTP server</a>.</li>
+<li><code>--cpu</code> (for <code>build</code>, <code>run</code>, and <code>test</code>) chooses the CPUs to build for. The default, <code>x86-64</code>, runs on every x86-64 machine. <code>x86-64-v2</code>, <code>x86-64-v3</code>, and <code>x86-64-v4</code> are the x86-64 levels: v3 adds AVX2 and FMA, which most CPUs since about 2015 have, and v4 adds AVX-512. <code>native</code> is the machine you build on. A higher level can make numeric loops over arrays much faster; most other code runs about the same. A program built for a level checks the CPU when it starts, and on one without it exits with a message saying which <code>--cpu</code> to build with instead. The <code>QIQ_CPU</code> environment variable sets the default, as in <code>QIQ_CPU=x86-64-v3 qiq test</code>. For <code>qiq run</code>, it goes before the file: <code>qiq run --cpu x86-64-v3 main.qiq</code>.</li>
 <li>The older form <code>qiq hello.qiq -o hello</code> still works and means <code>qiq build</code>.</li>
 </ul>
 

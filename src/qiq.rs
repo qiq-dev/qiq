@@ -16,7 +16,8 @@ use inkwell::context::Context;
 use inkwell::memory_buffer::MemoryBuffer;
 use inkwell::module::Linkage;
 use inkwell::passes::PassBuilderOptions;
-use inkwell::targets::{CodeModel, FileType, InitializationConfig, RelocMode, Target, TargetTriple};
+use inkwell::attributes::AttributeLoc;
+use inkwell::targets::{CodeModel, FileType, InitializationConfig, RelocMode, Target, TargetMachine, TargetTriple};
 use inkwell::OptimizationLevel;
 
 /// Compiled programs are static x86-64 Linux executables linked against musl.
@@ -24,10 +25,12 @@ const TARGET_TRIPLE: &str = "x86_64-unknown-linux-musl";
 
 const USAGE: &str = "\
 Usage:
-  qiq run <file.qiq> [arguments...]          compile and run a program
-  qiq build <file.qiq> [-o <output>] [--emit-llvm]
+  qiq run [--cpu <level>] <file.qiq> [arguments...]
+                                             compile and run a program
+  qiq build <file.qiq> [-o <output>] [--emit-llvm] [--cpu <level>]
                                              compile a program to an executable
-  qiq test [paths...] [-run <text>] [-v]     run the test_ functions in files or directories
+  qiq test [paths...] [-run <text>] [-v] [--cpu <level>]
+                                             run the test_ functions in files or directories
   qiq check <file.qiq> [--stdin]             report compile errors without building
                                              (--stdin: read the file's text from stdin)
   qiq serve [directory] [--host <host>] [--port <port>] [--workers <n>]
@@ -43,6 +46,12 @@ runs on any x86-64 Linux machine without qiq or any libraries installed. qiq
 needs no other tools: LLVM, the runtime, libc, and the linker are built in.
 --emit-llvm also writes the generated LLVM IR next to the output (<output>.ll).
 
+--cpu chooses the x86-64 CPUs to build for: x86-64 (the default, any x86-64
+machine), x86-64-v2, x86-64-v3 (AVX2 and FMA, most CPUs since about 2015),
+x86-64-v4 (AVX-512), or native (this machine's). A higher level makes
+numeric loops faster; a program built for one checks the CPU when it starts,
+and on an older one exits with a message saying so. QIQ_CPU sets the default.
+
 `qiq test` runs each top-level function named test_... that takes a Test from
 std/testing, in the files given, or in every .qiq file below the current
 directory that has one. A file's own top-level code doesn't run. -run runs only
@@ -52,6 +61,69 @@ the tests whose names contain <text>; -v lists every test, not just failures.
 http://127.0.0.1:8000/, logging each request. --host 0.0.0.0 makes it
 reachable from other machines; --workers sets how many processes serve
 requests (default: one per CPU).";
+
+/// The x86-64 CPUs a program is built for: `--cpu`, or QIQ_CPU. The
+/// baseline runs on every x86-64 machine; the psABI's higher levels add
+/// instructions LLVM can use, such as AVX2 and FMA at x86-64-v3 (most CPUs
+/// since about 2015), and `native` is the machine qiq runs on.
+#[derive(Clone, Debug, PartialEq)]
+struct Cpu {
+    /// LLVM's name for it: x86-64, x86-64-v3, or the host's (znver3).
+    name: String,
+    /// For `native`, the host's features; otherwise the name implies them.
+    features: String,
+    /// 1 to 4 for x86-64 to x86-64-v4, or 0 for native: the level the
+    /// program checks the CPU for when it starts (stdlib/runtime/program.c).
+    level: i32,
+}
+
+const CPU_LEVELS: &str = "x86-64, x86-64-v2, x86-64-v3, x86-64-v4, or native";
+
+impl Cpu {
+    fn baseline() -> Self {
+        Cpu { name: "x86-64".to_string(), features: String::new(), level: 1 }
+    }
+
+    fn parse(value: &str) -> Result<Self, String> {
+        let level = match value {
+            "x86-64" | "x86-64-v1" | "v1" => 1,
+            "x86-64-v2" | "v2" => 2,
+            "x86-64-v3" | "v3" => 3,
+            "x86-64-v4" | "v4" => 4,
+            "native" => {
+                return Ok(Cpu {
+                    name: TargetMachine::get_host_cpu_name().to_string(),
+                    features: TargetMachine::get_host_cpu_features().to_string(),
+                    level: 0,
+                })
+            }
+            _ => return Err(format!("unknown CPU '{value}': use {CPU_LEVELS}")),
+        };
+        let name = if level == 1 { "x86-64".to_string() } else { format!("x86-64-v{level}") };
+        Ok(Cpu { name, features: String::new(), level })
+    }
+
+    /// QIQ_CPU, or the baseline.
+    fn from_environment() -> Result<Self, String> {
+        match env::var("QIQ_CPU") {
+            Ok(value) if !value.is_empty() => Cpu::parse(&value).map_err(|error| format!("QIQ_CPU: {error}")),
+            _ => Ok(Cpu::baseline()),
+        }
+    }
+}
+
+/// Reads `--cpu <level>` or `--cpu=<level>` when `argument` is one, taking
+/// its value from `args`.
+fn cpu_option(argument: &str, args: &mut impl Iterator<Item = String>) -> Result<Option<Cpu>, String> {
+    if let Some(value) = argument.strip_prefix("--cpu=") {
+        return Cpu::parse(value).map(Some);
+    }
+    if argument == "--cpu" {
+        let value = args.next().ok_or(format!("--cpu needs a value: {CPU_LEVELS}"))?;
+        return Cpu::parse(&value).map(Some);
+    }
+    Ok(None)
+}
 
 /// A directory for intermediate files, removed when dropped.
 struct TempDir(PathBuf);
@@ -75,31 +147,31 @@ impl Drop for TempDir {
 /// keeping the LLVM IR at `emit_llvm`. Everything happens in this process:
 /// LLVM optimizes the program together with the runtime and emits an object
 /// file, and the embedded linker links it against the embedded musl libc.
-fn build(input: &str, output: &Path, emit_llvm: Option<&Path>) -> Result<(), String> {
+fn build(input: &str, output: &Path, emit_llvm: Option<&Path>, cpu: &Cpu) -> Result<(), String> {
     // Errors from compile_file already name the file they occurred in.
     let ir = compiler::compile_file(input)?;
-    build_ir(&ir, output, emit_llvm)
+    build_ir(&ir, output, emit_llvm, cpu)
 }
 
 /// Builds an executable from a program's LLVM IR.
-fn build_ir(ir: &str, output: &Path, emit_llvm: Option<&Path>) -> Result<(), String> {
+fn build_ir(ir: &str, output: &Path, emit_llvm: Option<&Path>, cpu: &Cpu) -> Result<(), String> {
     if let Some(path) = emit_llvm {
         std::fs::write(path, &ir).map_err(|error| format!("could not write {}: {error}", path.display()))?;
     }
     let work = TempDir::new("build")?;
     let object = work.0.join("program.o");
-    emit_object(ir, &object)?;
+    emit_object(ir, &object, cpu)?;
     link(&work.0, &object, output)
 }
 
 /// Optimizes the program's IR, with the runtime linked in, into an object file.
-fn emit_object(ir: &str, object: &Path) -> Result<(), String> {
+fn emit_object(ir: &str, object: &Path, cpu: &Cpu) -> Result<(), String> {
     Target::initialize_x86(&InitializationConfig::default());
     let triple = TargetTriple::create(TARGET_TRIPLE);
     let target = Target::from_triple(&triple)
         .map_err(|error| format!("LLVM could not set up the {TARGET_TRIPLE} target: {error}"))?;
     let machine = target
-        .create_target_machine(&triple, "x86-64", "", OptimizationLevel::Default, RelocMode::Static, CodeModel::Default)
+        .create_target_machine(&triple, &cpu.name, &cpu.features, OptimizationLevel::Default, RelocMode::Static, CodeModel::Default)
         .ok_or_else(|| format!("LLVM could not create a {TARGET_TRIPLE} target machine"))?;
     let context = Context::create();
     // An error here is a compiler bug: qiq generated IR that LLVM rejects.
@@ -119,6 +191,29 @@ fn emit_object(ir: &str, object: &Path) -> Result<(), String> {
             .link_in_module(runtime)
             .map_err(|error| internal("linking the runtime", error.to_string()))?;
     }
+    // The level the program checks the CPU for before main.
+    // The runtime, linked in above, declares it.
+    let level = module
+        .get_global("qiq_cpu_level")
+        .unwrap_or_else(|| module.add_global(context.i32_type(), None, "qiq_cpu_level"));
+    level.set_initializer(&context.i32_type().const_int(cpu.level as u64, false));
+    level.set_constant(true);
+    // The runtime was compiled for the baseline, which its functions name.
+    // For another CPU they take the target machine's instead, so the runtime
+    // uses the newer instructions too, except the check that the CPU has
+    // them, which must run on any x86-64 CPU.
+    if *cpu != Cpu::baseline() {
+        const BASELINE_ONLY: [&str; 4] = ["qiq_check_cpu", "qiq_supported_level", "qiq_cpuid", "qiq_saved_state"];
+        for function in module.get_functions() {
+            let name = function.get_name().to_string_lossy();
+            if function.count_basic_blocks() == 0 || BASELINE_ONLY.iter().any(|kept| name.starts_with(kept)) {
+                continue;
+            }
+            for attribute in ["target-cpu", "target-features", "tune-cpu"] {
+                function.remove_string_attribute(AttributeLoc::Function, attribute);
+            }
+        }
+    }
     // The module is the whole program, so everything but `main` can be
     // internal. The optimizer then drops what nothing uses: runtime helpers
     // and standard library methods the program never calls.
@@ -129,7 +224,8 @@ fn emit_object(ir: &str, object: &Path) -> Result<(), String> {
     }
     let mut global = module.get_first_global();
     while let Some(value) = global {
-        if value.get_initializer().is_some() {
+        // Not LLVM's own, such as llvm.global_ctors (the runtime's CPU check).
+        if value.get_initializer().is_some() && !value.get_name().to_bytes().starts_with(b"llvm.") {
             value.set_linkage(Linkage::Internal);
         }
         global = value.get_next_global();
@@ -183,12 +279,17 @@ fn link(work: &Path, object: &Path, output: &Path) -> Result<(), String> {
     libwild::run(args).map_err(|error| failed(error.to_string()))
 }
 
-/// `qiq build <file> [-o <output>] [--emit-llvm]`
+/// `qiq build <file> [-o <output>] [--emit-llvm] [--cpu <level>]`
 fn command_build(mut args: impl Iterator<Item = String>) -> Result<(), String> {
     let mut input = None;
     let mut output = None;
     let mut emit_llvm = false;
+    let mut cpu = Cpu::from_environment()?;
     while let Some(argument) = args.next() {
+        if let Some(chosen) = cpu_option(&argument, &mut args)? {
+            cpu = chosen;
+            continue;
+        }
         match argument.as_str() {
             "-o" => output = Some(args.next().ok_or("missing output after -o")?),
             "--emit-llvm" => emit_llvm = true,
@@ -208,7 +309,7 @@ fn command_build(mut args: impl Iterator<Item = String>) -> Result<(), String> {
         ),
     };
     let ir_path = emit_llvm.then(|| output.with_extension("ll"));
-    build(&input, &output, ir_path.as_deref())
+    build(&input, &output, ir_path.as_deref(), &cpu)
 }
 
 /// `qiq check <file> [--stdin]`: compile without optimizing or linking, to
@@ -240,10 +341,20 @@ fn command_check(args: impl Iterator<Item = String>) -> Result<(), String> {
 /// `qiq run <file> [arguments...]`: build into a temporary directory, run the
 /// program with the arguments, and exit with its status.
 fn command_run(mut args: impl Iterator<Item = String>) -> Result<i32, String> {
-    let input = args.next().ok_or(format!("missing input file\n\n{USAGE}"))?;
+    // Options for qiq come before the file; the arguments after it are the
+    // program's.
+    let mut cpu = Cpu::from_environment()?;
+    let input = loop {
+        let argument = args.next().ok_or(format!("missing input file\n\n{USAGE}"))?;
+        match cpu_option(&argument, &mut args)? {
+            Some(chosen) => cpu = chosen,
+            None if argument.starts_with('-') => return Err(format!("unknown option '{argument}'\n\n{USAGE}")),
+            None => break argument,
+        }
+    };
     let work = TempDir::new("run")?;
     let executable = work.0.join("program");
-    build(&input, &executable, None)?;
+    build(&input, &executable, None, &cpu)?;
     // The program sees the source file as its name (argv()[0]), not the
     // temporary executable.
     run_executable(&executable, &input, args)
@@ -285,7 +396,12 @@ fn command_test(mut args: impl Iterator<Item = String>) -> Result<i32, String> {
     let mut paths = Vec::new();
     let mut filter = None;
     let mut verbose = false;
+    let mut cpu = Cpu::from_environment()?;
     while let Some(argument) = args.next() {
+        if let Some(chosen) = cpu_option(&argument, &mut args)? {
+            cpu = chosen;
+            continue;
+        }
         match argument.as_str() {
             "-run" | "--run" => filter = Some(args.next().ok_or("missing text after -run")?),
             "-v" | "--verbose" => verbose = true,
@@ -339,7 +455,7 @@ fn command_test(mut args: impl Iterator<Item = String>) -> Result<i32, String> {
             continue;
         }
         let executable = work.0.join(format!("test{index}"));
-        if let Err(error) = build_ir(&program.ir, &executable, None) {
+        if let Err(error) = build_ir(&program.ir, &executable, None, &cpu) {
             eprintln!("qiq: {error}");
             println!("FAIL\t{shown}\t[build failed]");
             failed = true;
@@ -451,7 +567,7 @@ fn command_serve(mut args: impl Iterator<Item = String>) -> Result<i32, String> 
     let ir = compiler::compile_source(SERVE_PROGRAM)?;
     let work = TempDir::new("serve")?;
     let executable = work.0.join("server");
-    build_ir(&ir, &executable, None)?;
+    build_ir(&ir, &executable, None, &Cpu::baseline())?;
     run_executable(&executable, "qiq serve", [directory, host, port, workers].into_iter())
 }
 
@@ -520,5 +636,33 @@ fn main() {
             eprintln!("qiq: {error}");
             process::exit(1);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cpu_levels_parse() {
+        assert_eq!(Cpu::parse("x86-64").unwrap(), Cpu::baseline());
+        assert_eq!(Cpu::parse("v1").unwrap(), Cpu::baseline());
+        let v3 = Cpu::parse("x86-64-v3").unwrap();
+        assert_eq!((v3.name.as_str(), v3.features.as_str(), v3.level), ("x86-64-v3", "", 3));
+        assert_eq!(Cpu::parse("v4").unwrap().name, "x86-64-v4");
+        let native = Cpu::parse("native").unwrap();
+        assert_eq!(native.level, 0, "a native build has no CPU check");
+        assert!(!native.name.is_empty());
+        assert!(Cpu::parse("x86-64-v5").unwrap_err().contains("unknown CPU 'x86-64-v5': use x86-64, x86-64-v2"));
+    }
+
+    #[test]
+    fn cpu_options_read_either_form() {
+        let mut rest = vec!["x86-64-v2".to_string(), "main.qiq".to_string()].into_iter();
+        assert_eq!(cpu_option("--cpu", &mut rest).unwrap().unwrap().level, 2);
+        assert_eq!(rest.next().as_deref(), Some("main.qiq"));
+        assert_eq!(cpu_option("--cpu=v3", &mut std::iter::empty()).unwrap().unwrap().level, 3);
+        assert_eq!(cpu_option("-o", &mut std::iter::empty()).unwrap(), None);
+        assert!(cpu_option("--cpu", &mut std::iter::empty()).unwrap_err().contains("--cpu needs a value"));
     }
 }

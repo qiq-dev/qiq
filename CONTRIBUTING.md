@@ -12,6 +12,8 @@ Building happens entirely inside the `qiq` process and never runs another progra
 
 Programs are compiled with `-O2` for the `x86_64-unknown-linux-musl` target. `qiq build hello.qiq --emit-llvm` writes the generated IR to `hello.ll`, which helps when debugging code generation.
 
+The CPU is baseline x86-64 unless `--cpu` (or `QIQ_CPU`) chooses a higher level, such as `x86-64-v3`. The runtime's bitcode names the baseline in each function's `target-cpu` and `target-features` attributes, so `emit_object` in `src/qiq.rs` removes them for another level, letting the runtime use the newer instructions too. The exception is the CPU check in `stdlib/runtime/program.c`, a constructor that runs before `main` and must run on any x86-64 CPU. It reads `qiq_cpu_level`, which `emit_object` defines in every program, and exits with a message when the CPU lacks the level the program was built for, where the program would otherwise die of SIGILL.
+
 ## The standard library and runtime
 
 ```
