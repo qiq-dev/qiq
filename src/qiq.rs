@@ -234,7 +234,12 @@ fn emit_object(ir: &str, object: &Path, cpu: &Cpu) -> Result<(), String> {
         .verify()
         .map_err(|error| internal("verifying the generated IR", error.to_string()))?;
     module
-        .run_passes("default<O2>", &machine, PassBuilderOptions::create())
+        // Hot/cold splitting first moves what only runs when an exception is
+        // thrown (code around the calls the compiler marks cold) into
+        // functions of its own, so that what's left inlines well. It runs
+        // after SROA, so that locals are values rather than stack slots the
+        // moved code would need the address of.
+        .run_passes("function(sroa,early-cse,simplifycfg),hotcoldsplit,default<O2>", &machine, PassBuilderOptions::create())
         .map_err(|error| internal("optimizing", error.to_string()))?;
     machine
         .write_to_file(&module, FileType::Object, object)

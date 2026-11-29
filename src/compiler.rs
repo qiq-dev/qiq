@@ -978,6 +978,24 @@ fn keyword_text(kind: &TokenKind) -> Option<&'static str> {
     })
 }
 
+/// `ir` with each call in it marked COLD (unless it already is).
+fn mark_calls_cold(ir: &str) -> String {
+    let mut marked = String::with_capacity(ir.len() + 64);
+    for line in ir.split_inclusive('\n') {
+        let code = line.trim_end_matches('\n');
+        let is_call = code.trim_start().starts_with("call ") || code.contains(" = call ");
+        if is_call && !code.contains(COLD) && code.ends_with(')') {
+            marked.push_str(code);
+            marked.push(' ');
+            marked.push_str(COLD);
+            marked.push_str(&line[code.len()..]);
+        } else {
+            marked.push_str(line);
+        }
+    }
+    marked
+}
+
 fn tuple_elements(value_type: ValueType, classes: &[ClassDef], generics: &Generics) -> Option<Vec<ValueType>> {
     match value_type {
         ValueType::Class(class_id) => match &classes.get(class_id as usize)?.instance_of {
@@ -5183,7 +5201,15 @@ const ARRAY_DATA_OFFSET: usize = 8;
 /// only accesses that are certainly to a header or an element are tagged.
 const TBAA_ARRAY_HEADER: &str = "!tbaa !9001";
 const TBAA_ARRAY_ELEMENT: &str = "!tbaa !9002";
-const TBAA_DEFINITIONS: &str = "\n!9000 = !{!\"qiq\"}\n!9003 = !{!\"array header\", !9000, i64 0}\n!9004 = !{!\"array element\", !9000, i64 0}\n!9001 = !{!9003, !9003, i64 0}\n!9002 = !{!9004, !9004, i64 0}\n";
+const TBAA_DEFINITIONS: &str = "\nattributes #9990 = { cold }\n!9000 = !{!\"qiq\"}\n!9003 = !{!\"array header\", !9000, i64 0}\n!9004 = !{!\"array element\", !9000, i64 0}\n!9001 = !{!9003, !9003, i64 0}\n!9002 = !{!9004, !9004, i64 0}\n";
+/// The attribute group of calls that only happen when an exception is
+/// thrown (defined with TBAA_DEFINITIONS): marked cold, LLVM keeps them out
+/// of line, and its hot/cold splitting (see src/qiq.rs) moves the code
+/// around them into functions of their own. A function such as
+/// `if (len(a) != len(b)) throw new InvalidArgumentException(...);` is then
+/// small enough to inline, and its callers learn that the lengths are equal.
+const COLD: &str = "#9990";
+
 /// A check's failing branch: rarely taken.
 const UNLIKELY_TRUE: &str = "!prof !{!\"branch_weights\", i32 1, i32 1048575}";
 const LIKELY_TRUE: &str = "!prof !{!\"branch_weights\", i32 1048575, i32 1}";
@@ -6272,6 +6298,7 @@ impl Emitter {
                     terminated = true;
                 }
                 StatementKind::Throw(expression) => {
+                    let thrown_from = body.len();
                     let value = self.emit_expression(expression, &variables, &mut body)?;
                     let exception = self.exception_class()?;
                     match value.value_type {
@@ -6296,6 +6323,10 @@ impl Emitter {
                     body.push_str(&format!(
                         "  store ptr {operand}, ptr @qiq_pending_exception, align 8\n  br label %{handler}\n"
                     ));
+                    // Making the exception only happens when it's thrown.
+                    let thrown = mark_calls_cold(&body[thrown_from..]);
+                    body.truncate(thrown_from);
+                    body.push_str(&thrown);
                     terminated = true;
                 }
                 StatementKind::Try {
@@ -6608,7 +6639,7 @@ impl Emitter {
                     if exhaustive {
                         let enum_name = self.classes[enum_subject.expect("an enum switch") as usize].name.clone();
                         let text = self.string_literal(format!("switch on a null {enum_name}").as_bytes());
-                        body.push_str(&format!("{unmatched}:\n  call void @qiq_raise(i32 0, ptr {text})\n"));
+                        body.push_str(&format!("{unmatched}:\n  call void @qiq_raise(i32 0, ptr {text}) {COLD}\n"));
                         self.emit_exception_check(&mut body);
                         body.push_str("  unreachable\n");
                     }
@@ -7194,7 +7225,7 @@ impl Emitter {
         let is_null = self.new_register();
         let text = self.string_literal(message.as_bytes());
         body.push_str(&format!(
-            "  {is_null} = icmp eq ptr {}, null\n  br i1 {is_null}, label %null{id}, label %notnull{id}, !prof !{{!\"branch_weights\", i32 1, i32 1048575}}\nnull{id}:\n  call void @qiq_raise(i32 0, ptr {text})\n",
+            "  {is_null} = icmp eq ptr {}, null\n  br i1 {is_null}, label %null{id}, label %notnull{id}, !prof !{{!\"branch_weights\", i32 1, i32 1048575}}\nnull{id}:\n  call void @qiq_raise(i32 0, ptr {text}) {COLD}\n",
             object.operand
         ));
         self.emit_exception_check(body);
@@ -10664,7 +10695,7 @@ impl Emitter {
             if exhaustive {
                 let enum_name = self.classes[enum_subject.expect("an enum match") as usize].name.clone();
                 let text = self.string_literal(format!("match on a null {enum_name}").as_bytes());
-                body.push_str(&format!("  call void @qiq_raise(i32 0, ptr {text})\n"));
+                body.push_str(&format!("  call void @qiq_raise(i32 0, ptr {text}) {COLD}\n"));
                 self.emit_exception_check(body);
                 body.push_str("  unreachable\n");
             } else {
@@ -12138,7 +12169,7 @@ impl Emitter {
             self.next_label += 1;
             let operand = &value.operand;
             body.push_str(&format!(
-                "  %len.null{id} = icmp eq ptr {operand}, null\n  br i1 %len.null{id}, label %len.slow{id}, label %len.fast{id}, {UNLIKELY_TRUE}\nlen.slow{id}:\n  call i64 @qiq_len_array(ptr {operand})\n"
+                "  %len.null{id} = icmp eq ptr {operand}, null\n  br i1 %len.null{id}, label %len.slow{id}, label %len.fast{id}, {UNLIKELY_TRUE}\nlen.slow{id}:\n  call i64 @qiq_len_array(ptr {operand}) {COLD}\n"
             ));
             self.emit_exception_check(body);
             let register = self.new_register();
@@ -12629,7 +12660,7 @@ impl Emitter {
         self.next_label += 1;
         let operand = &array.operand;
         body.push_str(&format!(
-            "  %chk.null{id} = icmp eq ptr {operand}, null\n  br i1 %chk.null{id}, label %chk.slow{id}, label %chk.length{id}, {UNLIKELY_TRUE}\nchk.length{id}:\n  %chk.l{id} = load i64, ptr {operand}, align 8, {TBAA_ARRAY_HEADER}\n  %chk.in{id} = icmp ult i64 {index}, %chk.l{id}\n  br i1 %chk.in{id}, label %chk.fast{id}, label %chk.slow{id}, {LIKELY_TRUE}\nchk.slow{id}:\n  call void @qiq_array_check_index(ptr {operand}, i64 {index})\n"
+            "  %chk.null{id} = icmp eq ptr {operand}, null\n  br i1 %chk.null{id}, label %chk.slow{id}, label %chk.length{id}, {UNLIKELY_TRUE}\nchk.length{id}:\n  %chk.l{id} = load i64, ptr {operand}, align 8, {TBAA_ARRAY_HEADER}\n  %chk.in{id} = icmp ult i64 {index}, %chk.l{id}\n  br i1 %chk.in{id}, label %chk.fast{id}, label %chk.slow{id}, {LIKELY_TRUE}\nchk.slow{id}:\n  call void @qiq_array_check_index(ptr {operand}, i64 {index}) {COLD}\n"
         ));
         // The runtime only gets here for a null array or an index out of
         // range, and then always throws: telling LLVM so keeps the call out
@@ -12742,7 +12773,7 @@ impl Emitter {
         let function = self.trace_function_name();
         let function = self.string_literal(function.as_bytes());
         Some(format!(
-            "  call void @qiq_{symbol}___locate(ptr {exception}, ptr {file}, i64 {line}, ptr {function}, i1 zeroext {thrown})\n"
+            "  call void @qiq_{symbol}___locate(ptr {exception}, ptr {file}, i64 {line}, ptr {function}, i1 zeroext {thrown}) {COLD}\n"
         ))
     }
 
@@ -12839,7 +12870,7 @@ impl Emitter {
                 &mut body,
             )?;
             body.push_str(&format!(
-                "  call void @qiq_raise(i32 0, ptr {})\n  ret ptr null\n",
+                "  call void @qiq_raise(i32 0, ptr {}) {COLD}\n  ret ptr null\n",
                 message.operand
             ));
         } else {
@@ -19721,7 +19752,12 @@ mod tests {
         let main = main_ir(&ir);
         // An exception is placed at the call (line 1 of the source string) on its way to the handler.
         assert!(main.contains("%v0 = call i64 @f()\n  %pending0 = load ptr, ptr @qiq_pending_exception, align 8\n  %thrown0 = icmp ne ptr %pending0, null\n  br i1 %thrown0, label %locate0, label %ok0\nlocate0:\n  store ptr null, ptr @qiq_pending_exception, align 8\n  call void @qiq_stdlib.exceptions.Exception___locate(ptr %pending0, ptr getelementptr"), "{main}");
-        assert!(main.contains(", i64 1, ptr getelementptr inbounds ({ i64, i32, i32, [5 x i8] }, ptr @.str1, i32 0, i32 3), i1 zeroext false)\n  store ptr %pending0, ptr @qiq_pending_exception, align 8\n  br label %unwind\nok0:\n"), "{main}");
+        assert!(main.contains(", i64 1, ptr getelementptr inbounds ({ i64, i32, i32, [5 x i8] }, ptr @.str1, i32 0, i32 3), i1 zeroext false) #9990\n  store ptr %pending0, ptr @qiq_pending_exception, align 8\n  br label %unwind\nok0:\n"), "{main}");
+        // Placing it, and making and throwing an exception, are marked cold.
+        assert!(ir.contains("attributes #9990 = { cold }"), "{ir}");
+        let thrown = compile_source("function f(int n): int { if (n < 0) { throw new InvalidArgumentException(\"negative\"); } return n; } print(f(1));").unwrap();
+        let f = thrown.split("define i64 @f(").nth(1).unwrap().split("\n}\n").next().unwrap();
+        assert!(f.contains("call nonnull ptr @qiq_object_new(") && f.lines().filter(|line| line.contains(" call ") && !line.contains("@llvm.")).all(|line| line.ends_with("#9990")), "{f}");
         // main reports uncaught exceptions; other functions return to their caller.
         assert!(main.contains("unwind:\n  %uncaught = load ptr, ptr @qiq_pending_exception"));
         assert!(main.contains("call void @qiq_uncaught(ptr %uncaught.name, ptr %uncaught.message, ptr %uncaught.file, i64 %uncaught.line, ptr %uncaught.trace)\n  unreachable"));
