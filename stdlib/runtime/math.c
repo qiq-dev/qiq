@@ -240,3 +240,48 @@ QIQ_GUARDED(double, qiq_math_clamp_double, 0, (double x, double low, double high
     if (!(low <= high)) qiq_throwf(QIQ_INVALID_ARGUMENT_EXCEPTION, "clamp: low (%g) is greater than high (%g)", low, high);
     return x < low ? low : x > high ? high : x;
 }
+
+// ---------------------------------------------------------------------------
+// dot
+
+// The sum of a[i] * b[i], in eight running sums added together at the end,
+// then the elements left over. The sums are independent, so they can be
+// kept in vector registers without reordering any additions, which LLVM
+// may only do itself with fast-math: so this is vectorized, where a loop
+// adding into one sum can't be. They're written as two vectors of four, so
+// a baseline build uses SSE2's two-wide registers and an x86-64-v3 one
+// AVX's four-wide ones; the runtime is optimized when qiq is built, and a
+// loop vectorized then for SSE2 wouldn't be widened later. The additions
+// are the same either way, and multiplies and adds aren't fused, so the
+// result is the same at every --cpu level.
+typedef double qiq_double4 __attribute__((vector_size(32)));
+
+#pragma clang fp contract(off)
+static double qiq_dot_values(const double *a, const double *b, int64_t count) {
+    qiq_double4 low = {0, 0, 0, 0}, high = {0, 0, 0, 0};
+    int64_t index = 0;
+    for (; index + 8 <= count; index += 8) {
+        qiq_double4 a_low, a_high, b_low, b_high;
+        __builtin_memcpy(&a_low, a + index, sizeof a_low);
+        __builtin_memcpy(&a_high, a + index + 4, sizeof a_high);
+        __builtin_memcpy(&b_low, b + index, sizeof b_low);
+        __builtin_memcpy(&b_high, b + index + 4, sizeof b_high);
+        low += a_low * b_low;
+        high += a_high * b_high;
+    }
+    double total = ((low[0] + high[0]) + (low[1] + high[1])) + ((low[2] + high[2]) + (low[3] + high[3]));
+    for (; index < count; index++) {
+        total += a[index] * b[index];
+    }
+    return total;
+}
+
+QIQ_GUARDED(double, qiq_stdlib_dot, 0, (void *a, void *b), (a, b)) {
+    if (a == NULL || b == NULL) qiq_throw(QIQ_RUNTIME_EXCEPTION, "dot: an array is null");
+    int64_t count = QIQ_ARRAY_LENGTH(a);
+    if (QIQ_ARRAY_LENGTH(b) != count) {
+        qiq_throwf(QIQ_INVALID_ARGUMENT_EXCEPTION, "dot: the arrays' lengths differ (%lld and %lld)", (long long)count,
+                   (long long)QIQ_ARRAY_LENGTH(b));
+    }
+    return qiq_dot_values(QIQ_ARRAY_DATA(a), QIQ_ARRAY_DATA(b), count);
+}

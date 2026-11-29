@@ -1,6 +1,6 @@
 // std/math: rounding, roots, logarithms, trigonometry, number_format,
 // random numbers, and abs, min, max, and clamp on ints and doubles.
-import abs, min, max, clamp, floor, ceil, round, sqrt, exp, log, log10, log2, hypot,
+import abs, min, max, clamp, floor, ceil, round, sqrt, exp, log, log10, log2, hypot, dot,
     sin, cos, tan, asin, acos, atan, atan2, deg2rad, rad2deg, pi, is_nan, is_finite, is_infinite,
     number_format, random_int, random_double from "std/math";
 
@@ -56,3 +56,32 @@ function(double): double absolute = abs;
 function(double): double down = floor;
 function(double, double): double smaller = min;
 print(absolute(-2.5), down(2.5), smaller(1.5, 0.5));
+
+// dot: the sum of a[i] * b[i], at every length (eight at a time, then the rest).
+double[] a = [1.0, 2.0, 3.0];
+double[] b = [4.0, 5.0, 6.0];
+print(dot(a, b), sqrt(dot(a, a)));
+double[] none = [];
+print(dot(none, none));
+foreach ([1, 7, 8, 9, 16, 17, 100] as n) {
+    double[] ones = new double[n];
+    double[] counting = new double[n];
+    foreach (range(n) as i) {
+        ones[i] = 1.0;
+        counting[i] = to_double(i + 1);
+    }
+    // 1 + 2 + ... + n
+    print(n, dot(ones, counting) == to_double(n * (n + 1) / 2));
+}
+try {
+    double[] longer = [1.0, 2.0, 3.0, 4.0];
+    print(dot(a, longer));
+} catch (InvalidArgumentException e) {
+    print(e->getMessage());
+}
+try {
+    double[] missing = null;
+    print(dot(a, missing));
+} catch (RuntimeException e) {
+    print(e->getMessage());
+}

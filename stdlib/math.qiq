@@ -36,6 +36,12 @@ extern function log2(double x): double;
 // sqrt(x * x + y * y), without overflow for large values.
 extern function hypot(double x, double y): double;
 
+// The dot product: the sum of a[i] * b[i]. Much faster than a loop that
+// adds into one sum (it's vectorized), and it adds in a different order, so
+// it can differ from one in the last bits, as numpy's dot can. Throws
+// InvalidArgumentException when the lengths differ; 0.0 for empty arrays.
+extern function dot(double[] a, double[] b): double;
+
 // Trigonometry, in radians.
 
 extern function sin(double x): double;

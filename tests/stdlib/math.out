@@ -19,3 +19,14 @@ error: clamp: low (1) is greater than high (0)
 error: min: the array is empty
 error: log: the base must be above 0 and not 1, found 1
 2.5 2 0.5
+32 3.74166
+0
+1 true
+7 true
+8 true
+9 true
+16 true
+17 true
+100 true
+dot: the arrays' lengths differ (3 and 4)
+dot: an array is null
