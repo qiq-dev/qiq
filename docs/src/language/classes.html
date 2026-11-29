@@ -74,7 +74,7 @@ EUR ["tea", "tea"] {"tea" => 2} []
 <p>Modifiers can be written in any order: <code>public final function</code> and <code>final public function</code> are the same.</p>
 
 <h2>Inheritance</h2>
-<p>A class can extend one parent class with <code>extends</code>; the parent must be declared first. A subclass inherits the parent's properties and methods, and can override methods with the same signature (and the same or wider visibility).</p>
+<p>A class can extend one parent class with <code>extends</code>, declared before or after it in the file. A class can't extend itself, directly or through others. A subclass inherits the parent's properties and methods, and can override methods with the same signature (and the same or wider visibility).</p>
 
 ```qiq
 class Shape {

@@ -1717,6 +1717,18 @@ enum StatementKind {
     },
 }
 
+/// A parent class or interface named before it's declared (see
+/// Parser::check_relations).
+struct PendingRelation {
+    /// "line:column: ", for the error.
+    at: String,
+    owner: String,
+    name: String,
+    id: u32,
+    /// After `implements`, or an interface's `extends`; otherwise a class's `extends`.
+    interface: bool,
+}
+
 /// What the left side of `::` names.
 #[derive(Debug, Clone, Copy)]
 enum StaticTarget {
@@ -1800,6 +1812,10 @@ struct Parser {
     /// with their number of type parameters: named by reserve_class_names
     /// so that types can refer to one declared further down the file.
     reserved_arity: HashMap<u32, usize>,
+    /// Parents and interfaces named before they're declared, checked once
+    /// the module is parsed (see check_relations): where, the class naming
+    /// it, its name and id, and whether it must be an interface.
+    pending_relations: Vec<PendingRelation>,
     module: u32,
     module_tag: String,
     /// Whether `extern function` is allowed (standard library modules only).
@@ -1911,9 +1927,101 @@ impl Parser {
         }
     }
 
+    /// That a class's parent is a class it can extend, or that what follows
+    /// `implements` (or an interface's `extends`) is an interface.
+    fn check_relation(&self, relation: &PendingRelation) -> Result<(), String> {
+        let PendingRelation { at, owner, name, id, interface } = relation;
+        let target = &self.classes[*id as usize];
+        let problem = if *interface {
+            (!target.is_interface).then(|| format!("'{name}' is a class, not an interface"))
+        } else if target.is_interface {
+            Some(format!("class '{owner}' cannot extend interface '{name}'; use implements"))
+        } else if target.enumeration.is_some() {
+            Some(format!("class '{owner}' cannot extend enum '{name}'"))
+        } else if target.is_final {
+            Some(format!("class '{owner}' cannot extend final class '{name}'"))
+        } else {
+            None
+        };
+        match problem {
+            Some(problem) => Err(format!("{at}{problem}")),
+            None => Ok(()),
+        }
+    }
+
+    /// Once the module is parsed: the parents and interfaces it named ahead
+    /// of their declarations, and that no class extends itself, directly or
+    /// through others (nor an interface).
+    fn check_relations(&mut self, first_class: usize) -> Result<(), String> {
+        for relation in std::mem::take(&mut self.pending_relations) {
+            self.check_relation(&relation)?;
+        }
+        let parent_of = |class: &ClassDef| -> Option<u32> {
+            class.parent_class.or_else(|| match class.applied_parent {
+                Some(ValueType::Applied(application)) => Some(self.generics.applications[application as usize].generic),
+                _ => None,
+            })
+        };
+        for class_id in first_class..self.classes.len() {
+            let class = &self.classes[class_id];
+            let mut chain = vec![class.name.clone()];
+            let mut current = class_id as u32;
+            let mut steps = 0;
+            while let Some(parent) = parent_of(&self.classes[current as usize]) {
+                if parent as usize == class_id {
+                    let through = chain[1..].join(", then ");
+                    let through = if through.is_empty() { String::new() } else { format!(" (through {through})") };
+                    return Err(format!("{}:{}: class '{}' extends itself{through}", class.line, class.column, class.name));
+                }
+                steps += 1;
+                // A loop that doesn't pass through this class is reported for one that's in it.
+                if steps > self.classes.len() {
+                    break;
+                }
+                chain.push(self.classes[parent as usize].name.clone());
+                current = parent;
+            }
+            if class.is_interface {
+                // Depth-first through the interfaces it extends.
+                let mut pending: Vec<(u32, Vec<String>)> = Vec::new();
+                let direct = |id: u32| -> Vec<u32> {
+                    let interface = &self.classes[id as usize];
+                    let mut ids = interface.interfaces.clone();
+                    for applied in &interface.applied_interfaces {
+                        if let ValueType::Applied(application) = applied {
+                            ids.push(self.generics.applications[*application as usize].generic);
+                        }
+                    }
+                    ids
+                };
+                for extended in direct(class_id as u32) {
+                    pending.push((extended, vec![]));
+                }
+                let mut seen = HashSet::new();
+                while let Some((id, path)) = pending.pop() {
+                    if id as usize == class_id {
+                        let through = path.join(", then ");
+                        let through = if through.is_empty() { String::new() } else { format!(" (through {through})") };
+                        return Err(format!("{}:{}: interface '{}' extends itself{through}", class.line, class.column, class.name));
+                    }
+                    if !seen.insert(id) {
+                        continue;
+                    }
+                    let mut next_path = path.clone();
+                    next_path.push(self.classes[id as usize].name.clone());
+                    for extended in direct(id) {
+                        pending.push((extended, next_path.clone()));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn parse_module(&mut self) -> Result<(Vec<Function>, Vec<Statement>), String> {
         let mut functions = Vec::new();
         let mut statements = Vec::new();
+        let first_class = self.classes.len();
         self.reserve_class_names();
         while !matches!(self.current().kind, TokenKind::End) {
             if is_import_at(&self.tokens, self.cursor) {
@@ -1988,6 +2096,7 @@ impl Parser {
                 statements.extend(self.parse_statement()?);
             }
         }
+        self.check_relations(first_class)?;
         Ok((functions, statements))
     }
 
@@ -2385,26 +2494,21 @@ impl Parser {
         let mut parent_template = None;
         let parent_class = if matches!(self.current().kind, TokenKind::Extends) {
             self.advance();
+            let at = self.error("");
             let parent_name = self.expect_identifier("expected parent class name after extends")?;
-            let parent_id = *self
-                .class_names
-                .get(&parent_name)
-                .filter(|id| (**id as usize) < self.classes.len())
-                .ok_or_else(|| self.error(&format!("parent class '{parent_name}' must be declared first")))?;
+            let parent_id = *self.class_names.get(&parent_name).ok_or_else(|| {
+                format!("{at}parent class '{parent_name}' is not declared or imported{}", stdlib_hint(&parent_name))
+            })?;
             if self.generic_arity(parent_id) > 0 {
                 applied_parent = Some(self.parse_type_arguments(parent_id, &parent_name)?);
                 parent_template = Some(parent_id);
             }
-            if self.classes[parent_id as usize].is_interface {
-                return Err(self.error(&format!(
-                    "class '{name}' cannot extend interface '{parent_name}'; use implements"
-                )));
-            }
-            if self.classes[parent_id as usize].enumeration.is_some() {
-                return Err(self.error(&format!("class '{name}' cannot extend enum '{parent_name}'")));
-            }
-            if self.classes[parent_id as usize].is_final {
-                return Err(self.error(&format!("class '{name}' cannot extend final class '{parent_name}'")));
+            // A parent declared further down is checked once it's parsed.
+            let relation = PendingRelation { at, owner: name.clone(), name: parent_name.clone(), id: parent_id, interface: false };
+            if (parent_id as usize) < self.classes.len() {
+                self.check_relation(&relation)?;
+            } else {
+                self.pending_relations.push(relation);
             }
             if parent_template.is_some() { None } else { Some(parent_id) }
         } else {
@@ -2845,15 +2949,17 @@ impl Parser {
         let mut interfaces = Vec::new();
         let mut applied = Vec::new();
         loop {
+            let at = self.error("");
             let interface_name =
                 self.expect_identifier(&format!("expected interface name after {keyword}"))?;
-            let interface_id = *self
-                .class_names
-                .get(&interface_name)
-                .filter(|id| (**id as usize) < self.classes.len())
-                .ok_or_else(|| self.error(&format!("interface '{interface_name}' must be declared first")))?;
-            if !self.classes[interface_id as usize].is_interface {
-                return Err(self.error(&format!("'{interface_name}' is a class, not an interface")));
+            let interface_id = *self.class_names.get(&interface_name).ok_or_else(|| {
+                format!("{at}interface '{interface_name}' is not declared or imported{}", stdlib_hint(&interface_name))
+            })?;
+            let relation = PendingRelation { at, owner: owner.to_string(), name: interface_name.clone(), id: interface_id, interface: true };
+            if (interface_id as usize) < self.classes.len() {
+                self.check_relation(&relation)?;
+            } else {
+                self.pending_relations.push(relation);
             }
             if self.generic_arity(interface_id) > 0 {
                 let interface = self.parse_type_arguments(interface_id, &interface_name)?;
@@ -16844,6 +16950,7 @@ impl<'a> Loader<'a> {
             class_names,
             classes: std::mem::take(&mut self.classes),
             reserved_arity: HashMap::new(),
+            pending_relations: Vec::new(),
             module: id,
             module_tag: tag,
             allow_extern: is_stdlib,
@@ -18035,10 +18142,35 @@ mod tests {
     }
 
     #[test]
-    fn requires_superclass_to_be_declared_before_subclass() {
-        assert!(compile_source("class Child extends Base {} class Base {}")
-            .unwrap_err()
-            .contains("parent class 'Base' must be declared first"));
+    fn classes_can_extend_and_implement_ones_declared_later() {
+        let sources = [
+            "class Child extends Base { function f(): int { return this->x + 1; } } class Base { public int x = 1; } print(new Child()->f());",
+            "class C implements I { function m(): void {} } interface I { function m(); } I i = new C(); i->m();",
+            "interface I extends J {} interface J {} class C implements I {} J j = new C();",
+            "class S extends Box<int> {} class Box<T> { public T value; } print(new S()->value);",
+            "class B extends A { function __construct() { parent::__construct(2); } } abstract class A { function __construct(public int n) {} } print(new B()->n);",
+        ];
+        for source in sources {
+            if let Err(error) = compile_source(source) {
+                panic!("{source}: {error}");
+            }
+        }
+        let cases = [
+            ("class Child extends Base {} interface Base {}", "1:21: class 'Child' cannot extend interface 'Base'; use implements"),
+            ("class Child extends Base {} final class Base {}", "1:21: class 'Child' cannot extend final class 'Base'"),
+            ("class Child extends Base {} enum Base { case X; }", "1:21: class 'Child' cannot extend enum 'Base'"),
+            ("class C implements B {} class B {}", "1:20: 'B' is a class, not an interface"),
+            ("class A extends B {} class B extends A {}", "1:7: class 'A' extends itself (through B)"),
+            ("class A extends B {} class B extends C {} class C extends A {}", "1:7: class 'A' extends itself (through B, then C)"),
+            ("class G<T> extends G<T> {}", "1:7: class 'G' extends itself"),
+            ("interface I extends J {} interface J extends I {}", "1:11: interface 'I' extends itself (through J)"),
+            ("class A extends Missing {}", "1:17: parent class 'Missing' is not declared or imported"),
+            ("class A implements Missing {}", "1:20: interface 'Missing' is not declared or imported"),
+        ];
+        for (source, message) in cases {
+            let error = compile_source(source).unwrap_err();
+            assert!(error.contains(message), "{source}: expected '{message}', got '{error}'");
+        }
     }
 
     #[test]
@@ -18129,7 +18261,6 @@ mod tests {
             ("interface A { function __construct(); }", "interfaces cannot declare constructors"),
             ("interface A {} class C extends A {}", "cannot extend interface 'A'; use implements"),
             ("class B {} class C implements B {}", "'B' is a class, not an interface"),
-            ("class C implements A {} interface A {}", "interface 'A' must be declared first"),
             ("interface A {} A value = new A();", "cannot instantiate interface 'A'"),
         ];
         for (source, message) in cases {
@@ -18155,10 +18286,10 @@ mod tests {
     }
 
     #[test]
-    fn extends_implements_and_bounds_still_need_earlier_declarations() {
+    fn bounds_and_enum_defaults_still_need_earlier_declarations() {
         let cases = [
-            ("class A extends A {}", "parent class 'A' must be declared first"),
-            ("interface I extends I {}", "interface 'I' must be declared first"),
+            ("class A extends A {}", "class 'A' extends itself"),
+            ("interface I extends I {}", "interface 'I' extends itself"),
             ("class S<T: Later> {} interface Later {}", "'Later' must be declared before it's used as a bound"),
             ("class A { function f(Size s = Size::Big): void {} } enum Size { case Big; }", "enum 'Size' must be declared before a default can name one of its cases"),
             ("class A { B b = null; } class B {} class B {}", "class 'B' is already declared"),
@@ -20448,7 +20579,7 @@ mod tests {
         assert!(compile_source("class A { public final function m(): int { return 1; } } class B extends A {} print(new B()->m());").is_ok());
         assert!(compile_source("abstract class A { final public function run(): void { this->step(); } abstract protected function step(); } class B extends A { protected function step(): void {} }").is_ok());
         let cases = [
-            ("final class A {} class B extends A {}", "1:36: class 'B' cannot extend final class 'A'"),
+            ("final class A {} class B extends A {}", "1:34: class 'B' cannot extend final class 'A'"),
             ("class A { final function m(): void {} } class B extends A { function m(): void {} }", "method 'B::m' cannot override final method 'A::m'"),
             ("class A { final function m(): void {} } class B extends A {} class C extends B { function m(): void {} }", "method 'C::m' cannot override final method 'A::m'"),
             ("class A { final function __construct() {} } class B extends A { function __construct() {} }", "method 'B::__construct' cannot override final method 'A::__construct'"),

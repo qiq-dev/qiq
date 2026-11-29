@@ -1,7 +1,9 @@
 // A class can name a class, interface, or enum declared further down the
 // file: in property, parameter, and return types, with new, ::, catch, and
-// instanceof. So two classes can refer to each other. Only extends,
-// implements, and type parameter bounds need the class declared first.
+// instanceof, and as its parent or an interface. So two classes can refer
+// to each other, and a subclass can come before its parent. Only type
+// parameter bounds, and an enum whose case is a parameter's default, need
+// declaring first.
 
 // A tree whose nodes and their parent refer to each other.
 class Tree {
@@ -96,3 +98,46 @@ class Later {
         return new Box("made later");
     }
 }
+
+// Subclasses before their parents, and classes before their interfaces.
+class Square extends Shape implements Named {
+    function __construct(private double side) {
+        parent::__construct("square");
+    }
+    function area(): double { return this->side * this->side; }
+    function name(): string { return "a " + this->kind; }
+}
+
+abstract class Shape {
+    function __construct(protected string kind) {}
+    abstract function area(): double;
+    function describe(): string { return f"{this->kind} of area {this->area()}"; }
+}
+
+interface Named extends Labelled {
+    function name(): string;
+}
+
+interface Labelled {}
+
+class IntStack extends Stack<int> {
+    function total(): int {
+        int sum = 0;
+        foreach (this->items as item) { sum += item; }
+        return sum;
+    }
+}
+
+class Stack<T> {
+    public T[] items = [];
+    function push(T item): void { array_push(this->items, item); }
+}
+
+Shape square = new Square(2.0);
+print(square->describe());
+Named named = new Square(3.0);
+print(named->name(), named instanceof Labelled);
+IntStack stack = new IntStack();
+stack->push(4);
+stack->push(5);
+print(stack->total(), stack->items);
