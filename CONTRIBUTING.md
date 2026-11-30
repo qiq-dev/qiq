@@ -113,6 +113,10 @@ A function value is an object. It holds a pointer to the anonymous function's co
 
 Downloaded modules are cached in `~/.cache/qiq/mod/` (or `$XDG_CACHE_HOME/qiq/mod`). To test against a clean cache, set `QIQ_MODCACHE` to an empty directory.
 
+## The formatter
+
+`qiq fmt` (`src/format.rs`) works on tokens, not a syntax tree, so it can format any file the lexer reads, including code that doesn't type-check. Its own scanner keeps comments, strings and f-strings, and the spaces written before each token. Each line is indented by the brackets still open at its start, plus four for a statement continued from the line before, and the tokens on it are spaced by rules about the pair either side (a `-` after a value is binary, otherwise unary, for example). It never moves tokens between lines. `<` and `>` keep the spacing they were written with, since telling a generic's brackets from comparisons needs the parser. As a safety net, `format` lexes the result with the compiler's lexer (`token_kinds` in `src/compiler.rs`) and refuses to write it unless it has exactly the same tokens as the original. Running it over `tests/`, `stdlib/` and the module repositories should change very little; that's a quick way to try a change to its rules.
+
 ## Tests
 
 ```sh

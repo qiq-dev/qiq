@@ -1,5 +1,6 @@
 mod compiler;
 mod fetch;
+mod format;
 mod modfile;
 mod regex_check;
 
@@ -32,6 +33,7 @@ Usage:
   qiq test [paths...] [-run <text>] [-v] [--cpu <level>]
                                              run the test_ functions in files or directories
   qiq check <file.qiq> [--stdin]             report compile errors without building
+  qiq fmt [paths...] [--check] [--stdin]     format .qiq files in the standard style
                                              (--stdin: read the file's text from stdin)
   qiq serve [directory] [--host <host>] [--port <port>] [--workers <n>]
                                              serve a directory's files over HTTP
@@ -51,6 +53,11 @@ machine), x86-64-v2, x86-64-v3 (AVX2 and FMA, most CPUs since about 2015),
 x86-64-v4 (AVX-512), or native (this machine's). A higher level makes
 numeric loops faster; a program built for one checks the CPU when it starts,
 and on an older one exits with a message saying so. QIQ_CPU sets the default.
+
+`qiq fmt` formats the files given, or every .qiq file below the current
+directory, in place, and names the ones it changed. --check changes nothing:
+it names the files that aren't formatted and exits with 1 if there are any.
+--stdin formats standard input to standard output, for editors.
 
 `qiq test` runs each top-level function named test_... that takes a Test from
 std/testing, in the files given, or in every .qiq file below the current
@@ -368,6 +375,87 @@ fn command_check(args: impl Iterator<Item = String>) -> Result<(), String> {
     Ok(())
 }
 
+/// `qiq fmt [paths...] [--check] [--stdin]`: formats files in place (see
+/// src/format.rs), naming those it changed. With --check it only names the
+/// files that aren't formatted, and exits with 1 if there are any.
+fn command_fmt(args: impl Iterator<Item = String>) -> Result<i32, String> {
+    let mut paths = Vec::new();
+    let mut check = false;
+    let mut stdin = false;
+    for argument in args {
+        match argument.as_str() {
+            "--check" | "-l" => check = true,
+            "--stdin" => stdin = true,
+            _ if argument.starts_with('-') => return Err(format!("unknown option '{argument}'\n\n{USAGE}")),
+            _ => paths.push(argument),
+        }
+    }
+    if stdin {
+        let mut source = String::new();
+        std::io::Read::read_to_string(&mut std::io::stdin(), &mut source)
+            .map_err(|error| format!("could not read standard input: {error}"))?;
+        print!("{}", format::format(&source)?);
+        return Ok(0);
+    }
+    if paths.is_empty() {
+        paths.push(".".to_string());
+    }
+    let mut files = Vec::new();
+    for path in &paths {
+        let path = Path::new(path);
+        if path.is_dir() {
+            find_qiq_files(path, &mut files)?;
+        } else if path.is_file() {
+            files.push(path.to_path_buf());
+        } else {
+            return Err(format!("{} doesn't exist", path.display()));
+        }
+    }
+    let mut failed = false;
+    for file in files {
+        let shown = file.strip_prefix("./").unwrap_or(&file).display().to_string();
+        let source = std::fs::read_to_string(&file).map_err(|error| format!("could not read {shown}: {error}"))?;
+        let formatted = match format::format(&source) {
+            Ok(formatted) => formatted,
+            Err(error) => {
+                eprintln!("qiq: {shown}: {error}");
+                failed = true;
+                continue;
+            }
+        };
+        if formatted != source {
+            if check {
+                failed = true;
+            } else {
+                std::fs::write(&file, formatted).map_err(|error| format!("could not write {shown}: {error}"))?;
+            }
+            println!("{shown}");
+        }
+    }
+    Ok(if failed { 1 } else { 0 })
+}
+
+/// Every .qiq file below `directory`, in order, skipping hidden directories
+/// and build output.
+fn find_qiq_files(directory: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
+    let mut entries: Vec<PathBuf> = std::fs::read_dir(directory)
+        .map_err(|error| format!("could not read {}: {error}", directory.display()))?
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .collect();
+    entries.sort();
+    for path in entries {
+        let name = path.file_name().unwrap_or_default().to_string_lossy().to_string();
+        if path.is_dir() {
+            if !name.starts_with('.') && name != "target" && name != "node_modules" {
+                find_qiq_files(&path, files)?;
+            }
+        } else if name.ends_with(".qiq") {
+            files.push(path);
+        }
+    }
+    Ok(())
+}
+
 /// `qiq run <file> [arguments...]`: build into a temporary directory, run the
 /// program with the arguments, and exit with its status.
 fn command_run(mut args: impl Iterator<Item = String>) -> Result<i32, String> {
@@ -641,6 +729,7 @@ fn run() -> Result<i32, String> {
         "run" => command_run(args),
         "build" => command_build(args).map(|()| 0),
         "check" => command_check(args).map(|()| 0),
+        "fmt" => command_fmt(args),
         "test" => command_test(args),
         "serve" | "server" => command_serve(args),
         "mod" => command_mod(args).map(|()| 0),

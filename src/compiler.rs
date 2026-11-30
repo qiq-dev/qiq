@@ -368,6 +368,12 @@ fn lex_fstring(chars: &[char], cursor: &mut usize, line: usize, column: &mut usi
     Ok(())
 }
 
+/// The kinds of `source`'s tokens, as text: for `qiq fmt`, to check that
+/// formatting changed nothing but whitespace (src/format.rs).
+pub(crate) fn token_kinds(source: &str) -> Result<Vec<String>, String> {
+    Ok(lex(source)?.into_iter().map(|token| format!("{:?}", token.kind)).collect())
+}
+
 fn lex(source: &str) -> Result<Vec<Token>, String> {
     let chars: Vec<char> = source.chars().collect();
     let mut tokens = Vec::new();

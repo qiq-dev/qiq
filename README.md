@@ -54,6 +54,7 @@ qiq build hello.qiq --emit-llvm      # also write the generated LLVM IR (app.ll)
 qiq build hello.qiq --cpu x86-64-v3  # use AVX2 and FMA (CPUs since about 2015)
 qiq check hello.qiq                  # report compile errors without building
 qiq test                             # run the test_ functions in the .qiq files here
+qiq fmt                              # format the .qiq files here (--check: only list them)
 qiq serve public --port 8080         # serve a directory over HTTP, like `php -S`
 qiq mod init github.com/you/app      # make this directory a module (writes qiq.mod)
 qiq get github.com/ada/web           # add a dependency (downloaded with git)
@@ -88,7 +89,8 @@ The programs in `tests/` cover one feature each, and the ones in `tests/stdlib/`
 
 ```
 src/
-  qiq.rs        the command-line tool: run, build, check, serve, mod, get
+  qiq.rs        the command-line tool: run, build, check, fmt, serve, mod, get
+  format.rs     the formatter behind qiq fmt
   compiler.rs   lexer, parser, type checker, and LLVM code generation
   modfile.rs    qiq.mod parsing and version ordering
   fetch.rs      downloading modules and checking qiq.sum
