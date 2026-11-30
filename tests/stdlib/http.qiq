@@ -9,7 +9,7 @@ class Repository {
 }
 
 Response r = http_get("https://api.github.com/repos/torvalds/linux",
-                      headers: {"Accept" => "application/vnd.github+json"}, timeout: 20);
+    headers: {"Accept" => "application/vnd.github+json"}, timeout: 20);
 r->raiseForStatus();
 Repository repo = json_decode(r->text());
 print(r->status, r->reason, repo->full_name, repo->language, r->header("Content-Type"));

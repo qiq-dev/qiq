@@ -3,7 +3,6 @@
 import spawn, launch, yield_now, Task, Job, Channel, ChannelClosedException from "std/async";
 import usleep from "std/time";
 
-
 function slowSquare(int n, int ms): int {
     usleep(ms * 1000);
     print("squared", n);

@@ -8,7 +8,7 @@ class Money implements Labelled {
 class Tip extends Money {
     function __toString(): string { return "tip of " + to_string(this->cents) + "c"; }
 }
-class Plain { }
+class Plain {}
 Money price = new Money(1250);
 Money tip = new Tip(300);
 Labelled labelled = new Money(5);

@@ -16,7 +16,7 @@ foreach (text as position => character) {
     print(character);
 }
 
- map[string, int] scores = {"Ada" => 10};
+map[string, int] scores = {"Ada" => 10};
 foreach (scores as name => score) {
     print(name);
     print(score);

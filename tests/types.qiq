@@ -1,4 +1,5 @@
 // qiq supports these built-in types and ignores spacing around tokens.
+// qiq fmt: off
 double total=1.5+2.25;
 bool ready=true;
 string greeting="hello, qiq";

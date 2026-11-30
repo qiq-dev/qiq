@@ -49,7 +49,7 @@ print(json_encode(m, true));
 
 // The same as PHP 8.3 gives for these.
 string f = "D, d M Y H:i:s T e O P N jS z W o t L y a A g G h B U c r";
-int[][] cases = [[2026,12,3,14,30], [2026,7,1,9,0], [2026,3,29,1,30], [2026,10,25,1,30], [2027,1,1,0,0], [2026,3,8,2,30], [2026,11,1,1,30], [2030,6,15,12,0], [1985,4,20,3,0], [2026,12,31,23,59], [2024,2,29,12,0], [2026,4,1,0,30]];
+int[][] cases = [[2026, 12, 3, 14, 30], [2026, 7, 1, 9, 0], [2026, 3, 29, 1, 30], [2026, 10, 25, 1, 30], [2027, 1, 1, 0, 0], [2026, 3, 8, 2, 30], [2026, 11, 1, 1, 30], [2030, 6, 15, 12, 0], [1985, 4, 20, 3, 0], [2026, 12, 31, 23, 59], [2024, 2, 29, 12, 0], [2026, 4, 1, 0, 30]];
 string[] zones = ["Europe/London", "Europe/London", "Europe/London", "Europe/London", "Asia/Kolkata", "America/New_York", "America/New_York", "Australia/Sydney", "Europe/Moscow", "Pacific/Auckland", "America/Sao_Paulo", "America/Havana"];
 foreach (cases as i => c) {
     DateTime t = DateTime::of(c[0], c[1], c[2], c[3], c[4], zone: zones[i]);

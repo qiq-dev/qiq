@@ -352,6 +352,10 @@ struct Opener {
 /// `source` formatted, or why it can't be.
 pub fn format(source: &str) -> Result<String, String> {
     let tokens = scan(source)?;
+    // A file can ask to be left as written (a test of odd spacing, say).
+    if tokens.iter().any(|token| token.kind == Kind::LineComment && token.text.trim_end() == "// qiq fmt: off") {
+        return Ok(source.to_string());
+    }
     let mut lines: Vec<Vec<Token>> = vec![Vec::new()];
     for token in tokens {
         if token.kind == Kind::Newline {
@@ -614,6 +618,32 @@ mod tests {
     fn comment_lines_take_the_next_lines_indentation() {
         check("if (a) {\n// first\nb();\n    // last\n}\n", "if (a) {\n    // first\n    b();\n    // last\n}\n");
         check("switch (x) {\n// a case\ncase 1:\na();\n}\n", "switch (x) {\n    // a case\n    case 1:\n        a();\n}\n");
+    }
+
+    /// The standard library and the test programs are kept formatted:
+    /// after changing them, or the formatter, run `qiq fmt stdlib tests`.
+    #[test]
+    fn repository_is_formatted() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut files = Vec::new();
+        for directory in ["stdlib", "tests"] {
+            crate::find_qiq_files(&root.join(directory), &mut files).expect("listing files");
+        }
+        assert!(files.len() > 50);
+        let unformatted: Vec<String> = files
+            .iter()
+            .filter(|file| {
+                let source = std::fs::read_to_string(file).expect("reading a file");
+                format(&source).as_deref() != Ok(source.as_str())
+            })
+            .map(|file| file.strip_prefix(root).unwrap_or(file).display().to_string())
+            .collect();
+        assert!(unformatted.is_empty(), "not formatted (run `qiq fmt stdlib tests`): {unformatted:?}");
+    }
+
+    #[test]
+    fn leaves_files_that_ask_alone() {
+        check("// qiq fmt: off\nint x=1+2;\n", "// qiq fmt: off\nint x=1+2;\n");
     }
 
     #[test]

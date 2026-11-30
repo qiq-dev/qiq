@@ -59,7 +59,6 @@ extern function usleep(int microseconds): void;
 // (date_default_timezone_set's, or the system's). Zone data comes from the
 // system's zoneinfo files, or the copy built into qiq when there are none.
 
-
 extern function __zone_name(string zone): string;
 extern function __zone_offset(string zone, int seconds): int;
 extern function __zone_local_to_utc(string zone, int local, int prefer): int;
