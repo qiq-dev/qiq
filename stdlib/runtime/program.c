@@ -111,6 +111,9 @@ QIQ_GUARDED(char *, qiq_stdlib_getenv, NULL, (const char *name), (name)) {
 
 extern const int32_t qiq_cpu_level;
 
+// x86-64 only: arm64 programs are built for the baseline or the machine
+// itself (--cpu native), so there's nothing to check.
+#if defined(__x86_64__)
 static void qiq_cpuid(uint32_t leaf, uint32_t subleaf, uint32_t registers[4]) {
     __asm__ volatile("cpuid" : "=a"(registers[0]), "=b"(registers[1]), "=c"(registers[2]), "=d"(registers[3]) : "a"(leaf), "c"(subleaf));
 }
@@ -169,3 +172,4 @@ __attribute__((constructor)) static void qiq_check_cpu(void) {
     (void)ignored;
     _exit(1);
 }
+#endif

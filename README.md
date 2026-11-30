@@ -1,6 +1,6 @@
 # qiq
 
-qiq (pronounced "quick") is a statically typed programming language with a syntax familiar to PHP developers. Its compiler, written in Rust, uses LLVM to turn qiq programs into optimized native executables. The executables are statically linked, so they run on any x86-64 Linux machine without qiq or any libraries installed.
+qiq (pronounced "quick") is a statically typed programming language with a syntax familiar to PHP developers. Its compiler, written in Rust, uses LLVM to turn qiq programs into optimized native executables. The executables are statically linked, so they run on any Linux machine of their architecture, x86-64 or arm64, without qiq or any libraries installed.
 
 ```qiq
 class Greeter {
@@ -33,7 +33,7 @@ The language has classes with inheritance, interfaces, static members, anonymous
 
 ## Install
 
-Download the binary from the [Releases](../../releases) page. Its file name includes the version and platform, for example `qiq-0.8.0-x86_64-linux`. Rename it to `qiq`, make it executable, and put it on your `PATH`:
+Download the binary from the [Releases](../../releases) page. Its file name includes the version and platform: for example `qiq-0.8.0-x86_64-linux`, or `qiq-0.8.0-aarch64-linux` for arm64 (AWS Graviton, Raspberry Pi, or Docker on an Apple Silicon Mac). Rename it to `qiq`, make it executable, and put it on your `PATH`:
 
 ```sh
 mv qiq-0.8.0-x86_64-linux qiq
@@ -42,7 +42,7 @@ sudo mv qiq /usr/local/bin/
 qiq version
 ```
 
-The `qiq` binary runs on x86-64 Linux with glibc and needs nothing else. LLVM, the qiq runtime, musl libc, Mbed TLS, SQLite, PCRE2 and a linker are all built into it. The programs it builds don't even need glibc. Programs that make HTTPS requests read the system's CA certificates (the `ca-certificates` package) when they run.
+The `qiq` binary runs on x86-64 or arm64 Linux with glibc and needs nothing else. LLVM, the qiq runtime, musl libc, Mbed TLS, SQLite, PCRE2 and a linker are all built into it. The programs it builds don't even need glibc. Programs that make HTTPS requests read the system's CA certificates (the `ca-certificates` package) when they run.
 
 ## Usage
 
@@ -52,6 +52,7 @@ qiq build hello.qiq                  # write the executable ./hello
 qiq build hello.qiq -o app           # choose the output name
 qiq build hello.qiq --emit-llvm      # also write the generated LLVM IR (app.ll)
 qiq build hello.qiq --cpu x86-64-v3  # use AVX2 and FMA (CPUs since about 2015)
+qiq build hello.qiq --target linux/arm64  # build for arm64 Linux (or linux/amd64)
 qiq check hello.qiq                  # report compile errors without building
 qiq test                             # run the test_ functions in the .qiq files here
 qiq fmt                              # format the .qiq files here (--check: only list them)
@@ -68,13 +69,15 @@ You need:
 
 - Rust 1.99 or newer (for example via [rustup](https://rustup.rs))
 - the LLVM 18 development libraries (`llvm-config-18`)
-- clang, llvm-ar, make, tar and bzip2
+- clang, llvm-ar, llvm-ranlib, make, tar, bzip2 and xz
 
 ```sh
 cargo build --release        # builds ./target/release/qiq
 ```
 
-The first build also compiles musl and Mbed TLS from the tarballs in `vendor/`, which adds about a minute. Later builds reuse them.
+The first build also compiles musl, Mbed TLS, SQLite and PCRE2 from the tarballs in `vendor/`, for both x86-64 and arm64, which adds a few minutes. Later builds reuse them.
+
+The `qiq` it builds runs on the machine you build it on. The arm64 release binary is built on GitHub's arm64 runners (see [.github/workflows/build.yml](.github/workflows/build.yml)), which also build and test both architectures on every push and pull request.
 
 ## Tests
 
@@ -94,10 +97,11 @@ src/
   compiler.rs   lexer, parser, type checker, and LLVM code generation
   modfile.rs    qiq.mod parsing and version ordering
   fetch.rs      downloading modules and checking qiq.sum
-build.rs        builds the C runtime, musl and Mbed TLS, which get embedded in qiq
+build.rs        builds the C runtime and libraries for x86-64 and arm64, which get embedded in qiq
 stdlib/         the standard library: qiq modules, plus the C runtime in stdlib/runtime/
 tests/          example programs, one per feature
-vendor/         musl and Mbed TLS source tarballs
+vendor/         source tarballs: musl, Mbed TLS, SQLite, PCRE2, compiler-rt
+.github/        the workflow that builds and tests qiq on x86-64 and arm64, and makes releases
 ```
 
 [CONTRIBUTING.md](CONTRIBUTING.md) explains how the compiler, the runtime and the standard library fit together, and how to cut a release.

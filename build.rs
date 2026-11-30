@@ -1,9 +1,11 @@
 //! Prepares everything qiq embeds so that compiling qiq programs needs no
-//! other tools:
+//! other tools. Programs can be built for x86-64 or arm64 Linux, whichever
+//! machine qiq runs on, so everything but LLVM is built for both (into
+//! `out/x86_64` and `out/aarch64`):
 //!
-//! - musl libc, built from `vendor/musl-1.2.5.tar.gz` with qiq's memcpy
-//!   (`vendor/musl-x86_64-memcpy.c`), which compiled programs link against
-//!   statically;
+//! - musl libc, built from `vendor/musl-1.2.5.tar.gz` (on x86-64 with qiq's
+//!   memcpy, `vendor/musl-x86_64-memcpy.c`), which compiled programs link
+//!   against statically;
 //! - Mbed TLS, built from `vendor/mbedtls-3.6.8.tar.bz2` (sha256
 //!   bc54b818e87f49c0b3281dd85d24adaede0e63b4e822e3fbd49c005a38b9595b) as a
 //!   static library that programs using HTTPS link against;
@@ -14,6 +16,10 @@
 //!   53c156e1ba416a20da8e65395daa132da0d80e76910424caca3fcdae7831d384, signed
 //!   by the release key in PCRE2's SECURITY.md) as a static library for
 //!   programs using std/regex;
+//! - compiler-rt's builtins, built from `vendor/compiler-rt-18.1.8.src.tar.xz`
+//!   (sha256 e054e99a9c9240720616e927cb52363abbc8b4f1ef0286bad3df79ec8fdf892f,
+//!   LLVM's release) for arm64 only, where musl's `long double` is 128 bits
+//!   and needs its arithmetic in software (and PCRE2's JIT, `__clear_cache`);
 //! - the C runtime (`stdlib/runtime/*.c`), precompiled to LLVM bitcode so it
 //!   is optimized together with each program;
 //! - LLVM 18, linked into qiq statically (only the components qiq uses).
@@ -27,6 +33,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const MUSL: &str = "musl-1.2.5";
+const COMPILER_RT: &str = "compiler-rt-18.1.8.src";
 const MBEDTLS: &str = "mbedtls-3.6.8";
 const SQLITE: &str = "sqlite-autoconf-3540100";
 const PCRE2: &str = "pcre2-10.49";
@@ -119,8 +126,34 @@ const RUNTIME_SOURCES: &[&str] = &[
     "math.c",
     "csv.c",
 ];
+/// What qiq builds programs for. `name` is LLVM's name for the architecture,
+/// used for the directories in `out`.
+struct Arch {
+    name: &'static str,
+    triple: &'static str,
+}
+
+const ARCHES: [Arch; 2] = [
+    Arch { name: "x86_64", triple: "x86_64-unknown-linux-musl" },
+    Arch { name: "aarch64", triple: "aarch64-unknown-linux-musl" },
+];
+
+impl Arch {
+    /// clang's options for C compiled for this architecture: its target and,
+    /// on arm64, atomics as instructions, not calls to compiler-rt's
+    /// outline helpers (`-moutline-atomics`), which checking the CPU at run
+    /// time would need.
+    fn flags(&self) -> Vec<String> {
+        let mut flags = vec![format!("--target={}", self.triple)];
+        if self.name == "aarch64" {
+            flags.push("-mno-outline-atomics".to_string());
+        }
+        flags
+    }
+}
+
 /// LLVM components qiq uses: reading IR, linking modules, optimizing, and
-/// emitting x86-64 object code (plus what inkwell references).
+/// emitting x86-64 and arm64 object code (plus what inkwell references).
 const LLVM_COMPONENTS: &[&str] = &[
     "core",
     "irreader",
@@ -134,6 +167,11 @@ const LLVM_COMPONENTS: &[&str] = &[
     "x86desc",
     "x86info",
     "x86disassembler",
+    "aarch64codegen",
+    "aarch64asmparser",
+    "aarch64desc",
+    "aarch64info",
+    "aarch64disassembler",
 ];
 
 fn tool(variable: &str, default: &str) -> String {
@@ -157,11 +195,11 @@ fn output(command: &mut Command) -> String {
 }
 
 /// Builds musl into `out/musl` once; later builds reuse it until
-/// MUSL_MEMCPY changes. The build replaces musl's x86-64 assembly memcpy
+/// MUSL_MEMCPY changes. On x86-64 the build replaces musl's assembly memcpy
 /// with MUSL_MEMCPY and drops its assembly memmove (which is built on that
 /// memcpy and copies overlapping bytes backwards one at a time), so musl
 /// uses its generic C memmove.
-fn build_musl(out: &Path, clang: &str) -> PathBuf {
+fn build_musl(out: &Path, clang: &str, arch: &Arch) -> PathBuf {
     let prefix = out.join("musl");
     let memcpy = std::fs::read_to_string(MUSL_MEMCPY).unwrap_or_else(|error| panic!("could not read {MUSL_MEMCPY}: {error}"));
     // Records which memcpy and resolver patch the installed musl was built with.
@@ -178,11 +216,13 @@ fn build_musl(out: &Path, clang: &str) -> PathBuf {
     }
     let tarball = Path::new("vendor").join(format!("{MUSL}.tar.gz"));
     run(Command::new("tar").arg("xzf").arg(&tarball).arg("-C").arg(out));
-    let string = source.join("src/string/x86_64");
-    for assembly in ["memcpy.s", "memmove.s"] {
-        std::fs::remove_file(string.join(assembly)).unwrap_or_else(|error| panic!("could not remove musl's {assembly}: {error}"));
+    if arch.name == "x86_64" {
+        let string = source.join("src/string/x86_64");
+        for assembly in ["memcpy.s", "memmove.s"] {
+            std::fs::remove_file(string.join(assembly)).unwrap_or_else(|error| panic!("could not remove musl's {assembly}: {error}"));
+        }
+        std::fs::write(string.join("memcpy.c"), &memcpy).unwrap_or_else(|error| panic!("could not write memcpy.c: {error}"));
     }
-    std::fs::write(string.join("memcpy.c"), &memcpy).unwrap_or_else(|error| panic!("could not write memcpy.c: {error}"));
     let resolver = source.join("src/network/res_msend.c");
     let text = std::fs::read_to_string(&resolver).unwrap_or_else(|error| panic!("could not read musl's res_msend.c: {error}"));
     assert!(text.contains(MUSL_RESOLVER_POLL), "musl's res_msend.c has changed: its poll() call isn't where build.rs patches it");
@@ -191,8 +231,11 @@ fn build_musl(out: &Path, clang: &str) -> PathBuf {
     run(Command::new("./configure")
         .current_dir(&source)
         .arg(format!("--prefix={}", prefix.display()))
+        .arg(format!("--target={}", arch.triple))
         .arg("--disable-shared")
-        .env("CC", clang));
+        .env("CC", format!("{clang} {}", arch.flags().join(" ")))
+        .env("AR", tool("LLVM_AR", "llvm-ar-18"))
+        .env("RANLIB", tool("LLVM_RANLIB", "llvm-ranlib-18")));
     let jobs = env::var("NUM_JOBS").unwrap_or_else(|_| "4".to_string());
     run(Command::new("make").current_dir(&source).arg(format!("-j{jobs}")));
     run(Command::new("make").current_dir(&source).arg("install"));
@@ -201,9 +244,9 @@ fn build_musl(out: &Path, clang: &str) -> PathBuf {
 }
 
 /// Builds Mbed TLS into `out/libmbedtls.a` once (all three of its libraries:
-/// TLS, X.509, and crypto), compiled for x86-64 Linux with musl. Returns the
+/// TLS, X.509, and crypto), compiled for Linux with musl. Returns the
 /// archive and the directory of its headers.
-fn build_mbedtls(out: &Path, clang: &str, musl: &Path) -> (PathBuf, PathBuf) {
+fn build_mbedtls(out: &Path, clang: &str, musl: &Path, arch: &Arch) -> (PathBuf, PathBuf) {
     let source = out.join(MBEDTLS);
     let include = source.join("include");
     let archive = out.join("libmbedtls.a");
@@ -226,7 +269,7 @@ fn build_mbedtls(out: &Path, clang: &str, musl: &Path) -> (PathBuf, PathBuf) {
     let chunk = sources.len().div_ceil(jobs).max(1);
     std::thread::scope(|scope| {
         for files in sources.chunks(chunk) {
-            let (objects, library, include) = (&objects, &library, &include);
+            let (objects, library, include, flags) = (&objects, &library, &include, arch.flags());
             scope.spawn(move || {
                 for file in files {
                     let object = objects.join(file.file_name().unwrap()).with_extension("o");
@@ -235,7 +278,8 @@ fn build_mbedtls(out: &Path, clang: &str, musl: &Path) -> (PathBuf, PathBuf) {
                     // No 128-bit division: it needs a compiler runtime helper
                     // (__udivti3) that musl doesn't provide.
                     run(Command::new(clang)
-                        .args(["--target=x86_64-unknown-linux-musl", "-O2", "-ffunction-sections", "-fdata-sections"])
+                        .args(&flags)
+                        .args(["-O2", "-ffunction-sections", "-fdata-sections"])
                         .arg("-DMBEDTLS_NO_UDBL_DIVISION")
                         .args(["-fno-stack-protector", "-nostdlibinc", "-isystem"])
                         .arg(musl.join("include"))
@@ -261,9 +305,9 @@ fn build_mbedtls(out: &Path, clang: &str, musl: &Path) -> (PathBuf, PathBuf) {
     (archive, include)
 }
 
-/// Builds SQLite into `out/libsqlite3.a` once, compiled for x86-64 Linux
-/// with musl. Returns the archive and the directory of sqlite3.h.
-fn build_sqlite(out: &Path, clang: &str, musl: &Path) -> (PathBuf, PathBuf) {
+/// Builds SQLite into `out/libsqlite3.a` once, compiled for Linux with musl.
+/// Returns the archive and the directory of sqlite3.h.
+fn build_sqlite(out: &Path, clang: &str, musl: &Path, arch: &Arch) -> (PathBuf, PathBuf) {
     let source = out.join(SQLITE);
     let archive = out.join("libsqlite3.a");
     let stamp = out.join("sqlite-options.txt");
@@ -275,7 +319,8 @@ fn build_sqlite(out: &Path, clang: &str, musl: &Path) -> (PathBuf, PathBuf) {
     run(Command::new("tar").arg("xzf").arg(&tarball).arg("-C").arg(out));
     let object = out.join("sqlite3.o");
     run(Command::new(clang)
-        .args(["--target=x86_64-unknown-linux-musl", "-O2", "-ffunction-sections", "-fdata-sections"])
+        .args(arch.flags())
+        .args(["-O2", "-ffunction-sections", "-fdata-sections"])
         .args(SQLITE_OPTIONS)
         .args(["-fno-stack-protector", "-nostdlibinc", "-isystem"])
         .arg(musl.join("include"))
@@ -292,9 +337,9 @@ fn build_sqlite(out: &Path, clang: &str, musl: &Path) -> (PathBuf, PathBuf) {
 }
 
 /// Builds PCRE2 into `out/libpcre2.a` once (again when PCRE2_OPTIONS
-/// change), compiled for x86-64 Linux with musl. Returns the archive and the
+/// change), compiled for Linux with musl. Returns the archive and the
 /// directory of pcre2.h.
-fn build_pcre2(out: &Path, clang: &str, musl: &Path) -> (PathBuf, PathBuf) {
+fn build_pcre2(out: &Path, clang: &str, musl: &Path, arch: &Arch) -> (PathBuf, PathBuf) {
     let source = out.join(PCRE2).join("src");
     let archive = out.join("libpcre2.a");
     let stamp = out.join("pcre2-options.txt");
@@ -315,11 +360,12 @@ fn build_pcre2(out: &Path, clang: &str, musl: &Path) -> (PathBuf, PathBuf) {
     let chunk = PCRE2_SOURCES.len().div_ceil(jobs).max(1);
     std::thread::scope(|scope| {
         for files in PCRE2_SOURCES.chunks(chunk) {
-            let (objects, source) = (&objects, &source);
+            let (objects, source, flags) = (&objects, &source, arch.flags());
             scope.spawn(move || {
                 for file in files {
                     run(Command::new(clang)
-                        .args(["--target=x86_64-unknown-linux-musl", "-O2", "-ffunction-sections", "-fdata-sections"])
+                        .args(&flags)
+                        .args(["-O2", "-ffunction-sections", "-fdata-sections"])
                         .args(PCRE2_OPTIONS)
                         .args(["-fno-stack-protector", "-nostdlibinc", "-isystem"])
                         .arg(musl.join("include"))
@@ -344,6 +390,57 @@ fn build_pcre2(out: &Path, clang: &str, musl: &Path) -> (PathBuf, PathBuf) {
     run(&mut command);
     std::fs::write(&stamp, options).unwrap();
     (archive, source)
+}
+
+/// Builds compiler-rt's builtins into `out/libbuiltins.a` once: every C file
+/// of lib/builtins but those for x87's 80-bit floats, which arm64 doesn't
+/// have. Programs only get the few their code calls.
+fn build_builtins(out: &Path, clang: &str, musl: &Path, arch: &Arch) -> PathBuf {
+    let archive = out.join("libbuiltins.a");
+    if archive.exists() {
+        return archive;
+    }
+    let tarball = Path::new("vendor").join(format!("{COMPILER_RT}.tar.xz"));
+    run(Command::new("tar").arg("xJf").arg(&tarball).arg("-C").arg(out).arg(format!("{COMPILER_RT}/lib/builtins")));
+    let source = out.join(COMPILER_RT).join("lib/builtins");
+    let x87 = ["divxc3", "mulxc3", "powixf2", "fixunsxfdi", "fixunsxfsi", "fixunsxfti", "fixxfdi", "fixxfti", "floatdixf", "floattixf", "floatundixf", "floatuntixf"];
+    let mut sources: Vec<PathBuf> = std::fs::read_dir(&source)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "c"))
+        .filter(|path| !x87.contains(&path.file_stem().unwrap().to_str().unwrap()))
+        // Start and end of C++ static constructors: musl's crt files do that.
+        .filter(|path| !matches!(path.file_stem().unwrap().to_str().unwrap(), "crtbegin" | "crtend"))
+        .collect();
+    sources.sort();
+    let objects = out.join("builtins-objects");
+    std::fs::create_dir_all(&objects).unwrap();
+    let jobs: usize = env::var("NUM_JOBS").ok().and_then(|jobs| jobs.parse().ok()).unwrap_or(4).max(1);
+    let chunk = sources.len().div_ceil(jobs).max(1);
+    std::thread::scope(|scope| {
+        for files in sources.chunks(chunk) {
+            let (objects, flags) = (&objects, arch.flags());
+            scope.spawn(move || {
+                for file in files {
+                    run(Command::new(clang)
+                        .args(&flags)
+                        .args(["-O2", "-ffunction-sections", "-fdata-sections", "-fno-stack-protector", "-nostdlibinc", "-isystem"])
+                        .arg(musl.join("include"))
+                        .arg("-c")
+                        .arg(file)
+                        .arg("-o")
+                        .arg(objects.join(file.file_name().unwrap()).with_extension("o")));
+                }
+            });
+        }
+    });
+    let mut command = Command::new(tool("LLVM_AR", "llvm-ar-18"));
+    command.arg("rcs").arg(&archive);
+    for file in &sources {
+        command.arg(objects.join(file.file_name().unwrap()).with_extension("o"));
+    }
+    run(&mut command);
+    archive
 }
 
 /// Builds PCRE2 again into `out/libpcre2host.a`, for the machine qiq runs
@@ -406,19 +503,9 @@ fn main() {
     println!("cargo:rerun-if-changed=vendor/tzdata.bin");
     println!("cargo:rerun-if-changed=stdlib/runtime");
 
-    // musl libc for the programs qiq compiles.
-    let musl = build_musl(&out, &clang);
-    // Mbed TLS for HTTPS.
-    let (mbedtls, mbedtls_include) = build_mbedtls(&out, &clang, &musl);
-    // SQLite for std/sql.
-    let (sqlite, sqlite_include) = build_sqlite(&out, &clang, &musl);
-    // PCRE2 for std/regex.
-    let (pcre2, pcre2_include) = build_pcre2(&out, &clang, &musl);
+    println!("cargo:rerun-if-changed=vendor/{COMPILER_RT}.tar.xz");
     build_pcre2_host(&out, &clang);
 
-    // The C runtime, as bitcode for x86-64 Linux with musl.
-    let runtime_dir = out.join("runtime");
-    std::fs::create_dir_all(&runtime_dir).unwrap();
     // The embedded time zone database (vendor/make_tzdata.py), as a C array for tz.c.
     let tzdata = std::fs::read("vendor/tzdata.bin").expect("could not read vendor/tzdata.bin");
     let mut header = String::from("// Generated by build.rs from vendor/tzdata.bin.\nstatic const unsigned char qiq_tzdata[] = {");
@@ -430,55 +517,80 @@ fn main() {
         header.push(',');
     }
     header.push_str("\n};\n");
-    std::fs::write(runtime_dir.join("tzdata.h"), header).unwrap();
+    std::fs::write(out.join("tzdata.h"), header).unwrap();
+
     let mut embedded = String::from(
-        "/// Generated by build.rs: the precompiled runtime and musl.\n\
-         pub const RUNTIME_BITCODE: &[(&str, &[u8])] = &[\n",
+        "/// Generated by build.rs: for each architecture programs can be built\n\
+         /// for, the precompiled runtime, musl, and the C libraries.\n\
+         pub struct Platform {\n\
+         \x20   pub runtime: &'static [(&'static str, &'static [u8])],\n\
+         \x20   pub crt1: &'static [u8],\n\
+         \x20   pub crti: &'static [u8],\n\
+         \x20   pub crtn: &'static [u8],\n\
+         \x20   pub libc: &'static [u8],\n\
+         \x20   pub mbedtls: &'static [u8],\n\
+         \x20   pub sqlite: &'static [u8],\n\
+         \x20   pub pcre2: &'static [u8],\n\
+         \x20   /// compiler-rt's builtins: empty where nothing needs them.\n\
+         \x20   pub builtins: &'static [u8],\n\
+         }\n",
     );
-    for source in RUNTIME_SOURCES {
-        let input = Path::new("stdlib/runtime").join(source);
-        let bitcode = runtime_dir.join(source.replace(".c", ".bc"));
-        run(Command::new(&clang)
-            .args(["--target=x86_64-unknown-linux-musl", "-O2", "-emit-llvm", "-c"])
-            .args(["-nostdinc", "-fno-stack-protector", "-isystem"])
-            .arg(musl.join("include"))
-            .arg("-Istdlib/runtime")
-            .arg("-I")
-            .arg(&mbedtls_include)
-            .arg("-I")
-            .arg(&sqlite_include)
-            .arg("-I")
-            .arg(&pcre2_include)
-            .args(["-DPCRE2_CODE_UNIT_WIDTH=8", "-DPCRE2_STATIC"])
-            .arg("-I")
-            .arg(&runtime_dir)
-            .arg(&input)
-            .arg("-o")
-            .arg(&bitcode));
+    for arch in &ARCHES {
+        let dir = out.join(arch.name);
+        std::fs::create_dir_all(&dir).unwrap();
+        // musl libc for the programs qiq compiles.
+        let musl = build_musl(&dir, &clang, arch);
+        // Mbed TLS for HTTPS.
+        let (mbedtls, mbedtls_include) = build_mbedtls(&dir, &clang, &musl, arch);
+        // SQLite for std/sql.
+        let (sqlite, sqlite_include) = build_sqlite(&dir, &clang, &musl, arch);
+        // PCRE2 for std/regex.
+        let (pcre2, pcre2_include) = build_pcre2(&dir, &clang, &musl, arch);
+        let builtins = (arch.name == "aarch64").then(|| build_builtins(&dir, &clang, &musl, arch));
+
+        // The C runtime, as bitcode. On arm64, where C's char is unsigned,
+        // it's signed as on x86-64, so the runtime behaves the same.
+        let runtime_dir = dir.join("runtime");
+        std::fs::create_dir_all(&runtime_dir).unwrap();
+        let mut runtime = String::new();
+        for source in RUNTIME_SOURCES {
+            let input = Path::new("stdlib/runtime").join(source);
+            let bitcode = runtime_dir.join(source.replace(".c", ".bc"));
+            run(Command::new(&clang)
+                .args(arch.flags())
+                .args(["-fsigned-char", "-O2", "-emit-llvm", "-c"])
+                .args(["-nostdinc", "-fno-stack-protector", "-isystem"])
+                .arg(musl.join("include"))
+                .arg("-Istdlib/runtime")
+                .arg("-I")
+                .arg(&mbedtls_include)
+                .arg("-I")
+                .arg(&sqlite_include)
+                .arg("-I")
+                .arg(&pcre2_include)
+                .args(["-DPCRE2_CODE_UNIT_WIDTH=8", "-DPCRE2_STATIC"])
+                .arg("-I")
+                .arg(&out)
+                .arg(&input)
+                .arg("-o")
+                .arg(&bitcode));
+            runtime.push_str(&format!("        ({source:?}, include_bytes!({:?})),\n", bitcode.display().to_string()));
+        }
+        let bytes = |path: &Path| format!("include_bytes!({:?})", path.display().to_string());
+        let lib = musl.join("lib");
         embedded.push_str(&format!(
-            "    ({source:?}, include_bytes!({:?})),\n",
-            bitcode.display().to_string()
+            "\npub const {}: Platform = Platform {{\n    runtime: &[\n{runtime}    ],\n    crt1: {},\n    crti: {},\n    crtn: {},\n    libc: {},\n    mbedtls: {},\n    sqlite: {},\n    pcre2: {},\n    builtins: {},\n}};\n",
+            arch.name.to_uppercase(),
+            bytes(&lib.join("crt1.o")),
+            bytes(&lib.join("crti.o")),
+            bytes(&lib.join("crtn.o")),
+            bytes(&lib.join("libc.a")),
+            bytes(&mbedtls),
+            bytes(&sqlite),
+            bytes(&pcre2),
+            builtins.as_deref().map_or("&[]".to_string(), bytes),
         ));
     }
-    embedded.push_str("];\n\n/// musl files a static executable links, in link order around the program.\n");
-    for (name, file) in [("CRT1", "crt1.o"), ("CRTI", "crti.o"), ("CRTN", "crtn.o"), ("LIBC", "libc.a")] {
-        embedded.push_str(&format!(
-            "pub const MUSL_{name}: &[u8] = include_bytes!({:?});\n",
-            musl.join("lib").join(file).display().to_string()
-        ));
-    }
-    embedded.push_str(&format!(
-        "\n/// Mbed TLS, linked before libc so programs that use HTTPS get it.\npub const MBEDTLS: &[u8] = include_bytes!({:?});\n",
-        mbedtls.display().to_string()
-    ));
-    embedded.push_str(&format!(
-        "\n/// SQLite, for programs that use std/sql.\npub const SQLITE: &[u8] = include_bytes!({:?});\n",
-        sqlite.display().to_string()
-    ));
-    embedded.push_str(&format!(
-        "\n/// PCRE2, for programs that use std/regex.\npub const PCRE2: &[u8] = include_bytes!({:?});\n",
-        pcre2.display().to_string()
-    ));
     std::fs::write(out.join("embedded.rs"), embedded).unwrap();
 
     // LLVM, statically: only the components qiq uses.

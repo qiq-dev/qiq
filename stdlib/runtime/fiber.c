@@ -102,18 +102,22 @@ static QiqFiber *qiq_pool = NULL;
 static int qiq_pool_size = 0;
 
 // ---------------------------------------------------------------------------
-// Switching stacks (x86-64, System V)
+// Switching stacks
 //
 // qiq_fiber_switch(&from->sp, to->sp) saves the callee-saved registers and
-// the SSE and x87 control words on the current stack, stores the stack
+// the floating-point control state on the current stack, stores the stack
 // pointer, then loads `to`'s and restores what it saved. A new fiber's stack
-// is laid out so that this "returns" into qiq_fiber_start with the fiber in
-// r12 and qiq_fiber_main in r13.
+// is laid out (qiq_fiber_spawn's qiq_initial_frame) so that this "returns"
+// into qiq_fiber_start, which calls qiq_fiber_main with the fiber.
 
 void qiq_fiber_switch(void **save, void *load);
 void qiq_fiber_start(void);
 void qiq_fiber_main(QiqFiber *fiber);
 
+#if defined(__x86_64__)
+// x86-64, System V: rbp, rbx, and r12 to r15, then MXCSR and the x87
+// control word. A new fiber starts with the fiber in r12 and
+// qiq_fiber_main in r13.
 __asm__(
     ".text\n"
     ".globl qiq_fiber_switch\n"
@@ -149,6 +153,86 @@ __asm__(
     "    call *%r13\n"
     "    ud2\n"
     ".size qiq_fiber_start, .-qiq_fiber_start\n");
+
+// The stack as qiq_fiber_switch leaves it, to "return" into
+// qiq_fiber_start: the control words, six registers (r12 holding the
+// fiber), and the return address, below the 16-byte aligned top.
+static void *qiq_initial_frame(uint64_t *top, QiqFiber *fiber) {
+    uint64_t *sp = top;
+    *--sp = 0;
+    *--sp = (uint64_t)(uintptr_t)qiq_fiber_start;
+    *--sp = 0;                          // rbp
+    *--sp = 0;                          // rbx
+    *--sp = (uint64_t)(uintptr_t)fiber; // r12
+    *--sp = (uint64_t)(uintptr_t)qiq_fiber_main;  // r13
+    *--sp = 0;                          // r14
+    *--sp = 0;                          // r15
+    *--sp = 0x1F80u | ((uint64_t)0x037Fu << 32);  // MXCSR and the x87 control word, as at startup
+    return sp;
+}
+
+#elif defined(__aarch64__)
+// AArch64, AAPCS64: x19 to x28, the frame pointer (x29) and the link
+// register (x30), the low halves of v8 to v15 (d8 to d15), and FPCR, in a
+// 176-byte frame (22 slots, keeping the stack 16-byte aligned). `ret`
+// returns to x30, so a new fiber's frame has qiq_fiber_start there, with
+// the fiber in x19 and qiq_fiber_main in x20.
+__asm__(
+    ".text\n"
+    ".globl qiq_fiber_switch\n"
+    ".type qiq_fiber_switch,%function\n"
+    "qiq_fiber_switch:\n"
+    "    sub sp, sp, #176\n"
+    "    stp x19, x20, [sp, #0]\n"
+    "    stp x21, x22, [sp, #16]\n"
+    "    stp x23, x24, [sp, #32]\n"
+    "    stp x25, x26, [sp, #48]\n"
+    "    stp x27, x28, [sp, #64]\n"
+    "    stp x29, x30, [sp, #80]\n"
+    "    stp d8, d9, [sp, #96]\n"
+    "    stp d10, d11, [sp, #112]\n"
+    "    stp d12, d13, [sp, #128]\n"
+    "    stp d14, d15, [sp, #144]\n"
+    "    mrs x9, fpcr\n"
+    "    str x9, [sp, #160]\n"
+    "    mov x9, sp\n"
+    "    str x9, [x0]\n"
+    "    mov sp, x1\n"
+    "    ldr x9, [sp, #160]\n"
+    "    msr fpcr, x9\n"
+    "    ldp x19, x20, [sp, #0]\n"
+    "    ldp x21, x22, [sp, #16]\n"
+    "    ldp x23, x24, [sp, #32]\n"
+    "    ldp x25, x26, [sp, #48]\n"
+    "    ldp x27, x28, [sp, #64]\n"
+    "    ldp x29, x30, [sp, #80]\n"
+    "    ldp d8, d9, [sp, #96]\n"
+    "    ldp d10, d11, [sp, #112]\n"
+    "    ldp d12, d13, [sp, #128]\n"
+    "    ldp d14, d15, [sp, #144]\n"
+    "    add sp, sp, #176\n"
+    "    ret\n"
+    ".size qiq_fiber_switch, .-qiq_fiber_switch\n"
+    ".globl qiq_fiber_start\n"
+    ".type qiq_fiber_start,%function\n"
+    "qiq_fiber_start:\n"
+    "    mov x0, x19\n"
+    "    blr x20\n"
+    "    brk #0\n"
+    ".size qiq_fiber_start, .-qiq_fiber_start\n");
+
+static void *qiq_initial_frame(uint64_t *top, QiqFiber *fiber) {
+    uint64_t *frame = top - 22;
+    for (int slot = 0; slot < 22; slot++) frame[slot] = 0;  // FPCR 0: the default rounding and no traps
+    frame[0] = (uint64_t)(uintptr_t)fiber;           // x19
+    frame[1] = (uint64_t)(uintptr_t)qiq_fiber_main;  // x20
+    frame[11] = (uint64_t)(uintptr_t)qiq_fiber_start;  // x30, where `ret` goes
+    return frame;
+}
+
+#else
+#error "qiq's fibers support x86-64 and AArch64"
+#endif
 
 // ---------------------------------------------------------------------------
 // Timers: fibers asleep until a time, in a binary heap by deadline.
@@ -649,20 +733,7 @@ void qiq_stdlib___fiber_spawn(void *body) {
     fiber->guard = NULL;
     fiber->cancel_requested = false;
     fiber->cancel_delivered = false;
-    // The stack as qiq_fiber_switch leaves it, to "return" into
-    // qiq_fiber_start: the control words, six registers (r12 holding the
-    // fiber), and the return address, below a 16-byte aligned top.
-    uint64_t *sp = (uint64_t *)(fiber->stack + QIQ_FIBER_GUARD + QIQ_FIBER_STACK);
-    *--sp = 0;
-    *--sp = (uint64_t)(uintptr_t)qiq_fiber_start;
-    *--sp = 0;                          // rbp
-    *--sp = 0;                          // rbx
-    *--sp = (uint64_t)(uintptr_t)fiber; // r12
-    *--sp = (uint64_t)(uintptr_t)qiq_fiber_main;  // r13
-    *--sp = 0;                          // r14
-    *--sp = 0;                          // r15
-    *--sp = 0x1F80u | ((uint64_t)0x037Fu << 32);  // MXCSR and the x87 control word, as at startup
-    fiber->sp = sp;
+    fiber->sp = qiq_initial_frame((uint64_t *)(fiber->stack + QIQ_FIBER_GUARD + QIQ_FIBER_STACK), fiber);
     qiq_alive++;
     qiq_make_ready(fiber);
 }
