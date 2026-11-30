@@ -593,19 +593,31 @@ fn main() {
     }
     std::fs::write(out.join("embedded.rs"), embedded).unwrap();
 
-    // LLVM, statically: only the components qiq uses.
+    // LLVM, statically: only the components qiq uses. They're linker
+    // arguments, not `rustc-link-lib`, so that they come after every crate:
+    // rustc puts a crate's libraries before its dependencies, and GNU ld
+    // (Rust's linker on arm64; on x86-64 it uses lld, which doesn't mind)
+    // only takes from an archive what the files before it use, so the LLVM
+    // functions only inkwell calls would be missing.
     println!("cargo:rustc-link-search=native={}", output(Command::new(&llvm_config).arg("--libdir")));
-    let libraries = output(Command::new(&llvm_config).args(["--link-static", "--libs"]).args(LLVM_COMPONENTS));
-    for library in libraries.split_whitespace() {
-        println!("cargo:rustc-link-lib=static={}", library.trim_start_matches("-l"));
-    }
-    // LLVM's own dependencies; zlib and terminfo statically, so qiq only needs glibc.
-    for library in ["z", "tinfo"] {
-        println!("cargo:rustc-link-lib=static={library}");
-    }
     let libstdcxx = output(Command::new("cc").arg("-print-file-name=libstdc++.a"));
     if let Some(directory) = Path::new(&libstdcxx).parent() {
         println!("cargo:rustc-link-search=native={}", directory.display());
     }
-    println!("cargo:rustc-link-lib=static=stdc++");
+    let libraries = output(Command::new(&llvm_config).args(["--link-static", "--libs"]).args(LLVM_COMPONENTS));
+    println!("cargo:rustc-link-arg=-Wl,-Bstatic");
+    for library in libraries.split_whitespace() {
+        println!("cargo:rustc-link-arg={library}");
+    }
+    // LLVM's own dependencies; zlib, terminfo, and libstdc++ statically, so
+    // qiq only needs glibc.
+    for library in ["z", "tinfo", "stdc++"] {
+        println!("cargo:rustc-link-arg=-l{library}");
+    }
+    // And what they use of the system's libraries, which rustc lists
+    // before linker arguments, again after them.
+    println!("cargo:rustc-link-arg=-Wl,-Bdynamic");
+    for library in ["m", "dl", "pthread", "gcc_s", "c"] {
+        println!("cargo:rustc-link-arg=-l{library}");
+    }
 }
