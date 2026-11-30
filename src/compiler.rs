@@ -5276,6 +5276,9 @@ struct Emitter {
     /// Functions made for queryAs and queryOneAs: (class, whether it reads
     /// all the rows, symbol).
     row_readers: Vec<(u32, bool, String)>,
+    /// Functions made for insertAs and updateAs: (class, whether it
+    /// inserts, symbol). See row_writer.
+    row_writers: Vec<(u32, bool, String)>,
     /// The network databases the program's Database::open calls can open
     /// (see note_database_open): only their drivers are linked in.
     uses_postgres: bool,
@@ -5434,6 +5437,7 @@ impl Emitter {
             array_cache: Vec::new(),
             call_expectation: None,
             row_readers: Vec::new(),
+            row_writers: Vec::new(),
             uses_postgres: false,
             uses_mysql: false,
             uses_class_name_table: false,
@@ -10466,6 +10470,225 @@ impl Emitter {
         Ok(symbol)
     }
 
+    /// `db->insertAs(table, object, key: "id")` and `db->updateAs(table,
+    /// object, key: "id")`: the object written as a row of `table`, a column
+    /// for each of its class's public properties, by a function made for the
+    /// class (see row_writer). insertAs returns nothing; updateAs, how many
+    /// rows it changed.
+    fn emit_write_as(
+        &mut self,
+        object: Value,
+        method_name: &str,
+        arguments: &[Expr],
+        variables: &HashMap<String, Value>,
+        body: &mut String,
+    ) -> Result<Value, String> {
+        let inserts = method_name == "insertAs";
+        let usage = format!("{method_name}(table, object, key: \"id\")");
+        let mut positional = Vec::new();
+        let mut key = None;
+        for argument in arguments {
+            match argument {
+                Expr::NamedArgument(name, value) if name == "key" && key.is_none() => key = Some((**value).clone()),
+                Expr::NamedArgument(name, _) => return Err(format!("{method_name} has no parameter '{name}': it's {usage}")),
+                _ if key.is_some() => return Err(format!("{method_name}: a positional argument can't follow the named argument key")),
+                other => positional.push(other.clone()),
+            }
+        }
+        match positional.len() {
+            2 => {}
+            3 if key.is_none() => key = positional.pop(),
+            count => return Err(format!("{method_name} expects 2 or 3 arguments, {usage}, found {count}")),
+        }
+        let key = key.unwrap_or_else(|| Expr::Text("id".to_string()));
+        let table = self.emit_expression(&positional[0], variables, body)?;
+        if table.value_type != ValueType::String {
+            return Err(format!("{method_name}'s table must be a string, found {}", self.type_name(table.value_type)));
+        }
+        let entity = self.emit_expression(&positional[1], variables, body)?;
+        let class_id = match entity.value_type {
+            ValueType::Class(class_id) if self.tuple_elements(entity.value_type).is_none() && self.classes[class_id as usize].enumeration.is_none() => class_id,
+            other => return Err(format!("{method_name} writes an object's public properties as a row, found {}", self.type_name(other))),
+        };
+        let key_value = self.emit_expression(&key, variables, body)?;
+        if key_value.value_type != ValueType::String {
+            return Err(format!("{method_name}'s key must be a string, the name of a property, found {}", self.type_name(key_value.value_type)));
+        }
+        let result_type = if inserts { ValueType::Void } else { ValueType::Int };
+        // Generic code, checked with a stand-in for T: the arguments are
+        // checked here, and the class's columns in each copy.
+        if self.stand_ins.contains(&class_id) {
+            return Ok(Value { value_type: result_type, operand: if inserts { String::new() } else { "0".to_string() }, slot: None });
+        }
+        // A key written out must name one of the class's properties, to
+        // find the row by.
+        if let (Expr::Text(name), false) = (&key, inserts) {
+            if !self.class_fields(class_id).iter().any(|(property, _)| property.visibility == Visibility::Public && property.name == *name) {
+                return Err(format!("updateAs: {} has no public property '{name}' to find its row by", self.classes[class_id as usize].name));
+            }
+        }
+        let symbol = self.row_writer(class_id, inserts, method_name)?;
+        let arguments = [&object, &table, &entity, &key_value].map(|value| format!("ptr {}", value.operand)).join(", ");
+        if inserts {
+            body.push_str(&format!("  call void @{symbol}({arguments})\n"));
+            self.emit_exception_check(body);
+            return Ok(Value { value_type: ValueType::Void, operand: String::new(), slot: None });
+        }
+        let result = self.new_register();
+        body.push_str(&format!("  {result} = call i64 @{symbol}({arguments})\n"));
+        self.emit_exception_check(body);
+        Ok(Value { value_type: ValueType::Int, operand: result, slot: None })
+    }
+
+    /// The function that writes an object of `class_id` as a row, for
+    /// insertAs or updateAs, made the first time it's needed. It takes the
+    /// database, the table, the object, and the key's name, which is only
+    /// known when it runs, so it has a branch for each property the key can
+    /// name.
+    ///
+    /// insertAs writes every public property. When the key names an int
+    /// property (or ?int) that isn't readonly and is 0 (or null), its column
+    /// is left out, for the database to choose, and the property is set to
+    /// the id it chose (lastInsertId). updateAs sets every public property
+    /// but the key's, in the row whose key column has the object's value,
+    /// and throws InvalidArgumentException for a key that isn't a public
+    /// property.
+    fn row_writer(&mut self, class_id: u32, inserts: bool, method_name: &str) -> Result<String, String> {
+        if let Some((_, _, symbol)) = self.row_writers.iter().find(|(class, insert, _)| *class == class_id && *insert == inserts) {
+            return Ok(symbol.clone());
+        }
+        let database = self.stdlib_class("Database").ok_or("internal error: std/sql's Database class isn't loaded")?;
+        let invalid = self.stdlib_class("InvalidArgumentException").ok_or("internal error: InvalidArgumentException isn't loaded")?;
+        let class_name = self.classes[class_id as usize].name.clone();
+        let datetime = self.stdlib_class("DateTime");
+        let columns: Vec<Property> = self.class_fields(class_id).into_iter().map(|(property, _)| property).filter(|property| property.visibility == Visibility::Public).collect();
+        for property in &columns {
+            let value_type = property.value_type;
+            let writable = matches!(value_type, ValueType::Int | ValueType::Double | ValueType::Bool | ValueType::Byte | ValueType::String | ValueType::Char | ValueType::Nullable(_))
+                || self.element_of(value_type) == Some(ValueType::Byte)
+                || (datetime.is_some() && value_type == ValueType::Class(datetime.expect("checked")));
+            if !writable {
+                let type_name = self.type_name(value_type);
+                let article = if type_name.starts_with(['a', 'e', 'i', 'o', 'u', 'A', 'E', 'I', 'O', 'U']) { "an" } else { "a" };
+                return Err(format!(
+                    "{method_name} can't write {class_name}'s property '{}', {article} {type_name}, to a column: columns take an int, double, bool, byte (or their ? forms), string, char, byte[], or DateTime",
+                    property.name
+                ));
+            }
+        }
+        if columns.is_empty() {
+            return Err(format!("{method_name} writes {class_name}'s public properties as columns, and it has none"));
+        }
+        let variable = |name: &str| Expr::Variable(name.to_string());
+        let text = |value: &str| Expr::Text(value.to_string());
+        let concat = |parts: Vec<Expr>| parts.into_iter().reduce(|left, right| Expr::Binary(BinaryOp::Add, Box::new(left), Box::new(right))).expect("parts");
+        let member = |name: &str| Expr::Member(Box::new(variable("#entity")), name.to_string());
+        let statement = |kind: StatementKind| Statement { kind, line: 0, column: 0 };
+        let execute = |sql: Expr, values: Vec<Expr>| {
+            let mut arguments = vec![sql];
+            arguments.extend(values);
+            Expr::MethodCall(Box::new(variable("#db")), "execute".to_string(), arguments)
+        };
+        let names_key = |name: &str| Expr::Compare(CompareOp::Equal, Box::new(variable("#key")), Box::new(text(name)));
+        let mut statements = Vec::new();
+        if inserts {
+            // `insert into <table> (a, b) values (?, ?)` with these columns.
+            let insert = |written: &[&Property]| {
+                let sql = if written.is_empty() {
+                    concat(vec![text("insert into "), variable("#table"), text(" default values")])
+                } else {
+                    let names: Vec<&str> = written.iter().map(|property| property.name.as_str()).collect();
+                    let marks = vec!["?"; written.len()].join(", ");
+                    concat(vec![text("insert into "), variable("#table"), text(&format!(" ({}) values ({marks})", names.join(", ")))])
+                };
+                execute(sql, written.iter().map(|property| member(&property.name)).collect())
+            };
+            for key in &columns {
+                let unset = match key.value_type {
+                    ValueType::Int => Expr::Number(0),
+                    ValueType::Nullable(Scalar::Int) => Expr::Null,
+                    _ => continue,
+                };
+                if key.readonly {
+                    continue;
+                }
+                let others: Vec<&Property> = columns.iter().filter(|property| property.name != key.name).collect();
+                let assigned = Expr::MethodCall(Box::new(variable("#db")), "lastInsertId".to_string(), Vec::new());
+                statements.push(statement(StatementKind::If {
+                    condition: Expr::Logical(
+                        LogicalOp::And,
+                        Box::new(names_key(&key.name)),
+                        Box::new(Expr::Compare(CompareOp::Equal, Box::new(member(&key.name)), Box::new(unset))),
+                    ),
+                    then_body: vec![
+                        statement(StatementKind::Expression(insert(&others))),
+                        statement(StatementKind::AssignMember(variable("#entity"), key.name.clone(), assigned)),
+                        statement(StatementKind::Return(None)),
+                    ],
+                    else_body: vec![],
+                }));
+            }
+            let all: Vec<&Property> = columns.iter().collect();
+            statements.push(statement(StatementKind::Expression(insert(&all))));
+        } else {
+            for key in &columns {
+                let others: Vec<&Property> = columns.iter().filter(|property| property.name != key.name).collect();
+                let changed = if others.is_empty() {
+                    Expr::Number(0)
+                } else {
+                    let set: Vec<String> = others.iter().map(|property| format!("{} = ?", property.name)).collect();
+                    let sql = concat(vec![text("update "), variable("#table"), text(&format!(" set {} where {} = ?", set.join(", "), key.name))]);
+                    let mut values: Vec<Expr> = others.iter().map(|property| member(&property.name)).collect();
+                    values.push(member(&key.name));
+                    execute(sql, values)
+                };
+                statements.push(statement(StatementKind::If {
+                    condition: names_key(&key.name),
+                    then_body: vec![statement(StatementKind::Return(Some(changed)))],
+                    else_body: vec![],
+                }));
+            }
+            let message = concat(vec![text(&format!("updateAs: {class_name} has no public property '")), variable("#key"), text("' to find its row by")]);
+            statements.push(statement(StatementKind::Throw(Expr::NewObject(invalid, vec![message]))));
+        }
+        let parameter = |value_type: ValueType, name: &str| Parameter { value_type, name: name.to_string(), default: None, variadic: false };
+        let symbol = format!("qiq.{}.{}", if inserts { "insert_as" } else { "update_as" }, self.classes[class_id as usize].symbol);
+        let function = Function {
+            name: "#writer".to_string(),
+            parameters: vec![
+                parameter(ValueType::Class(database), "#db"),
+                parameter(ValueType::String, "#table"),
+                parameter(ValueType::Class(class_id), "#entity"),
+                parameter(ValueType::String, "#key"),
+            ],
+            return_type: if inserts { ValueType::Void } else { ValueType::Int },
+            body: statements,
+            visibility: Visibility::Public,
+            is_abstract: false,
+            is_final: false,
+            is_static: false,
+            returns_static: false,
+            module: self.current_module as u32,
+            symbol: symbol.clone(),
+            is_extern: false,
+            binds_values: false,
+            type_params: Vec::new(),
+            line: 0,
+            column: 0,
+        };
+        let saved = self.save_function_state();
+        let emitted = self.emit_function(&function, None);
+        self.restore_function_state(saved);
+        let ir = emitted.map_err(|error| {
+            let message = error.trim_start_matches("0:0: ").trim_start_matches("function '#writer': ");
+            format!("{method_name} of {class_name}: {message}")
+        })?;
+        self.closure_functions.push_str(&ir);
+        self.closure_functions.push('\n');
+        self.row_writers.push((class_id, inserts, symbol.clone()));
+        Ok(symbol)
+    }
+
     /// The values after a `...` method's parameters (see
     /// Function::binds_values): evaluated in order, then handed to the
     /// runtime in one call, as sprintf's are, so a query in one of them can't
@@ -14163,6 +14386,10 @@ impl Emitter {
                     if let Some(value) = self.emit_test_assertion(&object, method_name, arguments, variables, body)? {
                         return Ok(value);
                     }
+                }
+                // Objects written as rows, by their public properties.
+                if matches!(method_name.as_str(), "insertAs" | "updateAs") && self.stdlib_class("Database") == Some(class_id) {
+                    return self.emit_write_as(object, method_name, arguments, variables, body);
                 }
                 // Rows read into the class the result is used as.
                 if (matches!(method_name.as_str(), "queryAs" | "queryOneAs") && self.stdlib_class("Database") == Some(class_id))
@@ -19219,6 +19446,38 @@ mod tests {
         // The arguments are still checked in the generic code itself.
         let message = error("function decode<T>(int text): T { return json_decode(text); }");
         assert!(message.contains("json_decode expects a string, found int"), "{message}");
+    }
+
+    #[test]
+    fn insert_as_and_update_as_write_objects_as_rows() {
+        // One writer per class and kind, shared by the calls, including
+        // those in a generic class's copy.
+        let ir = compile_source("import Database from \"std/sql\"; class U { function __construct(public int id, public string name) {} } \
+            class Repository<T: object> { function __construct(private Database db) {} \
+                function save(T entity): int { this->db->insertAs(\"t\", entity); return this->db->updateAs(\"t\", entity); } } \
+            Database db = Database::open(\"sqlite::memory:\"); U u = new U(0, \"Ada\"); \
+            db->insertAs(\"users\", u); db->insertAs(\"users\", u, key: \"name\"); int n = db->updateAs(\"users\", u, \"name\"); \
+            int m = new Repository<U>(db)->save(u);").unwrap();
+        assert_eq!(ir.matches("define void @qiq.insert_as.").count(), 1, "{ir}");
+        assert_eq!(ir.matches("define i64 @qiq.update_as.").count(), 1, "{ir}");
+        for (source, error) in [
+            ("class A { public string[] tags = []; } db->insertAs(\"a\", new A());", "insertAs can't write A's property 'tags', a string[], to a column"),
+            ("class A { public int id = 0; public int[] xs = []; } db->updateAs(\"a\", new A());", "updateAs can't write A's property 'xs', an int[], to a column"),
+            ("class A2 { public int[] xs = []; } db->updateAs(\"a\", new A2());", "updateAs: A2 has no public property 'id' to find its row by"),
+            ("db->insertAs(\"a\", 5);", "insertAs writes an object's public properties as a row, found int"),
+            ("class B { function __construct(public int id) {} } db->updateAs(\"b\", new B(1), key: \"idd\");", "updateAs: B has no public property 'idd' to find its row by"),
+            ("class C { private int x = 0; } db->insertAs(\"c\", new C());", "insertAs writes C's public properties as columns, and it has none"),
+            ("class D { public int id = 0; } db->insertAs(\"d\", new D(), key: 5);", "insertAs's key must be a string, the name of a property, found int"),
+            ("class E { public int id = 0; } db->insertAs(5, new E());", "insertAs's table must be a string, found int"),
+            ("class F { public int id = 0; } db->insertAs(\"f\", new F(), \"id\", \"x\");", "insertAs expects 2 or 3 arguments, insertAs(table, object, key: \"id\"), found 4"),
+            ("class G { public int id = 0; } db->insertAs(\"g\", new G(), table: \"x\");", "insertAs has no parameter 'table'"),
+            ("class H { public int[] xs = []; } class R<T: object> { function save(Database db, T x): void { db->insertAs(\"h\", x); } } new R<H>()->save(db, new H());",
+                "insertAs can't write H's property 'xs', an int[], to a column"),
+        ] {
+            let source = format!("import Database from \"std/sql\"; Database db = Database::open(\"x\"); {source}");
+            let message = compile_source(&source).unwrap_err();
+            assert!(message.contains(error), "{source}: {message}");
+        }
     }
 
     #[test]

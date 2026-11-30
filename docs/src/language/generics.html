@@ -354,7 +354,7 @@ print(groupBy([1, 2, 3, 4], fn(n) => n % 2 == 0));
 <p>A <code>T</code> without a bound could be a type that can't be null, such as <code>int</code>, so generic code can't treat it as able to be null: comparing it with <code>null</code>, setting it to <code>null</code>, and giving it a <code>??</code> fallback are errors, such as <code>a T can't be compared with null: T could be a type that can't be null, such as int</code>. A <code>T</code> with a bound is always an object, so it can be <code>null</code>; when any object type will do, the bound <code>T: object</code> says so, and allows <code>null</code>. <code>??</code> on a map or array element of type <code>T</code> (<code>items[key] ?? fallback</code>) works either way, since it tests for a missing key or index.</p>
 
 <h2>Reading rows and JSON into a type parameter</h2>
-<p><a href="function.json-decode.html">json_decode</a>, <a href="function.csv-decode.html">csv_decode</a>, and a database's <a href="class.database.html#objects">queryAs</a> and <code>queryOneAs</code> (and a cursor's <code>nextAs</code> and <code>fetchAs</code>) create objects of the class their result is used as, and in generic code that can be a type parameter: <code>T</code>, <code>T[]</code>, or <code>map[string, T]</code>. Each copy the compiler makes reads into its own class, so one generic class can load several:</p>
+<p><a href="function.json-decode.html">json_decode</a>, <a href="function.csv-decode.html">csv_decode</a>, and a database's <a href="class.database.html#objects">queryAs</a> and <code>queryOneAs</code> (and a cursor's <code>nextAs</code> and <code>fetchAs</code>) create objects of the class their result is used as, and in generic code that can be a type parameter: <code>T</code>, <code>T[]</code>, or <code>map[string, T]</code>. Each copy the compiler makes reads into its own class, so one generic class can load several; and with <a href="class.database.html#writing">insertAs and updateAs</a>, save them too:</p>
 
 ```qiq
 import Database from "std/sql";
@@ -373,6 +373,10 @@ class Repository<T: object> {
     function all(): T[] {
         return this->db->queryAs("select * from " + this->table + " order by id");
     }
+
+    function save(T entity): void {
+        this->db->insertAs(this->table, entity);
+    }
 }
 
 function decode<T>(string json): T[] {
@@ -381,8 +385,9 @@ function decode<T>(string json): T[] {
 
 Database db = Database::open("sqlite::memory:");
 db->execute("create table users (id integer primary key, name text)");
-db->execute("insert into users (name) values ('Ada'), ('Grace')");
 Repository<User> users = new Repository<User>(db, "users");
+users->save(new User(0, "Ada"));
+users->save(new User(0, "Grace"));
 print(users->find(2)->name, len(users->all()));
 print(decode<User>("[{\"id\": 3, \"name\": \"Linus\"}]")[0]->name);
 ```

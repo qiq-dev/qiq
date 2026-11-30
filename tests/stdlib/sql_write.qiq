@@ -1,0 +1,88 @@
+// insertAs and updateAs write objects as rows: ids the database chooses set
+// on the objects, given and readonly keys kept, other key properties, column
+// types, missing rows and keys, and a generic Repository<T>.
+import Database, Row from "std/sql";
+import DateTime from "std/time";
+
+class User {
+    function __construct(public int id, public string name, public ?int age = null, public bool admin = false) {}
+}
+
+class Note {
+    public ?int id = null;
+    public string text = "";
+    public DateTime at;
+    public byte[] data = [];
+
+    function __construct() {
+        this->at = DateTime::of(2026, 1, 2, 3, 4, 5, zone: "UTC");
+    }
+}
+
+class Fixed {
+    function __construct(public readonly int id, public string label) {}
+}
+
+class Repository<T: object> {
+    function __construct(private Database db, private string table, private string key = "id") {}
+    function find(int id): T {
+        return this->db->queryOneAs("select * from " + this->table + " where " + this->key + " = ?", id);
+    }
+    function insert(T entity): void {
+        this->db->insertAs(this->table, entity, key: this->key);
+    }
+    function update(T entity): int {
+        return this->db->updateAs(this->table, entity, key: this->key);
+    }
+}
+
+Database db = Database::open("sqlite::memory:");
+db->executeScript("create table users (id integer primary key, name text, age integer, admin integer);"
+    + "create table notes (id integer primary key, text text, at text, data blob);"
+    + "create table fixed (id integer primary key, label text);");
+
+User ada = new User(0, "Ada", 36, true);
+db->insertAs("users", ada);
+print("ada's id:", ada->id);
+User grace = new User(0, "Grace");
+db->insertAs("users", grace);
+print("grace's id:", grace->id);
+User given = new User(10, "Linus");
+db->insertAs("users", given);
+print("given id kept:", given->id);
+foreach (db->query("select * from users order by id") as row) {
+    print(row->getInt("id"), row->getString("name"), row->getIntOrNull("age"), row->getBool("admin"));
+}
+
+grace->age = 85;
+grace->name = "Grace Hopper";
+print("updated:", db->updateAs("users", grace));
+User again = db->queryOneAs("select * from users where id = ?", grace->id);
+print(again->name, again->age);
+print("by name:", db->updateAs("users", again, key: "name"));
+print("missing row:", db->updateAs("users", new User(99, "Nobody")));
+
+Note note = new Note();
+note->text = "hello";
+note->data = string_to_bytes("abc");
+db->insertAs("notes", note);
+print("note id:", note->id);
+Row n = db->queryOne("select * from notes");
+print(n->getString("text"), n->getString("at"), bytes_to_string(n->getBytes("data")));
+
+Fixed f = new Fixed(0, "zero");
+db->insertAs("fixed", f);
+print("readonly key inserted as given:", db->queryOne("select id from fixed")->getInt("id"), f->id);
+
+try {
+    string key = "nope";
+    db->updateAs("users", ada, key: key);
+} catch (InvalidArgumentException e) {
+    print(e->getMessage());
+}
+
+Repository<User> users = new Repository<User>(db, "users");
+User bob = new User(0, "Bob", 40);
+users->insert(bob);
+bob->age = 41;
+print("repository:", bob->id, users->update(bob), users->find(bob->id)->age);

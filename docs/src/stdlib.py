@@ -3795,6 +3795,8 @@ DATABASE_CLASS = """<h1>The Database class</h1>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">queryOne</span>(<span class="type">string</span> sql, ...values): <span class="cls">Row</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">queryAs</span>(<span class="type">string</span> sql, ...values): <span class="cls">T</span>[]<br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">queryOneAs</span>(<span class="type">string</span> sql, ...values): <span class="cls">T</span><br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">insertAs</span>(<span class="type">string</span> table, <span class="cls">T</span> object, <span class="type">string</span> key = <span class="default">"id"</span>): <span class="type">void</span><br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">updateAs</span>(<span class="type">string</span> table, <span class="cls">T</span> object, <span class="type">string</span> key = <span class="default">"id"</span>): <span class="type">int</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">cursor</span>(<span class="type">string</span> sql, ...values): <span class="cls">Cursor</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">executeScript</span>(<span class="type">string</span> sql): <span class="type">void</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">lastInsertId</span>(): <span class="type">int</span><br>
@@ -3848,6 +3850,8 @@ db->execute("insert into students (name) values (?)", name);   // stores the nam
 <tr><td><code>query(sql, ...values)</code></td><td>Runs a query and returns all its rows as an array of <a href="class.row.html">Row</a> objects, empty when nothing matches.</td></tr>
 <tr><td><code>queryOne(sql, ...values)</code></td><td>The first row of a query, or <code>null</code> when there is none. It stops after that row, so it's the quick way to look up one record.</td></tr>
 <tr><td><code>queryAs(sql, ...values)</code>, <code>queryOneAs(sql, ...values)</code></td><td>Like <code>query</code> and <code>queryOne</code>, with each row read into an object of the class the result is used as: <code>User[] users = db-&gt;queryAs(...)</code>. See <a href="#objects">Reading rows into objects</a>.</td></tr>
+<tr><td><code>insertAs(table, object, key: "id")</code></td><td>Inserts an object as a row of <code>table</code>, a column for each public property. A key property left at 0 (or null) is left out, for the database to choose, and set to the id it chose. See <a href="#writing">Writing objects as rows</a>.</td></tr>
+<tr><td><code>updateAs(table, object, key: "id")</code></td><td>Sets the row whose key column has the object's key value to the object's other public properties. Returns the number of rows it changed: 0 when there's no such row.</td></tr>
 <tr><td><code>cursor(sql, ...values)</code></td><td>Runs a query and returns a <a href="class.cursor.html">Cursor</a>, which reads its rows a batch at a time: for results too big to hold in memory at once.</td></tr>
 <tr><td><code>executeScript(sql)</code></td><td>Runs several statements separated by semicolons, such as a schema. They can't have placeholders. <code>execute</code>, <code>query</code>, and <code>queryOne</code> run exactly one statement and throw if the SQL has more, so a value can never smuggle in a second one.</td></tr>
 <tr><td><code>lastInsertId()</code></td><td>The id (the <code>INTEGER PRIMARY KEY</code>, or SQLite's rowid) of the last row inserted. With PostgreSQL, the value this connection's last sequence gave (such as a <code>serial</code> or identity column's), as PDO does; <code>insert ... returning id</code> with <code>queryOne</code> says exactly which column you mean. With MySQL, the last <code>AUTO_INCREMENT</code> value this connection generated, as <code>LAST_INSERT_ID()</code> gives.</td></tr>
@@ -3888,6 +3892,37 @@ Lin true
 <li>Parameters and properties can be <code>int</code>, <code>double</code>, <code>bool</code>, <code>?int</code>, <code>?double</code>, <code>?bool</code> (NULL gives <code>null</code>), <code>string</code>, <code>byte[]</code>, or <code>DateTime</code> (read with <code>getDateTime</code>); others are a compile error. Name columns to match, with <code>AS</code> where they differ: <code>select created_at as createdAt</code>. Columns that nothing reads are ignored.</li>
 <li>The constructor must be public, and the class concrete: not an interface or abstract.</li>
 <li>For results too big to hold at once, a <a href="class.cursor.html">Cursor</a>'s <code>nextAs</code> and <code>fetchAs</code> read rows into objects the same way, a batch at a time.</li>
+</ul>
+
+<h2 id="writing">Writing objects as rows</h2>
+<p><code>insertAs</code> and <code>updateAs</code> go the other way: they write an object's public properties as the columns of the same names. With <code>queryAs</code>, that's enough to load and save objects without writing their SQL by hand.</p>
+```qiq
+class User {
+    function __construct(public int id, public string name, public ?int age = null) {}
+}
+
+Database db = Database::open("sqlite::memory:");
+db->execute("create table users (id integer primary key, name text, age integer)");
+
+User ada = new User(0, "Ada");
+db->insertAs("users", ada);
+print(ada->id);
+
+ada->age = 36;
+print(db->updateAs("users", ada));
+User again = db->queryOneAs("select * from users where id = ?", ada->id);
+print(again->name, again->age);
+```
+```output
+1
+1
+Ada 36
+```
+<ul>
+<li><code>insertAs(table, object, key: "id")</code> runs <code>insert into table (a, b, ...) values (?, ?, ...)</code> with every public property. When the key (<code>id</code> unless you name another) is an <code>int</code> or <code>?int</code> property that isn't <code>readonly</code>, and it's 0 or null, its column is left out so the database chooses it (an <code>INTEGER PRIMARY KEY</code>, <code>serial</code>, or <code>AUTO_INCREMENT</code> column), and the property is set to the id it chose, from <code>lastInsertId()</code>. Any other key value is inserted as it is.</li>
+<li><code>updateAs(table, object, key: "id")</code> runs <code>update table set a = ?, b = ?, ... where key = ?</code>, with every public property but the key, and returns the number of rows it changed. A key that isn't one of the class's public properties is a compile error when it's written out, and otherwise throws <code>InvalidArgumentException</code> when it runs.</li>
+<li>Properties can be <code>int</code>, <code>double</code>, <code>bool</code>, <code>byte</code> (or their <code>?</code> forms, written as NULL when null), <code>string</code>, <code>char</code>, <code>byte[]</code>, or <code>DateTime</code>, as values for placeholders can; a property of another type is a compile error. The table and key are written into the SQL as you give them, so they must be names you chose, not text from users.</li>
+<li>They work in generic code too, so a <code>Repository&lt;T&gt;</code> can save any class: see <a href="generics.html">Generics</a>.</li>
 </ul>
 
 <h2>Transactions</h2>

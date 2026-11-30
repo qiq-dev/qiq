@@ -1,0 +1,15 @@
+ada's id: 1
+grace's id: 2
+given id kept: 10
+1 Ada 36 true
+2 Grace null false
+10 Linus null false
+updated: 1
+Grace Hopper 85
+by name: 1
+missing row: 0
+note id: 1
+hello 2026-01-02 03:04:05+00:00 abc
+readonly key inserted as given: 0 0
+updateAs: User has no public property 'nope' to find its row by
+repository: 11 1 41
