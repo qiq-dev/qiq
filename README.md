@@ -44,6 +44,46 @@ qiq version
 
 The `qiq` binary runs on x86-64 or arm64 Linux with glibc and needs nothing else. LLVM, the qiq runtime, musl libc, Mbed TLS, SQLite, PCRE2 and a linker are all built into it. The programs it builds don't even need glibc. Programs that make HTTPS requests read the system's CA certificates (the `ca-certificates` package) when they run.
 
+## Using qiq on a Mac
+
+qiq runs on Linux, and the programs it builds are Linux executables, so on a Mac you use it in Docker ([Docker Desktop](https://www.docker.com/products/docker-desktop/) or [OrbStack](https://orbstack.dev)). On an Apple Silicon Mac, Docker's Linux is arm64, so qiq and your programs run natively there, without emulation. Save this as `Dockerfile`, in an empty directory or your project's:
+
+```dockerfile
+FROM debian:stable-slim
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl git \
+    && rm -rf /var/lib/apt/lists/*
+# The latest release, or the one given with --build-arg QIQ_VERSION=0.9.0,
+# for the Mac's architecture: arm64 on Apple Silicon, x86-64 on Intel.
+ARG QIQ_VERSION
+ARG TARGETARCH
+RUN version=${QIQ_VERSION:-$(curl -fsSL https://api.github.com/repos/qiq-dev/qiq/releases/latest \
+        | sed -n 's/.*"tag_name": *"v\([^"]*\)".*/\1/p')} \
+    && arch=$([ "$TARGETARCH" = arm64 ] && echo aarch64 || echo x86_64) \
+    && curl -fsSL -o /usr/local/bin/qiq \
+        "https://github.com/qiq-dev/qiq/releases/download/v$version/qiq-$version-$arch-linux" \
+    && chmod +x /usr/local/bin/qiq
+WORKDIR /app
+```
+
+Then build the image and use qiq through it, with your current directory mounted at `/app` and downloaded modules kept in a Docker volume between runs:
+
+```sh
+docker build -t qiq .                     # once, and again to upgrade
+alias qiq='docker run --rm -it -v "$PWD":/app -v qiq-cache:/root/.cache/qiq qiq qiq'
+qiq run hello.qiq                         # now qiq works as on Linux
+qiq test
+qiq build main.qiq                        # writes ./main, a Linux executable
+```
+
+The executables `qiq build` writes run in Linux, not in macOS: in a container, or on your servers. Apple Silicon builds arm64 programs by default; for x86-64 servers, add `--target linux/amd64`. A program that listens for connections needs its port published, and must listen on all of the container's addresses (`http_serve(":8080")` does; for `qiq serve`, pass `--host 0.0.0.0`):
+
+```sh
+docker run --rm -it -p 8080:8080 -v "$PWD":/app qiq qiq run server.qiq
+```
+
+In VS Code, the qiq extension's highlighting, completion, and hovers work on their own. For compile errors as you type, which need `qiq` itself, open the project in the container with the [Dev Containers](https://code.visualstudio.com/docs/devcontainers/containers) extension.
+
 ## Usage
 
 ```sh
