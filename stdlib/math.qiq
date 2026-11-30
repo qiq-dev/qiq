@@ -108,7 +108,8 @@ function max(double a, double b): double {
 // is 10. Throws InvalidArgumentException if `low` is greater than `high`.
 function clamp(double x, double low, double high): double {
     if (!(low <= high)) {
-        throw new InvalidArgumentException("clamp: low (" + to_string(low) + ") is greater than high (" + to_string(high) + ")");
+        throw new InvalidArgumentException("clamp: low (" + to_string(low) + ") is greater than high ("
+            + to_string(high) + ")");
     }
     if (x < low) {
         return low;

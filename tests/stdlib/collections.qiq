@@ -61,7 +61,8 @@ ages->set("grace", 45);
 print(ages->size(), ages->get("ada"), ages->getOr("bob", -1), ages->has("lin"), ages->keys(), ages->values());
 foreach (ages as (string name, int age)) { print(name, age); }
 print(ages->filter(fn(name, age) => age > 30)->toMap(), ages->mapValues(fn(age) => age >= 40)->toArray());
-print(ages->reduce(fn(sum, entry) => sum + entry[1], 0), ages->any(fn(e) => e[0] == "lin"), ages->contains(("lin", 29)));
+print(ages->reduce(fn(sum, entry) => sum + entry[1], 0), ages->any(fn(e) => e[0] == "lin"),
+    ages->contains(("lin", 29)));
 print(ages->remove("lin"), ages->remove("lin"), ages->toMap());
 try { ages->get("zed"); } catch (KeyNotFoundException e) { print(e->getMessage()); }
 function entryCount(Collection<(string, int)> entries): int { return entries->size(); }

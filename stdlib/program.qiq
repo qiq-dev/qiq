@@ -30,7 +30,8 @@ extern function getpid(): int;
 // ---------------------------------------------------------------------------
 // Running other programs (stdlib/runtime/process.c)
 
-extern function __process_run(string[] command, string input, string cwd, string[] envNames, string[] envValues, int timeout): int;
+extern function __process_run(string[] command, string input, string cwd, string[] envNames, string[] envValues,
+    int timeout): int;
 extern function __process_output(int stream): string;
 
 // What a command run by exec or shell did: its exit status and everything it
@@ -82,7 +83,8 @@ class ProcessResult {
 // seconds, 0 for none) kills it if it runs longer. A command that exits
 // with an error status returns normally; check exitCode, or call check().
 // Throws ProcessException if the command can't be run or times out.
-function exec(string[] command, string input = null, string cwd = null, map[string, string] env = null, int timeout = 0): ProcessResult {
+function exec(string[] command, string input = null, string cwd = null, map[string, string] env = null,
+    int timeout = 0): ProcessResult {
     string[] names;
     string[] values;
     if (env != null) {
@@ -96,6 +98,7 @@ function exec(string[] command, string input = null, string cwd = null, map[stri
 // Runs `command` with the system shell (/bin/sh -c), for pipes, redirects,
 // wildcards, and &&. Takes the same settings as exec. Never put untrusted
 // text in the command: use exec and pass it as an argument instead.
-function shell(string command, string input = null, string cwd = null, map[string, string] env = null, int timeout = 0): ProcessResult {
+function shell(string command, string input = null, string cwd = null, map[string, string] env = null,
+    int timeout = 0): ProcessResult {
     return exec(["/bin/sh", "-c", command], input, cwd, env, timeout);
 }

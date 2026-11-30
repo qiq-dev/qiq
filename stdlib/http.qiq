@@ -13,7 +13,8 @@
 
 import InvalidArgumentException, HttpException, NetworkException from "exceptions";
 import Socket, Url from "net";
-import strtolower, strtoupper, substr, strpos, str_contains, str_starts_with, explode, implode, trim, string_to_bytes, bytes_to_string from "string";
+import strtolower, strtoupper, substr, strpos, str_contains, str_starts_with, explode, implode, trim, string_to_bytes,
+    bytes_to_string from "string";
 
 // The response to an HTTP request.
 class Response {
@@ -71,7 +72,8 @@ class Response {
 // are added to qiq's defaults (User-Agent, Accept, Accept-Encoding: identity,
 // Connection: close), replacing any with the same name. `timeout` limits
 // each connect, read, and write, in seconds.
-function http_request(string method, string url, string body = null, map[string, string] headers = null, int timeout = 30): Response {
+function http_request(string method, string url, string body = null, map[string, string] headers = null,
+    int timeout = 30): Response {
     string verb = strtoupper(method);
     string current = url;
     string payload = body;
@@ -152,7 +154,8 @@ function __http_decode(string text, bool plus_is_space): string {
         int value = to_int(input[i]);
         if (value == 43 && plus_is_space) {
             array_push(output, 32);
-        } else if (value == 37 && i + 2 < len(input) && __http_hex_digit(input[i + 1]) >= 0 && __http_hex_digit(input[i + 2]) >= 0) {
+        } else if (value == 37 && i + 2 < len(input) && __http_hex_digit(input[i + 1]) >= 0
+            && __http_hex_digit(input[i + 2]) >= 0) {
             array_push(output, to_byte(__http_hex_digit(input[i + 1]) * 16 + __http_hex_digit(input[i + 2])));
             i = i + 2;
         } else {

@@ -7,7 +7,8 @@ class Point {
 class User {
     public string[] roles = [];
     private int logins;
-    function __construct(public readonly string name, protected string email, private int age = 30, bool admin = false) {
+    function __construct(public readonly string name, protected string email, private int age = 30,
+        bool admin = false) {
         // Promoted properties are set before the body runs.
         this->logins = 0;
         if (admin) {

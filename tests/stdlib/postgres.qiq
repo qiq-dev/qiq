@@ -14,21 +14,27 @@ if (url == null) {
 Database db = Database::open(url);
 db->executeScript("drop table if exists users; create table users (id serial primary key, name text not null, email text unique, age integer, score double precision, active boolean, avatar bytea, balance numeric(10, 2));");
 byte[] avatar = [1, 2, 255];
-int changed = db->execute("insert into users (name, email, age, score, active, avatar, balance) values (?, ?, ?, ?, ?, ?, ?)", "Ada", "ada@example.com", 36, 9.5, true, avatar, "1234.50");
+int changed = db->execute("insert into users (name, email, age, score, active, avatar, balance) values (?, ?, ?, ?, ?, ?, ?)",
+    "Ada", "ada@example.com", 36, 9.5, true, avatar, "1234.50");
 print("inserted", changed, db->lastInsertId());
 string missing = null;
-db->execute("insert into users (name, email, age, score, active) values (?, ?, ?, ?, ?)", "Lin", missing, 41, 7.25, false);
+db->execute("insert into users (name, email, age, score, active) values (?, ?, ?, ?, ?)", "Lin", missing,
+    41, 7.25, false);
 db->execute("insert into users (name, age) values (?, ?)", "Bob", null);
 foreach (db->query("select * from users where age > ? or age is null order by id", 30) as row) {
-    print(row->getInt("id"), row->getString("name"), row->getString("email") ?? "-", row->getIntOr("age", -1), row->getDoubleOr("score", 0.0), row->getBoolOr("active", false), row->isNull("avatar"));
+    print(row->getInt("id"), row->getString("name"), row->getString("email") ?? "-", row->getIntOr("age", -1),
+        row->getDoubleOr("score", 0.0), row->getBoolOr("active", false), row->isNull("avatar"));
 }
-Row ada = db->queryOne("select avatar, balance, count(*) over () as n, sum(age) over () as total, avg(age) over () as mean from users where name = ?", "Ada");
-print(ada->getBytes("avatar"), ada->getString("balance"), ada->getDouble("balance"), ada->getInt("n"), ada->getInt("total"), ada->getDouble("mean"));
+Row ada = db->queryOne("select avatar, balance, count(*) over () as n, sum(age) over () as total, avg(age) over () as mean from users where name = ?",
+    "Ada");
+print(ada->getBytes("avatar"), ada->getString("balance"), ada->getDouble("balance"), ada->getInt("n"),
+    ada->getInt("total"), ada->getDouble("mean"));
 print(ada->toMap());
 print(db->queryOne("select * from users where name = ?", "Nobody") == null);
 print(db->execute("update users set age = age + 1 where age is not null"));
 print(db->execute("select 1"));
-print(db->queryOne("select 'it''s ? not a placeholder' as a, $$also ? here$$ as b, ? as c -- and ? here", "yes")->toMap());
+print(db->queryOne("select 'it''s ? not a placeholder' as a, $$also ? here$$ as b, ? as c -- and ? here",
+    "yes")->toMap());
 print(db->queryOne("select '{\"a\": 1}'::jsonb ?? 'a' as has")->getBool("has"));
 
 try { db->execute("insert into users (name, email) values (?, ?)", "Ada2", "ada@example.com"); } catch (DatabaseException e) { print("error:", e->getMessage()); }
@@ -131,7 +137,8 @@ byte[] data = [0, 255];
 cached->execute("insert into blobs values (?)", data);
 string none = null;
 cached->execute("insert into blobs values (?)", none);
-print("blobs:", cached->queryOne("select count(*) as n from blobs")->getInt("n"), cached->queryOne("select v from blobs where v is not null")->getBytes("v"));
+print("blobs:", cached->queryOne("select count(*) as n from blobs")->getInt("n"),
+    cached->queryOne("select v from blobs where v is not null")->getBytes("v"));
 // In a transaction, a stale statement fails once, then works after rollback.
 cached->begin();
 cached->execute("alter table t add column d int default 8");
@@ -147,4 +154,5 @@ double started = microtime();
 Cursor billion = server->cursor("select a.n as x, b.n as y, c.n as z from k a, k b, k c");
 billion->next();
 billion->close();
-print("closed a billion-row query quickly:", microtime() - started < 5.0, server->queryOne("select count(*) as c from k")->getInt("c"));
+print("closed a billion-row query quickly:", microtime() - started < 5.0,
+    server->queryOne("select count(*) as c from k")->getInt("c"));

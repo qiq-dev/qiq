@@ -130,18 +130,21 @@ final class Row {
     private function cell(string column): int {
         int position = this->result->position(column);
         if (position < 0) {
-            throw new DatabaseException(sprintf("the result has no column '%s'; its columns are: %s", column, implode(", ", this->result->columns)));
+            throw new DatabaseException(sprintf("the result has no column '%s'; its columns are: %s", column,
+                implode(", ", this->result->columns)));
         }
         return this->first + position;
     }
 
     private function mismatch(string column, int kind, string wanted): DatabaseException {
         if (kind == 5) {
-            return new DatabaseException(sprintf("column '%s' is NULL; check with isNull first, or read it with a fallback, as %sOr(\"%s\", fallback)", column, wanted, column));
+            return new DatabaseException(sprintf("column '%s' is NULL; check with isNull first, or read it with a fallback, as %sOr(\"%s\", fallback)",
+                column, wanted, column));
         }
         string[] names = ["", "an int", "a double", "a string", "bytes", "NULL", "a decimal"];
         string[] getters = ["", "getInt", "getDouble", "getString", "getBytes", "", "getDouble or getString"];
-        return new DatabaseException(sprintf("column '%s' holds %s: read it with %s, not %s", column, names[kind], getters[kind], wanted));
+        return new DatabaseException(sprintf("column '%s' holds %s: read it with %s, not %s", column, names[kind],
+            getters[kind], wanted));
     }
 
     // The column names, in the order the query gives them.
@@ -305,7 +308,8 @@ final class Row {
         try {
             return DateTime::parse(text, null, zone);
         } catch (InvalidArgumentException e) {
-            throw new DatabaseException(sprintf("column '%s' holds \"%s\", which getDateTime can't read as a date and time", column, text));
+            throw new DatabaseException(sprintf("column '%s' holds \"%s\", which getDateTime can't read as a date and time",
+                column, text));
         }
     }
 
@@ -327,7 +331,8 @@ final class Row {
                 case 3, 6:
                     row[name] = this->result->text(value);
                 case 4:
-                    row[name] = sprintf("(%d bytes)", this->result->blobStarts[value + 1] - this->result->blobStarts[value]);
+                    row[name] = sprintf("(%d bytes)",
+                        this->result->blobStarts[value + 1] - this->result->blobStarts[value]);
                 default:
                     row[name] = null;
             }

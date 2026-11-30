@@ -15,11 +15,22 @@
 //!   or of the file. Trailing whitespace goes, and the file ends with a line
 //!   break.
 //!
-//! Lines are never joined or split. Spacing around `<` and `>` is kept as
-//! written, since a token alone can't tell a generic `Box<int>` from a
-//! comparison. Before giving its result, `format` checks that the compiler
-//! reads the same tokens from it as from the original, so formatting can't
-//! change what a program means.
+//! - Long lines: a line of code longer than `WIDTH` is split after a comma
+//!   or before `&&`, `||`, `??`, or `+`, preferring the fewest brackets
+//!   open, and filling each line as far as it fits (see `break_at`). Lines
+//!   are never joined.
+//!
+//! A generic's angle brackets are written against what they hold
+//! (`Box<int>`) and comparisons are spaced (`a < b`); which is which is
+//! worked out from the tokens around them (see `angle_roles`), and where
+//! that's unclear the spacing is kept as written. Before giving its result,
+//! `format` checks that the compiler reads the same tokens from it as from
+//! the original, so formatting can't change what a program means.
+
+/// The longest a line of code should be.
+const WIDTH: usize = 120;
+/// The least a split line should leave for the next line, where it can.
+const MIN_TAIL: usize = 16;
 
 /// A token as written.
 #[derive(Debug, Clone, PartialEq)]
@@ -224,6 +235,86 @@ fn ends_value(token: &Token) -> bool {
     }
 }
 
+/// What a `<`, `>`, or `>>` is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Angle {
+    /// Not an angle bracket, or a comparison or shift.
+    No,
+    /// A generic's brackets: `Box<int>`.
+    Open,
+    Close,
+    /// Maybe a generic's (`box<item>`): spaced as written.
+    Keep,
+}
+
+/// What each of a line's tokens is, as an angle bracket. `<` after a name
+/// starts a generic's brackets when only types follow it up to a matching
+/// `>`, and what comes after that can follow a type. It's taken for sure
+/// when the first type is a built-in one, a tuple or nullable, or a name
+/// with a capital (classes and type parameters, by convention).
+fn angle_roles(line: &[Token]) -> Vec<Angle> {
+    let mut roles = vec![Angle::No; line.len()];
+    let mut index = 1;
+    while index < line.len() {
+        if line[index].is("<") && line[index - 1].kind == Kind::Word {
+            if let Some((end, sure)) = generic_at(line, index) {
+                for at in index..=end {
+                    if line[at].is("<") {
+                        roles[at] = if sure { Angle::Open } else { Angle::Keep };
+                    } else if line[at].is(">") || line[at].is(">>") {
+                        roles[at] = if sure { Angle::Close } else { Angle::Keep };
+                    }
+                }
+                index = end + 1;
+                continue;
+            }
+        }
+        index += 1;
+    }
+    roles
+}
+
+/// For a `<` at `at` that may open a generic's brackets: where they close,
+/// and whether it's sure that they're a generic's.
+fn generic_at(line: &[Token], at: usize) -> Option<(usize, bool)> {
+    let first = line.get(at + 1)?;
+    let sure = match first.kind {
+        Kind::Word => {
+            matches!(first.text.as_str(), "int" | "double" | "bool" | "string" | "char" | "byte" | "void" | "function")
+                || first.text.starts_with(|c: char| c.is_ascii_uppercase())
+        }
+        Kind::Punct if first.is("?") || first.is("(") => true,
+        _ => return None,
+    };
+    let mut depth = 0isize;
+    for (offset, token) in line[at..].iter().enumerate() {
+        match token.kind {
+            Kind::Word => {}
+            Kind::Punct => match token.text.as_str() {
+                "<" => depth += 1,
+                ">" => depth -= 1,
+                ">>" => depth -= 2,
+                "," | "?" | "[" | "]" | "(" | ")" | ":" => {}
+                _ => return None,
+            },
+            _ => return None,
+        }
+        if depth < 0 {
+            return None;
+        }
+        if depth == 0 {
+            let end = at + offset;
+            let follows_type = line.get(end + 1).map_or(true, |next| {
+                next.kind == Kind::Word
+                    || next.is_comment()
+                    || (next.kind == Kind::Punct && matches!(next.text.as_str(), "(" | "::" | "[" | "]" | ")" | "," | ";" | "{" | ">" | ">>"))
+            });
+            return follows_type.then_some((end, sure));
+        }
+    }
+    None
+}
+
 /// What's known about a line's tokens while spacing them.
 struct LineState {
     /// `?` of a ternary waiting for its `:`.
@@ -232,8 +323,16 @@ struct LineState {
 
 /// The space to put between two tokens on a line. `before_previous` is the
 /// token before `previous` (for unary operators), `brace_is_block` whether a
-/// `{` or `}` here is a block's (not a map literal's).
-fn space(previous: &Token, before_previous: Option<&Token>, current: &Token, brace_is_block: bool, state: &mut LineState) -> String {
+/// `{` or `}` here is a block's (not a map literal's), and `angles` what
+/// `previous` and `current` are as angle brackets.
+fn space(
+    previous: &Token,
+    before_previous: Option<&Token>,
+    current: &Token,
+    brace_is_block: bool,
+    angles: (Angle, Angle),
+    state: &mut LineState,
+) -> String {
     let (p, c) = (previous.text.as_str(), current.text.as_str());
     let pp = previous.kind == Kind::Punct;
     let cp = current.kind == Kind::Punct;
@@ -254,9 +353,11 @@ fn space(previous: &Token, before_previous: Option<&Token>, current: &Token, bra
     if pp && matches!(p, "->" | "?->" | "::") || cp && matches!(c, "->" | "?->" | "::") {
         return none;
     }
-    // Kept as written: a generic's angle brackets look like comparisons.
-    if (pp && matches!(p, "<" | ">" | "<<" | ">>")) || (cp && matches!(c, "<" | ">" | "<<" | ">>")) {
-        return if current.space_before.is_empty() { none } else { one };
+    match angles {
+        (Angle::Keep, _) | (_, Angle::Keep) => return if current.space_before.is_empty() { none } else { one },
+        (_, Angle::Open | Angle::Close) | (Angle::Open, _) => return none,
+        (Angle::Close, _) => return if cp && matches!(c, "(" | "[" | ")" | "]" | ">" | ">>") { none } else { one },
+        _ => {}
     }
     if pp && matches!(p, "(" | "[") {
         return none;
@@ -364,6 +465,51 @@ pub fn format(source: &str) -> Result<String, String> {
             lines.last_mut().expect("a line").push(token);
         }
     }
+    // Lay the lines out, split the ones that are too long, and again, until
+    // none can be split.
+    let out = loop {
+        let layout = lay_out(&lines)?;
+        let mut split = false;
+        for index in (0..lines.len()).rev() {
+            let (Some(indent), false) = (layout.indents[index], layout.comments_only[index]) else { continue };
+            if let Some(at) = break_at(&lines[index], indent, &layout.offsets[index]) {
+                let mut rest = lines[index].split_off(at);
+                rest[0].space_before.clear();
+                lines.insert(index + 1, rest);
+                split = true;
+            }
+        }
+        if !split {
+            break layout.out;
+        }
+    };
+    let formatted = out;
+    // The compiler must read the same tokens from both.
+    let before = crate::compiler::token_kinds(source).map_err(|error| format!("can't format code the compiler can't read: {error}"))?;
+    let after = crate::compiler::token_kinds(&formatted).map_err(|error| format!("internal error: formatting made code the compiler can't read: {error}"))?;
+    if before != after {
+        let at = before.iter().zip(&after).position(|(a, b)| a != b).unwrap_or(before.len().min(after.len()));
+        let show = |tokens: &[String]| tokens[at.saturating_sub(2)..(at + 3).min(tokens.len())].join(" ");
+        return Err(format!(
+            "internal error: formatting would change the code's tokens (`{}` became `{}`), so nothing was changed; please report it",
+            show(&before),
+            show(&after)
+        ));
+    }
+    Ok(formatted)
+}
+
+/// Lines laid out: the text, and for each line its indentation (None for a
+/// blank one), where its tokens start after the indentation, and whether
+/// it holds only comments.
+struct Layout {
+    out: String,
+    indents: Vec<Option<usize>>,
+    offsets: Vec<Vec<usize>>,
+    comments_only: Vec<bool>,
+}
+
+fn lay_out(lines: &[Vec<Token>]) -> Result<Layout, String> {
     let mut out = String::new();
     let mut stack: Vec<Opener> = Vec::new();
     // The last token that isn't a comment, of the code so far.
@@ -373,13 +519,17 @@ pub fn format(source: &str) -> Result<String, String> {
     let mut wrote_any = false;
     let mut line_indents: Vec<Option<usize>> = Vec::new();
     let mut rendered: Vec<String> = Vec::new();
+    let mut offsets: Vec<Vec<usize>> = Vec::new();
+    let mut comments_only: Vec<bool> = Vec::new();
     // First pass: each line's text after its indentation, and its indent
     // (None for a comment-only line, which takes the next line's).
     let mut comment_bases: Vec<usize> = Vec::new();
-    for line in &lines {
+    for line in lines {
+        comments_only.push(line.iter().all(Token::is_comment));
         if line.is_empty() {
             line_indents.push(None);
             rendered.push(String::new());
+            offsets.push(Vec::new());
             comment_bases.push(0);
             continue;
         }
@@ -395,7 +545,9 @@ pub fn format(source: &str) -> Result<String, String> {
         } else if first.is_comment() && line.iter().all(Token::is_comment) {
             comment_bases.push(body);
             line_indents.push(None);
-            rendered.push(render(line, &mut stack, &mut last_code, 0)?);
+            let (text, at) = render(line, &mut stack, &mut last_code, 0)?;
+            rendered.push(text);
+            offsets.push(at);
             continue;
         } else {
             // A statement's line ending in a comma continues it (`import a,`),
@@ -411,7 +563,9 @@ pub fn format(source: &str) -> Result<String, String> {
         };
         comment_bases.push(body);
         line_indents.push(Some(indent));
-        rendered.push(render(line, &mut stack, &mut last_code, indent)?);
+        let (text, at) = render(line, &mut stack, &mut last_code, indent)?;
+        rendered.push(text);
+        offsets.push(at);
         previous_line_ended = line.iter().rev().find(|token| !token.is_comment()).cloned().or(previous_line_ended);
     }
     // Comment-only lines take the indentation of the code after them
@@ -455,33 +609,24 @@ pub fn format(source: &str) -> Result<String, String> {
     if !stack.is_empty() {
         return Err("a bracket isn't closed".to_string());
     }
-    let formatted = out;
-    // The compiler must read the same tokens from both.
-    let before = crate::compiler::token_kinds(source).map_err(|error| format!("can't format code the compiler can't read: {error}"))?;
-    let after = crate::compiler::token_kinds(&formatted).map_err(|error| format!("internal error: formatting made code the compiler can't read: {error}"))?;
-    if before != after {
-        let at = before.iter().zip(&after).position(|(a, b)| a != b).unwrap_or(before.len().min(after.len()));
-        let show = |tokens: &[String]| tokens[at.saturating_sub(2)..(at + 3).min(tokens.len())].join(" ");
-        return Err(format!(
-            "internal error: formatting would change the code's tokens (`{}` became `{}`), so nothing was changed; please report it",
-            show(&before),
-            show(&after)
-        ));
-    }
-    Ok(formatted)
+    Ok(Layout { out, indents: line_indents, offsets, comments_only })
 }
 
-/// A line's tokens, spaced, without its indentation; updates the open
-/// brackets.
-fn render(line: &[Token], stack: &mut Vec<Opener>, last_code: &mut Option<Token>, indent: usize) -> Result<String, String> {
+/// A line's tokens, spaced, without its indentation, and where each starts
+/// in that; updates the open brackets.
+fn render(line: &[Token], stack: &mut Vec<Opener>, last_code: &mut Option<Token>, indent: usize) -> Result<(String, Vec<usize>), String> {
     let mut text = String::new();
+    // Where each token starts in `text`, in chars.
+    let mut offsets = Vec::with_capacity(line.len());
+    let angles = angle_roles(line);
     let mut state = LineState { ternaries: 0 };
     let switch_line = line.iter().any(|token| token.is_word("switch"));
     let match_line = line.iter().any(|token| token.is_word("match"));
     // What came before the line, for an operator starting it: `+ "b"` on a
     // line continuing `string s = "a"` is a binary plus.
     let before_line = last_code.clone();
-    // The indentation of the line where the last `)` closed was opened.
+    // The least indentation of the lines where the brackets this line
+    // closes were opened.
     let mut closed_indent: Option<usize> = None;
     for (index, token) in line.iter().enumerate() {
         if index > 0 {
@@ -495,7 +640,7 @@ fn render(line: &[Token], stack: &mut Vec<Opener>, last_code: &mut Option<Token>
                 true
             };
             let before_previous = if index >= 2 { Some(&line[index - 2]) } else { before_line.as_ref() };
-            text.push_str(&space(&line[index - 1], before_previous, token, block, &mut state));
+            text.push_str(&space(&line[index - 1], before_previous, token, block, (angles[index - 1], angles[index]), &mut state));
         }
         // A ternary's `?`, not a nullable type's (?int), so its `:` is spaced.
         let nullable = line.get(index + 1).is_some_and(|next| {
@@ -504,6 +649,7 @@ fn render(line: &[Token], stack: &mut Vec<Opener>, last_code: &mut Option<Token>
         if token.is("?") && !nullable {
             state.ternaries += 1;
         }
+        offsets.push(text.chars().count());
         text.push_str(&token.text);
         if token.kind == Kind::Punct {
             match token.text.as_str() {
@@ -514,16 +660,17 @@ fn render(line: &[Token], stack: &mut Vec<Opener>, last_code: &mut Option<Token>
                         _ => "}",
                     };
                     let block = token.is("{") && opens_block(last_code.as_ref());
-                    // `if (a\n    || b) {`: the block is the `if` line's.
+                    // `if (a\n    || b) {`, or a declaration's parameters on
+                    // more than one line: the block is the first line's.
                     let indent = match closed_indent {
-                        Some(opened) if block && last_code.as_ref().is_some_and(|last| last.is(")")) => opened.min(indent),
+                        Some(opened) if block => opened.min(indent),
                         _ => indent,
                     };
                     stack.push(Opener { closer, indent, switch: switch_line && token.is("{"), block, arms: match_line && token.is("{") });
                 }
                 ")" | "]" | "}" => match stack.pop() {
                     None => return Err(format!("'{}' closes nothing", token.text)),
-                    Some(opener) => closed_indent = Some(opener.indent),
+                    Some(opener) => closed_indent = Some(closed_indent.map_or(opener.indent, |closed| closed.min(opener.indent))),
                 },
                 _ => {}
             }
@@ -532,7 +679,74 @@ fn render(line: &[Token], stack: &mut Vec<Opener>, last_code: &mut Option<Token>
             *last_code = Some(token.clone());
         }
     }
-    Ok(text)
+    Ok((text, offsets))
+}
+
+/// Where to split a line of code that's longer than `WIDTH`: the index of
+/// the token to start a new line with, after a comma or before `&&`, `||`,
+/// `??`, or a binary `+`. Not in a generic's brackets or in a block written
+/// on the line. Of the places, those inside the fewest brackets are taken
+/// first, and commas and logical operators before `+`; of those, the last
+/// that leaves the line short enough, or if none does, the first.
+fn break_at(line: &[Token], indent: usize, offsets: &[usize]) -> Option<usize> {
+    let end_of = |at: usize| indent + offsets[at] + line[at].text.chars().count();
+    let last_code = line.iter().rposition(|token| !token.is_comment())?;
+    if end_of(last_code) <= WIDTH || line.iter().any(|token| token.text.contains('\n')) {
+        return None;
+    }
+    let angles = angle_roles(line);
+    // Whether each bracket opened on the line so far is to be kept whole:
+    // a block's, or a function type's or anonymous function's parameters.
+    let mut open: Vec<bool> = Vec::new();
+    let mut generic = 0isize;
+    // (where the new line starts, brackets open there, 0 for a comma or
+    // logical operator and 1 for `+`)
+    let mut places: Vec<(usize, usize, u8)> = Vec::new();
+    for (at, token) in line.iter().enumerate().take(last_code + 1) {
+        let free = generic == 0 && !open.iter().any(|block| *block);
+        if at > 0 && free && token.kind == Kind::Punct {
+            if matches!(token.text.as_str(), "&&" | "||" | "??") {
+                places.push((at, open.len(), 0));
+            } else if token.is("+") && ends_value(&line[at - 1]) {
+                places.push((at, open.len(), 1));
+            }
+        }
+        if token.is(",") && free && at < last_code && !line[at + 1].is_comment() {
+            places.push((at + 1, open.len(), 0));
+        }
+        match angles[at] {
+            Angle::No => {}
+            _ if token.is("<") => generic += 1,
+            _ if token.is(">>") => generic = (generic - 2).max(0),
+            _ => generic = (generic - 1).max(0),
+        }
+        if token.kind == Kind::Punct {
+            match token.text.as_str() {
+                "(" => open.push(at > 0 && line[at - 1].is_word("function")),
+                "[" => open.push(false),
+                "{" => open.push(at == 0 || opens_block(Some(&line[at - 1]))),
+                ")" | "]" | "}" => {
+                    open.pop();
+                }
+                _ => {}
+            }
+        }
+    }
+    // Not leaving a scrap such as `+ ")";` for the next line, if there's
+    // another place.
+    let tail = |place: &(usize, usize, u8)| end_of(last_code) - (indent + offsets[place.0]);
+    if places.iter().any(|place| tail(place) >= MIN_TAIL) {
+        places.retain(|place| tail(place) >= MIN_TAIL);
+    }
+    let fits = |place: &&(usize, usize, u8)| end_of(place.0 - 1) <= WIDTH;
+    let rank = |place: &(usize, usize, u8)| (place.1, place.2);
+    match places.iter().filter(fits).map(rank).min() {
+        Some(best) => places.iter().filter(fits).filter(|place| rank(place) == best).last().map(|place| place.0),
+        None => {
+            let best = places.iter().map(rank).min()?;
+            places.iter().find(|place| rank(place) == best).map(|place| place.0)
+        }
+    }
 }
 
 #[cfg(test)]
@@ -639,6 +853,41 @@ mod tests {
             .map(|file| file.strip_prefix(root).unwrap_or(file).display().to_string())
             .collect();
         assert!(unformatted.is_empty(), "not formatted (run `qiq fmt stdlib tests`): {unformatted:?}");
+    }
+
+    #[test]
+    fn spaces_comparisons_but_not_generics() {
+        check("if (a<b && c>d) { x = y<<2; }\n", "if (a < b && c > d) { x = y << 2; }\n");
+        check(
+            "Box < int > b = new Box < int >(1);\nmap[string, Box<Map<K,V>>] m;\nfunction f < T: key >(Sequence < (T, U) > s): Iterator<string[]> {}\n",
+            "Box<int> b = new Box<int>(1);\nmap[string, Box<Map<K, V>>] m;\nfunction f<T: key>(Sequence<(T, U)> s): Iterator<string[]> {}\n",
+        );
+        // A lowercase name could be a variable or a class: kept as written.
+        check("x = f(a < b, c > d);\ny = box<item>(1);\n", "x = f(a < b, c > d);\ny = box<item>(1);\n");
+    }
+
+    #[test]
+    fn splits_long_lines() {
+        let long = |n: usize| (0..n).map(|i| format!("argument{i}")).collect::<Vec<_>>().join(", ");
+        // Filled: as much on each line as fits, after the commas.
+        let source = format!("result = compute({});\n", long(14));
+        let formatted = format(&source).unwrap();
+        assert!(formatted.lines().all(|line| line.len() <= super::WIDTH), "{formatted}");
+        assert_eq!(formatted.lines().count(), 2, "{formatted}");
+        assert!(formatted.lines().nth(1).unwrap().starts_with("    argument"), "{formatted}");
+        check(&source, &formatted);
+        // The fewest brackets open first: the `&&`, not the commas inside.
+        let condition = format!("if (ready && check({}) && done) {{\nrun();\n}}\n", long(11));
+        let formatted = format(&condition).unwrap();
+        assert!(formatted.contains("\n    && "), "{formatted}");
+        assert!(formatted.ends_with(") {\n    run();\n}\n"), "{formatted}");
+        // A declaration's parameters: its body is indented from its first line.
+        let declaration = format!("function f({}): int {{\nreturn 1;\n}}\n", long(12).replace("argument", "int a"));
+        let formatted = format(&declaration).unwrap();
+        assert!(formatted.ends_with("): int {\n    return 1;\n}\n"), "{formatted}");
+        // Nowhere to split: left long.
+        let text = format!("print(\"{}\");\n", "x".repeat(130));
+        check(&text, &text);
     }
 
     #[test]

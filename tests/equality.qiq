@@ -29,7 +29,8 @@ print(holes == alsoHoles, holes == ["", ""]);
 // Maps: the same keys with equal values; insertion order doesn't matter.
 map[string, int] stock = {"apples" => 5, "pears" => 2};
 map[string, int] reordered = {"pears" => 2, "apples" => 5};
-print(stock == reordered, stock == {"apples" => 5}, stock == {"apples" => 5, "pears" => 3}, stock == {"apples" => 5, "plums" => 2});
+print(stock == reordered, stock == {"apples" => 5}, stock == {"apples" => 5, "pears" => 3},
+    stock == {"apples" => 5, "plums" => 2});
 map[string, int] empty = {};
 print(empty == {}, stock != {});
 unset(reordered["pears"]);

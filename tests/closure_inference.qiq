@@ -64,5 +64,6 @@ print(preg_replace_callback(`/\d+/`, fn(m) => to_string(to_int(m->text) * 2), "3
 Router router = new Router();
 router->handle("GET /hello/{name}", fn(r, w) => w->write(f"hello {r->pathValue("name")}"));
 ResponseWriter writer = new ResponseWriter();
-router->serve(new Request("GET", "/hello/ada", "", "HTTP/1.1", {"host" => "example.com"}, [], "127.0.0.1:5000"), writer);
+router->serve(new Request("GET", "/hello/ada", "", "HTTP/1.1", {"host" => "example.com"}, [],
+    "127.0.0.1:5000"), writer);
 print(bytes_to_string(writer->bytes()));

@@ -1,6 +1,7 @@
 // std/regex: preg_match, preg_match_all, preg_test, preg_replace,
 // preg_replace_callback, preg_split, preg_quote, and RegexMatch.
-import preg_match, preg_match_all, preg_test, preg_replace, preg_replace_callback, preg_split, preg_quote, RegexMatch from "std/regex";
+import preg_match, preg_match_all, preg_test, preg_replace, preg_replace_callback, preg_split, preg_quote,
+    RegexMatch from "std/regex";
 
 // A match, its groups, and their positions.
 RegexMatch m = preg_match(`/(?<year>\d{4})-(\d{2})/`, "due 2026-11, paid 2026-12");
@@ -78,5 +79,7 @@ print(total);
 // characters, \K, two-digit groups, groups that took no part, and text
 // that isn't ASCII.
 print(preg_replace(`//`, "-", "éa界"), preg_replace(`/x*/`, "→", "éxxa"), preg_replace(`/a\Kb/`, "[$0]", "abab"));
-print(preg_replace(`/(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)(k)/`, "$11-${11}-$1-\\10-$10", "abcdefghijk"), preg_replace(`/(x)?y/`, "<$1>", "y xy"));
-print(preg_replace(`/é/u`, "$$1 é→e", "café é"), preg_replace(`/b/`, "B", "abcb", 0), preg_replace(`/b/`, "B", "abcb", 1));
+print(preg_replace(`/(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)(k)/`, "$11-${11}-$1-\\10-$10", "abcdefghijk"),
+    preg_replace(`/(x)?y/`, "<$1>", "y xy"));
+print(preg_replace(`/é/u`, "$$1 é→e", "café é"), preg_replace(`/b/`, "B", "abcb", 0),
+    preg_replace(`/b/`, "B", "abcb", 1));

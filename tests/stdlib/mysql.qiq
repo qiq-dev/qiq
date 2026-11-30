@@ -13,17 +13,23 @@ if (url == null) {
 Database db = Database::open(url);
 db->executeScript("drop table if exists users; create table users (id int auto_increment primary key, name varchar(100) not null, email varchar(100) unique, age int, score double, active boolean, avatar blob, balance decimal(10, 2), born date, seen datetime(3), f float, big bigint unsigned, nick varbinary(10));");
 byte[] avatar = [1, 2, 255];
-int changed = db->execute("insert into users (name, email, age, score, active, avatar, balance, born, seen, f, big, nick) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", "Ada", "ada@example.com", 36, 9.5, true, avatar, "1234.50", "1815-12-10", "2026-11-22 10:30:00.125", 3.14, "18446744073709551615", "ada");
+int changed = db->execute("insert into users (name, email, age, score, active, avatar, balance, born, seen, f, big, nick) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "Ada", "ada@example.com", 36, 9.5, true, avatar, "1234.50", "1815-12-10", "2026-11-22 10:30:00.125", 3.14,
+    "18446744073709551615", "ada");
 print("inserted", changed, db->lastInsertId());
 string missing = null;
-db->execute("insert into users (name, email, age, score, active) values (?, ?, ?, ?, ?)", "Lin", missing, 41, 7.25, false);
+db->execute("insert into users (name, email, age, score, active) values (?, ?, ?, ?, ?)", "Lin", missing,
+    41, 7.25, false);
 db->execute("insert into users (name, age) values (?, ?)", "Bob", null);
 print("last id", db->lastInsertId());
 foreach (db->query("select * from users where age > ? or age is null order by id", 30) as row) {
-    print(row->getInt("id"), row->getString("name"), row->getString("email") ?? "-", row->getIntOr("age", -1), row->getDoubleOr("score", 0.0), row->getBoolOr("active", false), row->isNull("avatar"));
+    print(row->getInt("id"), row->getString("name"), row->getString("email") ?? "-", row->getIntOr("age", -1),
+        row->getDoubleOr("score", 0.0), row->getBoolOr("active", false), row->isNull("avatar"));
 }
-Row ada = db->queryOne("select avatar, balance, born, seen, f, big, nick, count(*) over () as n, sum(age) over () as total, avg(age) over () as mean, cast('12:30:05' as time) as t, json_object('a', 1) as j from users where name = ?", "Ada");
-print(ada->getBytes("avatar"), ada->getString("balance"), ada->getDouble("balance"), ada->getInt("n"), ada->getInt("total"), ada->getDouble("mean"));
+Row ada = db->queryOne("select avatar, balance, born, seen, f, big, nick, count(*) over () as n, sum(age) over () as total, avg(age) over () as mean, cast('12:30:05' as time) as t, json_object('a', 1) as j from users where name = ?",
+    "Ada");
+print(ada->getBytes("avatar"), ada->getString("balance"), ada->getDouble("balance"), ada->getInt("n"),
+    ada->getInt("total"), ada->getDouble("mean"));
 print(ada->toMap());
 print(ada->getBytes("nick"));
 print(db->queryOne("select * from users where name = ?", "Nobody") == null);
@@ -130,4 +136,5 @@ double started = microtime();
 Cursor billion = server->cursor("select a.n as x, b.n as y, c.n as z from k a, k b, k c");
 billion->next();
 billion->close();
-print("closed a billion-row query quickly:", microtime() - started < 5.0, server->queryOne("select count(*) as c from k")->getInt("c"));
+print("closed a billion-row query quickly:", microtime() - started < 5.0,
+    server->queryOne("select count(*) as c from k")->getInt("c"));

@@ -1,5 +1,6 @@
 // Cancelling tasks, time limits, and waiting on several channels.
-import spawn, launch, with_timeout, receive_any, Task, Job, Channel, ChannelClosedException, CancelledException, TimeoutException from "std/async";
+import spawn, launch, with_timeout, receive_any, Task, Job, Channel, ChannelClosedException, CancelledException,
+    TimeoutException from "std/async";
 import usleep, hrtime from "std/time";
 import exec from "std/os";
 import Database from "std/sql";
@@ -75,7 +76,8 @@ try {
 }
 Database db = Database::open("sqlite::memory:");
 try {
-    with_timeout(0.01, fn() => db->queryOne("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 500000) SELECT count(*) AS c FROM n")->getInt("c"));
+    with_timeout(0.01,
+        fn() => db->queryOne("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 500000) SELECT count(*) AS c FROM n")->getInt("c"));
 } catch (TimeoutException e) {
     print("query timed out");
 }

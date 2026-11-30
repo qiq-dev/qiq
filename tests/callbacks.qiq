@@ -19,7 +19,8 @@ print(labels, prices, array_map([1, 2, 3], fn(n) => [n, n * n]));
 // Reducing: the accumulator's type is the initial value's.
 print(array_reduce(numbers, fn(total, n) => total + n, 0));
 print(array_reduce(products, fn(names, p) => names + p->name + ";", ""));
-map[string, int] counts = array_reduce(["a", "b", "a"], fn(seen, word) => map_merge(seen, {word => (seen[word] ?? 0) + 1}), {});
+map[string, int] counts = array_reduce(["a", "b", "a"],
+    fn(seen, word) => map_merge(seen, {word => (seen[word] ?? 0) + 1}), {});
 print(counts);
 
 // Finding: the first match only.
@@ -33,7 +34,8 @@ print(array_any(empty, fn(n) => true), array_all(empty, fn(n) => false), array_r
 
 // Maps: filter by key and value, map the values.
 map[string, int] stock = {"tea" => 12, "cake" => 0, "jam" => 3};
-print(map_filter(stock, fn(item, count) => count > 0), map_filter(stock, fn(item, count) => str_starts_with(item, "t")));
+print(map_filter(stock, fn(item, count) => count > 0),
+    map_filter(stock, fn(item, count) => str_starts_with(item, "t")));
 print(map_map(stock, fn(count) => count * 2), map_map(stock, fn(count) => count > 0));
 
 // Named functions and function values as callbacks, and captured variables.

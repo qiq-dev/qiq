@@ -1,6 +1,7 @@
 // std/csv: parsing and writing RFC 4180 CSV, by column name, into and from
 // objects, and a record or row at a time for large files.
-import csv_parse, csv_format, csv_parse_maps, csv_read, csv_write, csv_read_maps, csv_decode, csv_encode, CsvReader, CsvWriter from "std/csv";
+import csv_parse, csv_format, csv_parse_maps, csv_read, csv_write, csv_read_maps, csv_decode, csv_encode, CsvReader,
+    CsvWriter from "std/csv";
 import file_get_contents, file_put_contents from "std/file";
 
 // Quoting: commas, quotes ("" inside quotes), and line breaks in fields.
@@ -30,7 +31,8 @@ class Product {
     public bool active;
 }
 Product[] products = csv_decode("stock,name,active,price,unused\n12,Tea,yes,3.5,x\n0,\"Cake, large\",false, 12 ,y\n");
-print(len(products), products[0]->name, products[0]->price, products[0]->stock, products[0]->active, products[1]->name, products[1]->price, products[1]->active);
+print(len(products), products[0]->name, products[0]->price, products[0]->stock, products[0]->active, products[1]->name,
+    products[1]->price, products[1]->active);
 string encoded = csv_encode(products);
 print(encoded);
 Product[] again = csv_decode(encoded, ",");

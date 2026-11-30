@@ -23,7 +23,8 @@ map[string, Box] boxes = {"a" => shared, "b" => new Box()};
 print(map_keys(map_intersect(boxes, {"a" => shared, "b" => new Box()})));
 
 // Flipping: values become keys; a repeated value keeps its last key.
-print(map_flip({"one" => 1, "two" => 2, "uno" => 1}), map_flip({1 => "a", 2 => "b"}), map_flip({'x' => true, 'y' => false}));
+print(map_flip({"one" => 1, "two" => 2, "uno" => 1}), map_flip({1 => "a", 2 => "b"}),
+    map_flip({'x' => true, 'y' => false}));
 map[int, string] codes = map_flip({"OK" => 200, "Not Found" => 404});
 print(codes[404]);
 

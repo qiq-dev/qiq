@@ -1,7 +1,8 @@
 import basename, dirname, path_ext, path_join, path_clean, path_is_absolute, path_rel from "std/file";
 
 // Path functions work on the text alone.
-string[] paths = ["/a/b/c.txt", "/a/b/c/", "c", "", "/", "a//b", "../x", "/a", ".bashrc", "archive.tar.gz", "dir.d/file", "..", "a."];
+string[] paths = ["/a/b/c.txt", "/a/b/c/", "c", "", "/", "a//b", "../x", "/a", ".bashrc", "archive.tar.gz",
+    "dir.d/file", "..", "a."];
 foreach (paths as path) {
     print(f"\"{path}\"", "base:", basename(path), "dir:", dirname(path), "ext:", f"\"{path_ext(path)}\"");
 }

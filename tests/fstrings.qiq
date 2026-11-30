@@ -46,7 +46,8 @@ class Counter {
         return Counter::calls;
     }
 }
-print(f"{{literal}} {{{count}}} tab:\t| quote:\" backslash:\\ newline:\n|", f"{Counter::next()}-{Counter::next()}-{Counter::next()}");
+print(f"{{literal}} {{{count}}} tab:\t| quote:\" backslash:\\ newline:\n|",
+    f"{Counter::next()}-{Counter::next()}-{Counter::next()}");
 print("{name} stays", `{name} stays`, f"", f"no braces");
 string joined = f"{name}" + f" & {count}";
 print(joined, len(f"{name}"), f"{name}" == "Ada");

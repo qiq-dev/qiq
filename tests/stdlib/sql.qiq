@@ -4,13 +4,16 @@ import Database, Row from "std/sql";
 Database db = Database::open("sqlite::memory:");
 db->executeScript("create table users (id integer primary key, name text not null, email text unique, age integer, score real, active integer, avatar blob);");
 byte[] avatar = [1, 2, 255];
-int changed = db->execute("insert into users (name, email, age, score, active, avatar) values (?, ?, ?, ?, ?, ?)", "Ada", "ada@example.com", 36, 9.5, true, avatar);
+int changed = db->execute("insert into users (name, email, age, score, active, avatar) values (?, ?, ?, ?, ?, ?)",
+    "Ada", "ada@example.com", 36, 9.5, true, avatar);
 print("inserted", changed, db->lastInsertId());
 string missing = null;
-db->execute("insert into users (name, email, age, score, active) values (?, ?, ?, ?, ?)", "Lin", missing, 41, 7.25, false);
+db->execute("insert into users (name, email, age, score, active) values (?, ?, ?, ?, ?)", "Lin", missing,
+    41, 7.25, false);
 db->execute("insert into users (name, age) values (?, ?)", "Bob", null);
 foreach (db->query("select * from users where age > ? or age is null order by id", 30) as row) {
-    print(row->getInt("id"), row->getString("name"), row->getString("email") ?? "-", row->getIntOr("age", -1), row->getDoubleOr("score", 0.0), row->getBoolOr("active", false), row->isNull("avatar"));
+    print(row->getInt("id"), row->getString("name"), row->getString("email") ?? "-", row->getIntOr("age", -1),
+        row->getDoubleOr("score", 0.0), row->getBoolOr("active", false), row->isNull("avatar"));
 }
 Row ada = db->queryOne("select avatar, count(*) as n, avg(age) as mean from users where name = ?", "Ada");
 print(ada->getBytes("avatar"), ada->getInt("n"), ada->getDouble("mean"));
@@ -83,7 +86,8 @@ nest->commit();
 print(nestedNames(nest));
 
 // Connection options that don't fit together, and a missing Unix socket.
-foreach (["postgres://u@db.example.com/app?sslrootcert=/ca.pem&sslmode=disable", "mysql://u@/app?socket=/run/mysqld/mysqld.sock&sslmode=require", "postgres://u@db/app?ssl=true"] as url) {
+foreach (["postgres://u@db.example.com/app?sslrootcert=/ca.pem&sslmode=disable",
+    "mysql://u@/app?socket=/run/mysqld/mysqld.sock&sslmode=require", "postgres://u@db/app?ssl=true"] as url) {
     try { Database::open(url); } catch (InvalidArgumentException e) { print("error:", e->getMessage()); }
 }
 try { Database::open("postgres://u@/app?host=/no/such/dir/.s.PGSQL.5432"); } catch (NetworkException e) { print("error:", e->getMessage()); }

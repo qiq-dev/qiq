@@ -2,7 +2,8 @@
 import Database from "std/sql";
 
 class User {
-    function __construct(public int id, public string name, public string email = "none", public int age = 0, public bool admin = false) {}
+    function __construct(public int id, public string name, public string email = "none", public int age = 0,
+        public bool admin = false) {}
     function __toString(): string { return sprintf("#%d %s <%s> %d %s", this->id, this->name, this->email, this->age, this->admin); }
 }
 class Tag {

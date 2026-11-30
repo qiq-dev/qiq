@@ -120,7 +120,8 @@ final class Url {
     private string fragmentText;
     private string text;
 
-    private function __construct(string scheme, string user, string password, string host, int port, string rawPath, string rawQuery, string fragment) {
+    private function __construct(string scheme, string user, string password, string host, int port, string rawPath,
+        string rawQuery, string fragment) {
         this->schemeName = scheme;
         this->userName = user;
         this->userPassword = password;
@@ -282,7 +283,8 @@ final class Url {
         if (len(pairs) > 0) {
             raw = implode("&", pairs);
         }
-        return new Url(this->schemeName, this->userName, this->userPassword, this->hostName, this->portNumber, this->pathRaw, raw, this->fragmentText);
+        return new Url(this->schemeName, this->userName, this->userPassword, this->hostName, this->portNumber,
+            this->pathRaw, raw, this->fragmentText);
     }
 
     // With the query parameter `name` set to `value` (escaped), in the
@@ -329,7 +331,8 @@ final class Url {
         if (raw != null) {
             query = __url_parse("?" + raw)[6];
         }
-        return new Url(this->schemeName, this->userName, this->userPassword, this->hostName, this->portNumber, this->pathRaw, query, this->fragmentText);
+        return new Url(this->schemeName, this->userName, this->userPassword, this->hostName, this->portNumber,
+            this->pathRaw, query, this->fragmentText);
     }
 
     // With another scheme ("https"), or none for null.
@@ -338,10 +341,12 @@ final class Url {
         if (scheme != null) {
             name = __url_parse(scheme + ":")[0];
             if (name == null || strtolower(scheme) != name) {
-                throw new InvalidArgumentException("Url::withScheme: \"" + scheme + "\" isn't a scheme: a letter, then letters, digits, +, -, or .");
+                throw new InvalidArgumentException("Url::withScheme: \"" + scheme
+                    + "\" isn't a scheme: a letter, then letters, digits, +, -, or .");
             }
         }
-        return new Url(name, this->userName, this->userPassword, this->hostName, this->portNumber, this->pathRaw, this->queryRaw, this->fragmentText);
+        return new Url(name, this->userName, this->userPassword, this->hostName, this->portNumber, this->pathRaw,
+            this->queryRaw, this->fragmentText);
     }
 
     // With another user and password (not escaped), or none for null.
@@ -349,7 +354,8 @@ final class Url {
         if (this->hostName == null && user != null) {
             throw new InvalidArgumentException("Url::withUser: a URL without a host can't have a user");
         }
-        return new Url(this->schemeName, user, password, this->hostName, this->portNumber, this->pathRaw, this->queryRaw, this->fragmentText);
+        return new Url(this->schemeName, user, password, this->hostName, this->portNumber, this->pathRaw,
+            this->queryRaw, this->fragmentText);
     }
 
     // With another host: a name, an IPv4 address, or an IPv6 one (without
@@ -366,7 +372,8 @@ final class Url {
         if (parts[3] != host || parts[4] != null || parts[5] != "") {
             throw new InvalidArgumentException("Url::withHost: \"" + host + "\" isn't a host");
         }
-        return new Url(this->schemeName, this->userName, this->userPassword, host, this->portNumber, this->pathRaw, this->queryRaw, this->fragmentText);
+        return new Url(this->schemeName, this->userName, this->userPassword, host, this->portNumber, this->pathRaw,
+            this->queryRaw, this->fragmentText);
     }
 
     // With another port, or none for 0.
@@ -374,17 +381,20 @@ final class Url {
         if (port < 0 || port > 65535) {
             throw new InvalidArgumentException("Url::withPort: " + to_string(port) + " isn't a port from 0 to 65535");
         }
-        return new Url(this->schemeName, this->userName, this->userPassword, this->hostName, port, this->pathRaw, this->queryRaw, this->fragmentText);
+        return new Url(this->schemeName, this->userName, this->userPassword, this->hostName, port, this->pathRaw,
+            this->queryRaw, this->fragmentText);
     }
 
     // With another path (unescaped: "/a b" becomes /a%20b).
     function withPath(string path): Url {
-        return new Url(this->schemeName, this->userName, this->userPassword, this->hostName, this->portNumber, __url_escape(path, 0), this->queryRaw, this->fragmentText);
+        return new Url(this->schemeName, this->userName, this->userPassword, this->hostName, this->portNumber,
+            __url_escape(path, 0), this->queryRaw, this->fragmentText);
     }
 
     // With another fragment (unescaped), or none for null.
     function withFragment(string fragment): Url {
-        return new Url(this->schemeName, this->userName, this->userPassword, this->hostName, this->portNumber, this->pathRaw, this->queryRaw, fragment);
+        return new Url(this->schemeName, this->userName, this->userPassword, this->hostName, this->portNumber,
+            this->pathRaw, this->queryRaw, fragment);
     }
 
     // `reference` resolved against this URL, as a browser resolves a link on
@@ -394,10 +404,12 @@ final class Url {
     function resolve(string reference): Url {
         Url r = Url::parse(reference);
         if (r->schemeName != null) {
-            return new Url(r->schemeName, r->userName, r->userPassword, r->hostName, r->portNumber, __url_remove_dots(r->pathRaw), r->queryRaw, r->fragmentText);
+            return new Url(r->schemeName, r->userName, r->userPassword, r->hostName, r->portNumber,
+                __url_remove_dots(r->pathRaw), r->queryRaw, r->fragmentText);
         }
         if (r->hostName != null) {
-            return new Url(this->schemeName, r->userName, r->userPassword, r->hostName, r->portNumber, __url_remove_dots(r->pathRaw), r->queryRaw, r->fragmentText);
+            return new Url(this->schemeName, r->userName, r->userPassword, r->hostName, r->portNumber,
+                __url_remove_dots(r->pathRaw), r->queryRaw, r->fragmentText);
         }
         string path = this->pathRaw;
         string query = r->queryRaw;
@@ -410,7 +422,8 @@ final class Url {
         } else {
             path = __url_remove_dots(this->merge(r->pathRaw));
         }
-        return new Url(this->schemeName, this->userName, this->userPassword, this->hostName, this->portNumber, path, query, r->fragmentText);
+        return new Url(this->schemeName, this->userName, this->userPassword, this->hostName, this->portNumber, path,
+            query, r->fragmentText);
     }
 
     // A relative path joined to this one's directory (RFC 3986, 5.2.3).

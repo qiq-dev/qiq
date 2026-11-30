@@ -21,10 +21,14 @@ import File, is_dir, is_file, file_get_bytes, scandir from "file";
 import gmdate, date, time, microtime from "date";
 import exit from "program";
 import launch, Channel from "async";
-import strtolower, strtoupper, substr, strpos, str_contains, str_starts_with, str_ends_with, explode, implode, trim, string_to_bytes, bytes_to_string, htmlspecialchars from "string";
+import strtolower, strtoupper, substr, strpos, str_contains, str_starts_with, str_ends_with, explode, implode, trim,
+    string_to_bytes, bytes_to_string, htmlspecialchars from "string";
 import urldecode, rawurldecode, rawurlencode, __http_hex from "http";
 import Url from "net";
-import __socket_write, __socket_write_more, __socket_write_bytes, __socket_read_line, __socket_read_exactly, __socket_close, __socket_peer, __socket_set_timeout, __server_listen, __server_listen_unix, __server_close, __server_next, __server_keep, __server_close_idle, __server_count_request, __server_stopping, __server_cpu_count, __server_start, __server_file_info, __socket_send_file from "net";
+import __socket_write, __socket_write_more, __socket_write_bytes, __socket_read_line, __socket_read_exactly,
+    __socket_close, __socket_peer, __socket_set_timeout, __server_listen, __server_listen_unix, __server_close,
+    __server_next, __server_keep, __server_close_idle, __server_count_request, __server_stopping, __server_cpu_count,
+    __server_start, __server_file_info, __socket_send_file from "net";
 
 // An HTTP request received by the server.
 class Request {
@@ -55,7 +59,8 @@ class Request {
     private bool queryParsed;
     private bool formParsed;
 
-    function __construct(string method, string rawPath, string rawQuery, string protocol, map[string, string] headers, byte[] bytes, string remoteAddress) {
+    function __construct(string method, string rawPath, string rawQuery, string protocol, map[string, string] headers,
+        byte[] bytes, string remoteAddress) {
         this->method = method;
         this->path = rawurldecode(rawPath);
         this->rawPath = rawPath;
@@ -255,7 +260,8 @@ class __Route {
     public string[] segments;
     public function(Request, ResponseWriter): void handler;
 
-    function __construct(string pattern, string method, string[] segments, function(Request, ResponseWriter): void handler) {
+    function __construct(string pattern, string method, string[] segments,
+        function(Request, ResponseWriter): void handler) {
         this->pattern = pattern;
         this->method = method;
         this->segments = segments;
@@ -303,9 +309,11 @@ final class Router {
         foreach (segments as index => segment) {
             bool last = index == len(segments) - 1;
             if (str_starts_with(segment, "{") || str_ends_with(segment, "}")) {
-                bool wellFormed = len(segment) > 2 && str_starts_with(segment, "{") && str_ends_with(segment, "}") && !str_contains(substr(segment, 1, len(segment) - 2), "{");
+                bool wellFormed = len(segment) > 2 && str_starts_with(segment, "{") && str_ends_with(segment, "}")
+                    && !str_contains(substr(segment, 1, len(segment) - 2), "{");
                 if (!wellFormed || ((segment == "{$}" || str_ends_with(segment, "...}")) && !last)) {
-                    throw new InvalidArgumentException("invalid wildcard '" + segment + "' in route pattern '" + pattern + "'");
+                    throw new InvalidArgumentException("invalid wildcard '" + segment + "' in route pattern '"
+                        + pattern + "'");
                 }
             } else if (segment == "" && !last) {
                 throw new InvalidArgumentException("route pattern '" + pattern + "' has an empty segment");
@@ -313,7 +321,8 @@ final class Router {
         }
         foreach (this->routes as route) {
             if (route->method == method && __router_shape(route->segments) == __router_shape(segments)) {
-                throw new InvalidArgumentException("route pattern '" + pattern + "' conflicts with '" + route->pattern + "'");
+                throw new InvalidArgumentException("route pattern '" + pattern + "' conflicts with '"
+                    + route->pattern + "'");
             }
         }
         array_push(this->routes, new __Route(pattern, method, segments, handler));
@@ -352,12 +361,15 @@ final class Router {
         }
         // "/dir" when "/dir/" is routed: redirect to the directory, unless
         // a pattern more specific than a shorter "/.../" subtree matched.
-        if (!str_ends_with(r->rawPath, "/") && (best == null || __router_rank(best->segments[len(best->segments) - 1]) == 0)) {
+        if (!str_ends_with(r->rawPath, "/")
+            && (best == null || __router_rank(best->segments[len(best->segments) - 1]) == 0)) {
             string[] withSlash = explode("/", substr(r->rawPath, 1) + "/");
             foreach (this->routes as route) {
                 int count = len(route->segments);
-                bool methodMatches = route->method == "" || route->method == r->method || (route->method == "GET" && r->method == "HEAD");
-                if (methodMatches && count == len(withSlash) && route->segments[count - 1] == "" && __router_match(route->segments, withSlash) != null) {
+                bool methodMatches = route->method == "" || route->method == r->method
+                    || (route->method == "GET" && r->method == "HEAD");
+                if (methodMatches && count == len(withSlash) && route->segments[count - 1] == ""
+                    && __router_match(route->segments, withSlash) != null) {
                     string target = r->rawPath + "/";
                     if (r->rawQuery != "") {
                         target = target + "?" + r->rawQuery;
@@ -506,7 +518,8 @@ function __router_match(string[] pattern, string[] path): map[string, string] {
 // Removes `prefix` from the request's path before calling `handler`, like
 // Go's http.StripPrefix: router->handle("/static/", http_strip_prefix("/static",
 // http_file_server("public"))). Paths without the prefix get 404.
-function http_strip_prefix(string prefix, function(Request, ResponseWriter): void handler): function(Request, ResponseWriter): void {
+function http_strip_prefix(string prefix,
+    function(Request, ResponseWriter): void handler): function(Request, ResponseWriter): void {
     return function(Request r, ResponseWriter w): void {
         if (!str_starts_with(r->rawPath, prefix)) {
             w->error(404);
@@ -604,7 +617,8 @@ function __server_send_listing(ResponseWriter w, string directory, string path):
     }
     string title = htmlspecialchars(path);
     w->header("Content-Type", "text/html; charset=utf-8");
-    w->write("<!doctype html>\n<meta charset=\"utf-8\">\n<title>Index of " + title + "</title>\n<h1>Index of " + title + "</h1>\n<ul>\n");
+    w->write("<!doctype html>\n<meta charset=\"utf-8\">\n<title>Index of " + title + "</title>\n<h1>Index of " + title
+        + "</h1>\n<ul>\n");
     if (path != "/") {
         w->write("<li><a href=\"../\">../</a></li>\n");
     }
@@ -720,7 +734,8 @@ function __server_log(Request r, int status, double started): void {
         target = target + "?" + r->rawQuery;
     }
     double millis = (microtime() - started) * 1000.0;
-    File::stderr()->write(sprintf("[%s] %s [%d]: %s %s (%.1f ms)\n", date("D M j H:i:s Y"), r->remoteAddress, status, r->method, target, millis));
+    File::stderr()->write(sprintf("[%s] %s [%d]: %s %s (%.1f ms)\n", date("D M j H:i:s Y"), r->remoteAddress, status,
+        r->method, target, millis));
 }
 
 // Serves HTTP on `address`, calling `handler` for each request:
@@ -737,7 +752,8 @@ function __server_log(Request r, int status, double started): void {
 // Request::scheme come from the proxy's X-Forwarded-For (or X-Real-IP) and
 // X-Forwarded-Proto headers. Returns after SIGINT or SIGTERM, once the
 // workers have finished their requests.
-function http_serve(string address, function(Request, ResponseWriter): void handler, int workers = 0, bool trustProxy = false, int concurrency = 1): void {
+function http_serve(string address, function(Request, ResponseWriter): void handler, int workers = 0,
+    bool trustProxy = false, int concurrency = 1): void {
     if (concurrency < 1) {
         throw new InvalidArgumentException("http_serve: concurrency must be at least 1");
     }
@@ -789,7 +805,8 @@ function __server_finish(int connection, bool keep): void {
 // at most `concurrency` at once (a channel of that many slots: a new
 // request takes one, and waits when there are none, until a request
 // ends). Returns once the server is stopping and every request has ended.
-function __server_serve_concurrently(int listener, function(Request, ResponseWriter): void handler, bool trustProxy, int concurrency): void {
+function __server_serve_concurrently(int listener, function(Request, ResponseWriter): void handler, bool trustProxy,
+    int concurrency): void {
     Channel<bool> slots = new Channel<bool>(concurrency);
     while (true) {
         int connection = __server_next(listener, 30);
@@ -827,7 +844,8 @@ function __server_open(string address): int {
         index = strpos(address, ":", index + 1);
     }
     if (colon < 0) {
-        throw new InvalidArgumentException("address '" + address + "' has no port; use \"host:port\", \":port\", or \"unix:/path\"");
+        throw new InvalidArgumentException("address '" + address
+            + "' has no port; use \"host:port\", \":port\", or \"unix:/path\"");
     }
     string host = substr(address, 0, colon);
     if (str_starts_with(host, "[") && str_ends_with(host, "]")) {
@@ -882,7 +900,8 @@ function __server_serve_one(int connection, function(Request, ResponseWriter): v
                 return false;
             }
         }
-        bool keepAlive = __server_request(connection, line, __socket_peer(connection), handler, trustProxy, served == 1000);
+        bool keepAlive = __server_request(connection, line, __socket_peer(connection), handler, trustProxy,
+            served == 1000);
         return keepAlive && served < 1000 && !__server_stopping();
     } catch (NetworkException e) {
         // The client went away or was too slow: nothing to answer.
@@ -894,7 +913,8 @@ function __server_serve_one(int connection, function(Request, ResponseWriter): v
 // sends the response. Returns whether to keep the connection open. On the
 // connection's `last` request the response says "Connection: close", so the
 // client doesn't send another request on a connection about to close.
-function __server_request(int connection, string line, string peer, function(Request, ResponseWriter): void handler, bool trustProxy, bool last): bool {
+function __server_request(int connection, string line, string peer, function(Request, ResponseWriter): void handler,
+    bool trustProxy, bool last): bool {
     string[] words = explode(" ", line);
     if (len(words) != 3 || (words[2] != "HTTP/1.1" && words[2] != "HTTP/1.0") || words[0] == "") {
         __server_reply_error(connection, 400, "HTTP/1.1");

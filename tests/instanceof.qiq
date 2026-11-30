@@ -16,7 +16,8 @@ class Cube extends Square {
 
 Shape[] shapes = [new Circle(1.0), new Square(2.0), new Cube(3.0)];
 foreach (shapes as shape) {
-    print(shape instanceof Circle, shape instanceof Square, shape instanceof Cube, shape instanceof Shape, !shape instanceof Circle);
+    print(shape instanceof Circle, shape instanceof Square, shape instanceof Cube, shape instanceof Shape,
+        !shape instanceof Circle);
 }
 Shape none = null;
 print(none instanceof Shape, none instanceof Circle);
@@ -42,7 +43,8 @@ function describe(Shape shape, bool allowed): string {
         return "not a large circle";
     }
 }
-print(describe(new Circle(3.0), true), "|", describe(new Circle(3.0), false), "|", describe(new Circle(1.0), true), "|", describe(new Square(9.0), true));
+print(describe(new Circle(3.0), true), "|", describe(new Circle(3.0), false), "|", describe(new Circle(1.0), true), "|",
+    describe(new Square(9.0), true));
 
 // Two bindings in one condition.
 Shape first = new Circle(2.0);

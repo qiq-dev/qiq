@@ -17,17 +17,21 @@ final class __Tuple4<A, B, C, D> {
 }
 
 final class __Tuple5<A, B, C, D, E> {
-    function __construct(public readonly A _0, public readonly B _1, public readonly C _2, public readonly D _3, public readonly E _4) {}
+    function __construct(public readonly A _0, public readonly B _1, public readonly C _2, public readonly D _3,
+        public readonly E _4) {}
 }
 
 final class __Tuple6<A, B, C, D, E, F> {
-    function __construct(public readonly A _0, public readonly B _1, public readonly C _2, public readonly D _3, public readonly E _4, public readonly F _5) {}
+    function __construct(public readonly A _0, public readonly B _1, public readonly C _2, public readonly D _3,
+        public readonly E _4, public readonly F _5) {}
 }
 
 final class __Tuple7<A, B, C, D, E, F, G> {
-    function __construct(public readonly A _0, public readonly B _1, public readonly C _2, public readonly D _3, public readonly E _4, public readonly F _5, public readonly G _6) {}
+    function __construct(public readonly A _0, public readonly B _1, public readonly C _2, public readonly D _3,
+        public readonly E _4, public readonly F _5, public readonly G _6) {}
 }
 
 final class __Tuple8<A, B, C, D, E, F, G, H> {
-    function __construct(public readonly A _0, public readonly B _1, public readonly C _2, public readonly D _3, public readonly E _4, public readonly F _5, public readonly G _6, public readonly H _7) {}
+    function __construct(public readonly A _0, public readonly B _1, public readonly C _2, public readonly D _3,
+        public readonly E _4, public readonly F _5, public readonly G _6, public readonly H _7) {}
 }

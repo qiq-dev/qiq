@@ -88,7 +88,8 @@ class RegexMatch {
 
     private function __check(int number): int {
         if (number < 0 || number >= len(this->groups)) {
-            throw new OutOfRangeException("group " + to_string(number) + " doesn't exist: the pattern has " + to_string(len(this->groups) - 1) + " group(s)");
+            throw new OutOfRangeException("group " + to_string(number) + " doesn't exist: the pattern has "
+                + to_string(len(this->groups) - 1) + " group(s)");
         }
         return number;
     }
@@ -186,7 +187,8 @@ function preg_replace(string pattern, string replacement, string subject, int li
 
 // Replaces matches of `pattern` in `subject` with what `callback` returns
 // for each. Replaces every match, or the first `limit` if it isn't negative.
-function preg_replace_callback(string pattern, function(RegexMatch): string callback, string subject, int limit = -1): string {
+function preg_replace_callback(string pattern, function(RegexMatch): string callback, string subject,
+    int limit = -1): string {
     int handle = __regex_compile(pattern);
     string[] names = __regex_names(handle);
     int count = __regex_scan(handle, subject, 0, limit, 7);

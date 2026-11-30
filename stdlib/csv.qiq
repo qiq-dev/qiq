@@ -57,7 +57,8 @@ function csv_read_maps(string path, string delimiter = ","): map[string, string]
 
 // Writes `rows` to the file at `path` as CSV, replacing it, or adding to it
 // with `append`.
-function csv_write(string path, string[][] rows, string delimiter = ",", string lineEnding = "\n", bool append = false): void {
+function csv_write(string path, string[][] rows, string delimiter = ",", string lineEnding = "\n",
+    bool append = false): void {
     file_put_contents(path, __csv_format(rows, delimiter, lineEnding), append);
 }
 
@@ -144,7 +145,8 @@ final class CsvWriter {
     }
 
     // Creates (or replaces) the file at `path`, or adds to it with `append`.
-    static function open(string path, string delimiter = ",", string lineEnding = "\n", bool append = false): CsvWriter {
+    static function open(string path, string delimiter = ",", string lineEnding = "\n",
+        bool append = false): CsvWriter {
         string mode = "w";
         if (append) {
             mode = "a";

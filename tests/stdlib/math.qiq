@@ -15,17 +15,22 @@ print(min(ints), max(ints), min(ints[0], ints[1]));
 
 // Rounding: doubles, halves away from zero, as PHP.
 print(floor(2.7), floor(-2.7), ceil(2.1), ceil(-2.1), floor(3.0));
-print(round(2.5), round(-2.5), round(0.5), round(1.4999), round(1.005, 2), round(2.675, 2), round(1234.5678, -2), round(-1234.5678, 1));
+print(round(2.5), round(-2.5), round(0.5), round(1.4999), round(1.005, 2), round(2.675, 2), round(1234.5678, -2),
+    round(-1234.5678, 1));
 print(to_int(round(7.6)), to_int(floor(-0.5)));
 
 // Roots, logarithms, and trigonometry.
-print(sqrt(16.0), sqrt(2.0), exp(1.0), log(exp(2.0)), log(8.0, 2.0), log(1000.0, 10.0), log10(0.001), log2(1024.0), hypot(3.0, 4.0));
-print(pi(), sin(pi() / 2.0), cos(0.0), tan(0.0), asin(1.0), acos(1.0), atan(1.0) * 4.0, atan2(1.0, 1.0), deg2rad(180.0), rad2deg(pi()));
+print(sqrt(16.0), sqrt(2.0), exp(1.0), log(exp(2.0)), log(8.0, 2.0), log(1000.0, 10.0), log10(0.001), log2(1024.0),
+    hypot(3.0, 4.0));
+print(pi(), sin(pi() / 2.0), cos(0.0), tan(0.0), asin(1.0), acos(1.0), atan(1.0) * 4.0, atan2(1.0, 1.0),
+    deg2rad(180.0), rad2deg(pi()));
 print(is_nan(sqrt(-1.0)), is_nan(1.0), is_finite(1.0 / 3.0), is_infinite(1.0 / 0.0), is_finite(0.0 / 0.0));
 
 // number_format: ints exactly, doubles rounded.
-print(number_format(1234567.891), number_format(1234567.891, 2), number_format(1234567.891, 2, ",", "."), number_format(0.5));
-print(number_format(9223372036854775807), number_format(-1234567, 2), number_format(-0.4), number_format(1234.5, -2), number_format(987654, -3, ".", " "));
+print(number_format(1234567.891), number_format(1234567.891, 2), number_format(1234567.891, 2, ",", "."),
+    number_format(0.5));
+print(number_format(9223372036854775807), number_format(-1234567, 2), number_format(-0.4), number_format(1234.5, -2),
+    number_format(987654, -3, ".", " "));
 print(number_format(1.0 / 0.0), number_format(0.0 / 0.0), number_format(123, 0, ".", ""));
 
 // Random numbers: always in range, and every value of a small range appears.

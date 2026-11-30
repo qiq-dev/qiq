@@ -66,7 +66,8 @@ extern function __datetime_now(): int;
 extern function __datetime_format(string format, int micros, string zone): string;
 extern function __datetime_parse(string text, string format, string zone): int;
 extern function __datetime_parsed_zone(): string;
-extern function __datetime_check(int year, int month, int day, int hour, int minute, int second, int microsecond, string caller): void;
+extern function __datetime_check(int year, int month, int day, int hour, int minute, int second, int microsecond,
+    string caller): void;
 
 // a / b rounded down, for times before 1970.
 function __floor_divide(int a, int b): int {
@@ -256,7 +257,8 @@ final class DateTime {
     // becomes 03:30), and one that happens twice when they go back is the
     // one with offset `prefer` if it's one of them, and otherwise the second
     // (in standard time). Calendar steps prefer the offset they start from.
-    private static function atLocal(int year, int month, int day, int hour, int minute, int second, int microsecond, string zone, int prefer = 999999999): DateTime {
+    private static function atLocal(int year, int month, int day, int hour, int minute, int second, int microsecond,
+        string zone, int prefer = 999999999): DateTime {
         int local = __days_from_civil(year, month, day) * 86400 + hour * 3600 + minute * 60 + second;
         return new DateTime(__zone_local_to_utc(zone, local, prefer) * 1000000 + microsecond, zone);
     }
@@ -268,7 +270,8 @@ final class DateTime {
 
     // A date and time on `zone`'s clock. Throws InvalidArgumentException for
     // fields that don't make a date or time, such as April 31.
-    static function of(int year, int month, int day, int hour = 0, int minute = 0, int second = 0, int microsecond = 0, string zone = null): DateTime {
+    static function of(int year, int month, int day, int hour = 0, int minute = 0, int second = 0, int microsecond = 0,
+        string zone = null): DateTime {
         __datetime_check(year, month, day, hour, minute, second, microsecond, "DateTime::of");
         return DateTime::atLocal(year, month, day, hour, minute, second, microsecond, __zone_name(zone));
     }
@@ -374,7 +377,8 @@ final class DateTime {
         if (day > __days_in_month(year, month)) {
             day = __days_in_month(year, month);
         }
-        return DateTime::atLocal(year, month, day, this->h, this->mi, this->s, this->us, this->zoneName, this->offsetSeconds);
+        return DateTime::atLocal(year, month, day, this->h, this->mi, this->s, this->us, this->zoneName,
+            this->offsetSeconds);
     }
 
     function addWeeks(int weeks): DateTime {
@@ -382,8 +386,10 @@ final class DateTime {
     }
 
     function addDays(int days): DateTime {
-        int local = (__days_from_civil(this->y, this->mo, this->d) + days) * 86400 + this->h * 3600 + this->mi * 60 + this->s;
-        return new DateTime(__zone_local_to_utc(this->zoneName, local, this->offsetSeconds) * 1000000 + this->us, this->zoneName);
+        int local = (__days_from_civil(this->y, this->mo, this->d) + days) * 86400 + this->h * 3600
+            + this->mi * 60 + this->s;
+        return new DateTime(__zone_local_to_utc(this->zoneName, local, this->offsetSeconds) * 1000000 + this->us,
+            this->zoneName);
     }
 
     // Steps of elapsed time: exactly that long later, whatever the clock says.
@@ -423,7 +429,8 @@ final class DateTime {
     }
 
     function endOfMonth(): DateTime {
-        return DateTime::atLocal(this->y, this->mo, __days_in_month(this->y, this->mo), 23, 59, 59, 999999, this->zoneName);
+        return DateTime::atLocal(this->y, this->mo, __days_in_month(this->y, this->mo), 23, 59, 59, 999999,
+            this->zoneName);
     }
 
     // Comparisons are of instants, whatever the zones: 10:00 in London and

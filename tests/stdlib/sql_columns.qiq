@@ -12,7 +12,8 @@ db->execute("INSERT INTO t VALUES (1, 'one'), (2, 'two')");
 Row narrow = db->queryOne("SELECT a, b, a * 10 AS a, 'x' AS c FROM t WHERE a = ?", 2);
 print(narrow->getInt("a"), narrow->getString("b"), narrow->getString("c"), narrow->has("c"), narrow->has("z"));
 Row wide = db->queryOne("SELECT 1 AS c1, 2 AS c2, 3 AS c3, 4 AS c4, 5 AS c5, 6 AS c6, 7 AS c7, 8 AS c8, 9 AS c9, 10 AS c1, 'w' AS c10");
-print(wide->getInt("c1"), wide->getInt("c9"), wide->getString("c10"), wide->has("c10"), wide->has("c11"), len(wide->columns()));
+print(wide->getInt("c1"), wide->getInt("c9"), wide->getString("c10"), wide->has("c10"), wide->has("c11"),
+    len(wide->columns()));
 try { wide->getInt("nope"); } catch (DatabaseException e) { print("error:", e->getMessage()); }
 
 // The column names a query hands back can't be changed through columns().
