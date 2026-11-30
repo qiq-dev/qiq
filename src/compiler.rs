@@ -5206,6 +5206,11 @@ struct Emitter {
     /// generic code (see check_generic_code): such a T could be an int, so
     /// it can't be null.
     unbounded_stand_ins: Vec<u32>,
+    /// Every stand-in for a type parameter (see check_generic_code). The
+    /// class to create isn't known while checking generic code, so
+    /// queryAs, json_decode, and csv_decode into one are checked in each
+    /// copy made for real types instead (see mentions_stand_in).
+    stand_ins: HashSet<u32>,
     /// Named functions used as values, by symbol: their adapter and class.
     function_references: Vec<(String, u32)>,
     map_types: Vec<MapType>,
@@ -5381,6 +5386,7 @@ impl Emitter {
             explicit_type_arguments: None,
             next_generic_argument: 0,
             unbounded_stand_ins: Vec::new(),
+            stand_ins: HashSet::new(),
             signatures,
             module_functions: modules.iter().map(|module| module.functions.clone()).collect(),
             module_paths: modules.iter().map(|module| module.path.clone()).collect(),
@@ -7793,6 +7799,7 @@ impl Emitter {
                     let name = this.generics.params[*param as usize].name.clone();
                     let class_id = this.add_synthetic_class(&name, Vec::new());
                     this.classes[class_id as usize].is_abstract = true;
+                    this.stand_ins.insert(class_id);
                     let definition = &this.generics.params[*param as usize];
                     if definition.bound.is_none() && !definition.objects_only {
                         this.unbounded_stand_ins.push(class_id);
@@ -8015,6 +8022,50 @@ impl Emitter {
 
     fn has_params(&self, value_type: ValueType) -> bool {
         type_has_params(value_type, &self.generics, &self.array_types, &self.map_types, &self.function_types)
+    }
+
+    /// Whether `value_type` is, or holds, a type parameter's stand-in (in
+    /// generic code being checked): `T`, `T[]`, `map[string, T]`, or a tuple
+    /// with a T. Code that creates objects of it, such as `queryAs` and
+    /// `json_decode`, is checked again in each copy made for real types,
+    /// where `T` is a class to create (or the reason it can't be).
+    fn mentions_stand_in(&self, value_type: ValueType) -> bool {
+        match value_type {
+            ValueType::Class(class_id) => {
+                self.stand_ins.contains(&class_id)
+                    || self.tuple_elements(value_type).is_some_and(|elements| elements.iter().any(|element| self.mentions_stand_in(*element)))
+            }
+            ValueType::Array(_) => self.element_of(value_type).is_some_and(|element| self.mentions_stand_in(element)),
+            ValueType::Map(type_id) => self.mentions_stand_in(self.map_types[type_id as usize].value_type),
+            _ => false,
+        }
+    }
+
+    /// For an error about creating `class_id` in a copy of a generic class
+    /// (`Repository<Shape>`'s code, written with T): which type argument it
+    /// came from, as in " (T is Shape in Repository<Shape>)".
+    fn created_from(&self, class_id: u32) -> String {
+        let Some(current) = self.current_class else { return String::new() };
+        let Some((generic, arguments)) = &self.classes[current as usize].instance_of else { return String::new() };
+        let Some(index) = arguments.iter().position(|argument| {
+            *argument == ValueType::Class(class_id) || self.element_of(*argument) == Some(ValueType::Class(class_id))
+        }) else {
+            return String::new();
+        };
+        let Some(param) = self.classes[*generic as usize].type_params.get(index) else { return String::new() };
+        format!(
+            " ({} is {} in {})",
+            self.generics.params[*param as usize].name,
+            self.type_name(arguments[index]),
+            self.type_name(ValueType::Class(current))
+        )
+    }
+
+    /// The value of code that creates a `value_type` holding a stand-in, in
+    /// generic code being checked (see mentions_stand_in): never run, since
+    /// only the copies made for real types are called.
+    fn stand_in_value(value_type: ValueType) -> Value {
+        Value { value_type, operand: "null".to_string(), slot: None }
     }
 
     /// When `value_type` is a type parameter without a bound (in generic
@@ -10222,12 +10273,23 @@ impl Emitter {
                 ),
             });
         };
+        let value_type = if many { self.array_of(ValueType::Class(class_id)) } else { ValueType::Class(class_id) };
+        if self.stand_ins.contains(&class_id) {
+            // Generic code, checked with a stand-in for T: the query is
+            // checked here, and reading rows into T in each copy.
+            let mut scope = variables.clone();
+            scope.insert("#query.database".to_string(), Value { slot: None, ..object });
+            let query = Expr::MethodCall(Box::new(Expr::Variable("#query.database".to_string())), plain.to_string(), arguments.to_vec());
+            self.emit_expression(&query, &scope, body)?;
+            return Ok(Self::stand_in_value(value_type));
+        }
         let class = &self.classes[class_id as usize];
         if class.is_interface || class.is_abstract {
             return Err(format!(
-                "{method_name} can't create {}, which is {}; read rows into a concrete class",
+                "{method_name} can't create {}, which is {}; read rows into a concrete class{}",
                 class.name,
-                if class.is_interface { "an interface" } else { "abstract" }
+                if class.is_interface { "an interface" } else { "abstract" },
+                self.created_from(class_id)
             ));
         }
         let symbol = self.row_reader(class_id, many, method_name)?;
@@ -10238,7 +10300,6 @@ impl Emitter {
         let result = self.new_register();
         body.push_str(&format!("  {result} = call ptr @{symbol}(ptr {})\n", rows.operand));
         self.emit_exception_check(body);
-        let value_type = if many { self.array_of(ValueType::Class(class_id)) } else { ValueType::Class(class_id) };
         Ok(self.own(Value { value_type, operand: result, slot: None }))
     }
 
@@ -12095,7 +12156,12 @@ impl Emitter {
         };
         let class = &self.classes[class_id as usize];
         if function == "csv_decode" && (class.is_interface || class.is_abstract) {
-            return Err(format!("csv_decode can't create {}, which is {}", class.name, if class.is_interface { "an interface" } else { "abstract" }));
+            return Err(format!(
+                "csv_decode can't create {}, which is {}{}",
+                class.name,
+                if class.is_interface { "an interface" } else { "abstract" },
+                self.created_from(class_id)
+            ));
         }
         let mut current = Some(class_id);
         while let Some(id) = current {
@@ -12128,6 +12194,15 @@ impl Emitter {
     /// runtime (csv.c) reads the rows by header name, converts each field to
     /// its property's type, and builds the objects with json_decode.
     fn emit_csv_decode(&mut self, called: &str, arguments: &[Expr], target: ValueType, variables: &HashMap<String, Value>, body: &mut String) -> Result<Value, String> {
+        if self.mentions_stand_in(target) {
+            // Generic code (`T[] rows = csv_decode(text)`): the arguments are
+            // checked here, and the class in each copy made for real types.
+            let parameters = self.signatures.get("qiq_stdlib_csv_decode").ok_or("std/csv isn't loaded")?.parameters.clone();
+            let callee = format!("function '{called}'");
+            let resolved = Self::resolve_arguments(&parameters, arguments, &callee)?;
+            self.emit_arguments(&parameters, &resolved, true, &callee, &format!("argument type mismatch calling '{called}'"), variables, body)?;
+            return Ok(Self::stand_in_value(target));
+        }
         let class_id = self.csv_class(target, "csv_decode")?;
         self.use_class(class_id);
         let parameters = self.signatures.get("qiq_stdlib_csv_decode").ok_or("std/csv isn't loaded")?.parameters.clone();
@@ -12187,6 +12262,16 @@ impl Emitter {
         if matches!(text_expression, Expr::NamedArgument(..)) {
             return Err("json_decode takes no named arguments".to_string());
         }
+        if self.mentions_stand_in(target) {
+            // Generic code (`T value = json_decode(text)`): the text is
+            // checked here, and what it's decoded into in each copy made for
+            // real types.
+            let text = self.emit_expression(text_expression, variables, body)?;
+            if text.value_type != ValueType::String {
+                return Err(format!("json_decode expects a string, found {}", self.type_name(text.value_type)));
+            }
+            return Ok(Self::stand_in_value(target));
+        }
         let mut reached = Vec::new();
         self.check_json_target(target, &mut reached)?;
         // json_decode creates objects of these classes.
@@ -12237,9 +12322,10 @@ impl Emitter {
                 }
                 if class.is_interface || class.is_abstract {
                     return Err(format!(
-                        "json_decode can't create {}, which is {}; decode into a concrete class",
+                        "json_decode can't create {}, which is {}; decode into a concrete class{}",
                         class.name,
-                        if class.is_interface { "an interface" } else { "abstract" }
+                        if class.is_interface { "an interface" } else { "abstract" },
+                        self.created_from(class_id)
                     ));
                 }
                 for (property, _) in self.class_fields(class_id) {
@@ -19101,6 +19187,38 @@ mod tests {
             let message = compile_source(&source).unwrap_err();
             assert!(message.contains(error), "{source}: {message}");
         }
+    }
+
+    #[test]
+    fn generic_code_reads_rows_json_and_csv_into_its_type_parameters() {
+        // Checked with a stand-in for T, which nothing creates; each copy
+        // made for a class gets that class's reader.
+        let ir = compile_source("import Database from \"std/sql\"; import csv_decode from \"std/csv\"; \
+            class A { public int id = 0; } class B { public string name = \"\"; } \
+            class Repository<T: object> { function __construct(private Database db) {} \
+                function all(): T[] { return this->db->queryAs(\"select 1\"); } \
+                function one(): T { return this->db->queryOneAs(\"select 1\"); } } \
+            function decode<T>(string text): map[string, T[]] { return json_decode(text); } \
+            function rows<T>(string text): T[] { return csv_decode(text); } \
+            Database db = Database::open(\"sqlite::memory:\"); \
+            A[] a = new Repository<A>(db)->all(); B b = new Repository<B>(db)->one(); \
+            map[string, A[]] m = decode<A>(\"{}\"); B[] r = rows<B>(\"name\");").unwrap();
+        assert!(ir.contains("define ptr @qiq.rows_to."), "{ir}");
+        assert!(ir.contains("define ptr @qiq.row_to."), "{ir}");
+        // A copy for a class that can't be created says where T came from.
+        let error = |source: &str| compile_source(&format!("import Database from \"std/sql\"; import csv_decode from \"std/csv\"; {source}")).unwrap_err();
+        let message = error("abstract class S {} class Repository<T: object> { function __construct(private Database db) {} \
+            function all(): T[] { return this->db->queryAs(\"select 1\"); } } \
+            S[] s = new Repository<S>(Database::open(\"x\"))->all();");
+        assert!(message.contains("queryAs can't create S, which is abstract; read rows into a concrete class (T is S in Repository<S>)"), "{message}");
+        let message = error("interface I {} function decode<T>(string text): T { return json_decode(text); } I i = decode<I>(\"{}\");");
+        assert!(message.contains("function 'decode<I>': json_decode can't create I, which is an interface"), "{message}");
+        let message = error("abstract class R { public int n = 0; } class Reader<T: object> { function read(string text): T[] { return csv_decode(text); } } \
+            R[] r = new Reader<R>()->read(\"n\");");
+        assert!(message.contains("csv_decode can't create R, which is abstract (T is R in Reader<R>)"), "{message}");
+        // The arguments are still checked in the generic code itself.
+        let message = error("function decode<T>(int text): T { return json_decode(text); }");
+        assert!(message.contains("json_decode expects a string, found int"), "{message}");
     }
 
     #[test]

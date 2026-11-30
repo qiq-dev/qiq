@@ -1,0 +1,47 @@
+// Generic code reads rows into its type parameter: queryAs, queryOneAs, and
+// a cursor's nextAs in a Repository<T>, made for two classes.
+import Database, Cursor from "std/sql";
+
+class User {
+    function __construct(public int id, public string name, public ?int age = null) {}
+}
+
+class Post {
+    public int id = 0;
+    public string title = "";
+}
+
+class Repository<T: object> {
+    function __construct(private Database db, private string table) {}
+
+    function find(int id): T {
+        return this->db->queryOneAs("select * from " + this->table + " where id = ?", id);
+    }
+
+    function all(): T[] {
+        return this->db->queryAs("select * from " + this->table + " order by id");
+    }
+
+    function each(function(T): void visit): void {
+        Cursor rows = this->db->cursor("select * from " + this->table + " order by id");
+        while (true) {
+            T row = rows->nextAs();
+            if (row == null) { break; }
+            visit(row);
+        }
+    }
+}
+
+Database db = Database::open("sqlite::memory:");
+db->execute("create table users (id integer primary key, name text, age integer)");
+db->execute("create table posts (id integer primary key, title text)");
+db->execute("insert into users (name, age) values (?, ?)", "Ada", 36);
+db->execute("insert into users (name) values (?)", "Grace");
+db->execute("insert into posts (title) values (?)", "Hello");
+
+Repository<User> users = new Repository<User>(db, "users");
+Repository<Post> posts = new Repository<Post>(db, "posts");
+print(users->find(1)->name, users->find(2)->age);
+print(len(users->all()), posts->all()[0]->title);
+users->each(function(User u): void { print("each:", u->name); });
+print(users->find(99) == null);

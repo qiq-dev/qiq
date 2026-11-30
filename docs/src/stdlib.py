@@ -1448,7 +1448,7 @@ JSON = {
             "returns": "the type it's used as",
             "description": """<p>Parses <code>text</code> and builds a value of the type the result is used as, checking that the JSON matches it:</p>
 <ul>
-<li>The type comes from where the call is used: <code>User user = json_decode(text);</code>, an assignment, a property, an argument, or a return value. Without one, such as in <code>print(json_decode(text))</code>, it's a compile error.</li>
+<li>The type comes from where the call is used: <code>User user = json_decode(text);</code>, an assignment, a property, an argument, or a return value. Without one, such as in <code>print(json_decode(text))</code>, it's a compile error. In generic code the type can be a type parameter (<code>T</code>, <code>T[]</code>, <code>map[string, T]</code>): each copy of the code decodes into its own class (see <a href="generics.html">Generics</a>).</li>
 <li>For a class, the JSON object's keys are matched to public properties by name. Keys the class doesn't have are ignored, and properties the JSON doesn't mention keep the default their class declares, as with <code>new</code> (<code>public int port = 80;</code> stays 80), or zero, <code>false</code>, or <code>null</code> for one without a default. The constructor isn't called. The class, and every class reachable through its public properties, must be concrete, which the compiler checks.</li>
 <li><code>null</code> is accepted wherever a string, char, array, map, or object is expected. If a key appears twice, the last value wins.</li>
 </ul>""",
@@ -3859,7 +3859,7 @@ db->execute("insert into students (name) values (?)", name);   // stores the nam
 </table>
 
 <h2 id="objects">Reading rows into objects</h2>
-<p><code>queryAs</code> reads each row into an object, and <code>queryOneAs</code> reads the first row into one (or gives <code>null</code>). Like <a href="function.json-decode.html">json_decode</a>, they take the class from where the result goes, so use them where the type is known: in a declaration, an assignment, an argument, or a <code>return</code>.</p>
+<p><code>queryAs</code> reads each row into an object, and <code>queryOneAs</code> reads the first row into one (or gives <code>null</code>). Like <a href="function.json-decode.html">json_decode</a>, they take the class from where the result goes, so use them where the type is known: in a declaration, an assignment, an argument, or a <code>return</code>. In generic code that can be a type parameter, as in a <code>Repository&lt;T&gt;</code> whose <code>find</code> returns a <code>T</code>: each copy of the code reads rows into its own class (see <a href="generics.html">Generics</a>).</p>
 ```qiq
 class User {
     function __construct(public int id, public string name, public string email = "", public bool admin = false) {}
