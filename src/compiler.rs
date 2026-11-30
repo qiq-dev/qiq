@@ -17689,6 +17689,33 @@ pub fn compile_file_with_source(path: &str, source: &str) -> Result<String, Stri
     })
 }
 
+/// Whether `path` names a program by its module import path
+/// (`github.com/you/tool/cmd/tool`) rather than a file: it starts with a
+/// domain, and isn't a file here.
+pub fn is_module_program(path: &str) -> bool {
+    let first = path.split('/').next().unwrap_or("");
+    !path.ends_with(".qiq") && path.contains('/') && first.contains('.') && !first.starts_with('.') && !Path::new(path).exists()
+}
+
+/// The file of a program named by its import path, for `qiq run` and
+/// qiq.mod's commands: in the main module (found from the current
+/// directory) or a module it requires, which is downloaded first if it
+/// isn't yet, and checked against qiq.sum, as an import would be.
+pub fn module_program(import: &str) -> Result<PathBuf, String> {
+    let read = |path: &Path| std::fs::read_to_string(path).map_err(|error| format!("could not read {}: {error}", path.display()));
+    let mut loader = Loader::new(&read);
+    let directory = std::env::current_dir().map_err(|error| format!("could not find the current directory: {error}"))?;
+    // A file in the current directory, as the importer: the main module is
+    // found from there, as for a program in it.
+    let here = directory.join(MOD_FILE);
+    loader.find_main_module(&here, directory.components().count())?;
+    let (file, _) = loader.resolve(&here, 0, import)?;
+    if !file.is_file() {
+        return Err(format!("there's no program {import}: {} doesn't exist", file.display()));
+    }
+    Ok(file)
+}
+
 /// Compiles a single source string. It cannot import other files.
 pub fn compile_source(source: &str) -> Result<String, String> {
     compile_with_reader(Path::new(""), &|path| {

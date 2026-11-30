@@ -99,6 +99,7 @@ Usage:
   qiq mod init <module path>                 make this directory a module (qiq.mod)
   qiq get [-u] [module[@version]]...         add, update, or download required modules
   qiq mod tidy                               require exactly the modules that are imported
+  qiq <command> [arguments...]               run a program qiq.mod names with 'command <name> <program>'
   qiq help                                   show this help
   qiq version                                show the qiq version
 
@@ -128,6 +129,9 @@ it names the files that aren't formatted and exits with 1 if there are any.
 std/testing, in the files given, or in every .qiq file below the current
 directory that has one. A file's own top-level code doesn't run. -run runs only
 the tests whose names contain <text>; -v lists every test, not just failures.
+
+`qiq run` and `qiq build` also take a program by its import path in a
+required module, such as github.com/qiq-dev/wisp/cmd/wisp.
 
 `qiq serve` serves the current directory (or the one given) at
 http://127.0.0.1:8000/, logging each request. --host 0.0.0.0 makes it
@@ -446,6 +450,8 @@ fn command_build(mut args: impl Iterator<Item = String>) -> Result<(), String> {
     }
     let input = input.ok_or(format!("missing input file\n\n{USAGE}"))?;
     let cpu = options.resolve()?;
+    // A module's program by its import path: ./tool for .../cmd/tool.
+    let source = if compiler::is_module_program(&input) { compiler::module_program(&input)?.display().to_string() } else { input.clone() };
     // Like `go build main.go`: ./main by default.
     let output = match output {
         Some(output) => PathBuf::from(output),
@@ -456,7 +462,7 @@ fn command_build(mut args: impl Iterator<Item = String>) -> Result<(), String> {
         ),
     };
     let ir_path = emit_llvm.then(|| output.with_extension("ll"));
-    build(&input, &output, ir_path.as_deref(), &cpu)
+    build(&source, &output, ir_path.as_deref(), &cpu)
 }
 
 /// `qiq check <file> [--stdin]`: compile without optimizing or linking, to
@@ -585,7 +591,9 @@ fn command_run(mut args: impl Iterator<Item = String>) -> Result<i32, String> {
     let cpu = options.resolve()?;
     let work = TempDir::new("run")?;
     let executable = work.0.join("program");
-    build(&input, &executable, None, &cpu)?;
+    // A module's program by its import path, as Go's `go run` takes one.
+    let source = if compiler::is_module_program(&input) { compiler::module_program(&input)?.display().to_string() } else { input.clone() };
+    build(&source, &executable, None, &cpu)?;
     // The program sees the source file as its name (argv()[0]), not the
     // temporary executable.
     if !can_run(&executable, cpu.arch) {
@@ -901,8 +909,57 @@ fn run() -> Result<i32, String> {
         }
         // The original form, `qiq <file.qiq> -o <output>`, is `qiq build`.
         _ if command.ends_with(".qiq") => command_build(std::iter::once(command).chain(args)).map(|()| 0),
-        _ => Err(format!("unknown command '{command}'\n\n{USAGE}")),
+        _ => command_project(&command, args),
     }
+}
+
+/// `qiq <name> [arguments...]` for a `command <name> <program>` in the
+/// qiq.mod of the current directory or the nearest one above it: builds
+/// the program, as `qiq run` does, and runs it with the arguments. A
+/// program starting with ./ or ../ is a file, relative to the qiq.mod;
+/// otherwise it's an import path.
+fn command_project(name: &str, args: impl Iterator<Item = String>) -> Result<i32, String> {
+    let unknown = || format!("unknown command '{name}'\n\n{USAGE}");
+    let Ok(mut directory) = env::current_dir() else { return Err(unknown()) };
+    let (root, modfile) = loop {
+        let file = directory.join(modfile::MOD_FILE);
+        if let Ok(text) = std::fs::read_to_string(&file) {
+            break (directory, modfile::parse(&text, &file.display().to_string())?);
+        }
+        if !directory.pop() {
+            return Err(unknown());
+        }
+    };
+    let Some((_, program)) = modfile.commands.iter().find(|(command, _)| command == name) else {
+        let declared: Vec<&str> = modfile.commands.iter().map(|(command, _)| command.as_str()).collect();
+        if declared.is_empty() {
+            return Err(unknown());
+        }
+        return Err(format!("unknown command '{name}': qiq.mod declares {}, and qiq's own are in 'qiq help'", declared.join(", ")));
+    };
+    let file = if program.starts_with("./") || program.starts_with("../") {
+        let mut file = root.join(program);
+        if file.extension().is_none() {
+            file.set_extension("qiq");
+        }
+        // Without the `./` and `../` steps: `/app/tools/x.qiq`, not `/app/./tools/x.qiq`.
+        std::fs::canonicalize(&file).map_err(|_| format!("command '{name}' runs {program}, which doesn't exist ({})", file.display()))?
+    } else {
+        compiler::module_program(program).map_err(|error| format!("command '{name}': {error}"))?
+    };
+    // The program sees its file as its name (argv()[0]), relative to the
+    // current directory when it's below it, so it can find files next to it.
+    let shown = env::current_dir()
+        .ok()
+        .and_then(|current| file.strip_prefix(&current).ok().map(Path::to_path_buf))
+        .unwrap_or_else(|| file.clone())
+        .display()
+        .to_string();
+    let cpu = BuildOptions::default().resolve()?;
+    let work = TempDir::new("run")?;
+    let executable = work.0.join("program");
+    build(&file.display().to_string(), &executable, None, &cpu)?;
+    run_executable(&executable, &shown, args)
 }
 
 fn main() {

@@ -100,6 +100,7 @@ qiq serve public --port 8080         # serve a directory over HTTP, like `php -S
 qiq mod init github.com/you/app      # make this directory a module (writes qiq.mod)
 qiq get github.com/ada/web           # add a dependency (downloaded with git)
 qiq mod tidy                         # require exactly the modules that are imported
+qiq migrate status                   # run a program qiq.mod names with `command migrate ./migrations/main.qiq`
 qiq help
 ```
 

@@ -358,6 +358,7 @@ fn save(root: &Path, main: &ModFile, requires: &BTreeMap<String, (Version, bool)
             text.push_str(&format!("replace {path} => {target}\n"));
         }
     }
+    text.push_str(&modfile::format_commands(&main.commands));
     let write = |name: &str, contents: &str| {
         let path = root.join(name);
         std::fs::write(&path, contents).map_err(|error| format!("could not write {}: {error}", path.display()))
@@ -570,6 +571,21 @@ pub fn command_tidy() -> Result<(), String> {
                     }
                 }
             }
+        }
+    }
+    // A command running a module's program (`command wisp
+    // github.com/qiq-dev/wisp/cmd/wisp`) needs that module too.
+    for (name, program) in &main.commands {
+        if program.starts_with('.') {
+            continue;
+        }
+        let within = |module: &str| program == module || program.starts_with(&format!("{module}/"));
+        match required.iter().filter(|module| within(module)).max_by_key(|module| module.len()) {
+            Some(module) => {
+                direct.insert(module.clone());
+            }
+            None if !within(&main.module) => missing.push(format!("{MOD_FILE}'s command '{name}' runs {program}, which no required module provides")),
+            None => {}
         }
     }
     if !missing.is_empty() {

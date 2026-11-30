@@ -91,6 +91,23 @@ replace github.com/ada/web => ../web
 
 <p>The directory is relative to <code>qiq.mod</code> (or absolute). If it has a <code>qiq.mod</code>, its <code>module</code> line must match the required path. Only the main module's <code>replace</code> lines take effect.</p>
 
+<h2 id="commands">Project commands: command</h2>
+<p><code>command</code> gives a program of your project, or of a module it requires, a name of its own on qiq's command line, as Composer's or npm's scripts do:</p>
+
+```text
+command migrate ./migrations/main.qiq
+command wisp github.com/qiq-dev/wisp/cmd/wisp
+```
+
+<p>Then <code>qiq migrate status</code> builds <code>migrations/main.qiq</code> as <code>qiq run</code> does, and runs it with the arguments after the name, from any directory of the project. Several commands can go in a block, as <code>require</code>s can: <code>command ( ... )</code>.</p>
+<ul>
+<li>A program starting with <code>./</code> or <code>../</code> is a file, relative to <code>qiq.mod</code>; <code>.qiq</code> can be left out.</li>
+<li>Otherwise it's a program's import path, in a module the project requires: <code>github.com/qiq-dev/wisp/cmd/wisp</code> is that module's <code>cmd/wisp.qiq</code>. It's downloaded and checked like an import, so a module's tool runs without installing it, at the version <code>qiq.mod</code> requires. <code>qiq mod tidy</code> keeps the modules commands use.</li>
+<li>The program's <code>argv()[0]</code> is its file, so it can find files next to it.</li>
+<li>Names are letters, digits, and <code>- _ :</code>, starting with a letter, and can't be qiq's own commands (<code>build</code>, <code>test</code>, and so on), which always mean what they say.</li>
+</ul>
+<p><code>qiq run</code> and <code>qiq build</code> take a program's import path too, as <code>go run</code> does: <code>qiq run github.com/qiq-dev/wisp/cmd/wisp build</code>, or <code>qiq build github.com/qiq-dev/wisp/cmd/wisp</code> to write <code>./wisp</code>.</p>
+
 <h2>Keeping things private</h2>
 <p>Every top-level function, class, and interface can be imported, including by other modules. Two ways keep a module's internals to itself, so you can change them without breaking its users:</p>
 <ul>

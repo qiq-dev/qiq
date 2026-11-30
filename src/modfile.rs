@@ -136,7 +136,14 @@ pub struct ModFile {
     /// Requirements marked `// indirect`: needed by other required modules,
     /// not imported by this one.
     pub indirect: HashSet<String>,
+    /// `command <name> <program>`: `qiq <name> args...` runs the program, a
+    /// file of this module (`./migrations/main.qiq`) or a program of a
+    /// required module, by its import path (`github.com/you/tool/cmd/tool`).
+    pub commands: Vec<(String, String)>,
 }
+
+/// qiq's own commands, which a `command` in qiq.mod can't take the name of.
+pub const BUILT_IN_COMMANDS: &[&str] = &["run", "build", "check", "fmt", "test", "serve", "server", "mod", "get", "help", "version"];
 
 /// Whether `path` is a valid module path. Modules that can be required must
 /// start with a domain name (`github.com/ada/web`), because that's where
@@ -186,8 +193,12 @@ pub fn parse(text: &str, name: &str) -> Result<ModFile, String> {
             None => {
                 let (directive, arguments) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
                 let arguments = arguments.trim();
-                if arguments == "(" && (directive == "require" || directive == "replace") {
-                    block = Some(if directive == "require" { "require" } else { "replace" });
+                if arguments == "(" && matches!(directive, "require" | "replace" | "command") {
+                    block = Some(match directive {
+                        "require" => "require",
+                        "replace" => "replace",
+                        _ => "command",
+                    });
                     continue;
                 }
                 (directive, arguments)
@@ -252,7 +263,31 @@ pub fn parse(text: &str, name: &str) -> Result<ModFile, String> {
                 }
                 file.replaces.push((words[0].to_string(), target.to_string()));
             }
-            _ => return Err(error(format!("unknown directive '{directive}': expected module, qiq, require, or replace"))),
+            "command" => {
+                if words.len() != 2 {
+                    return Err(error("expected 'command <name> <program>', such as 'command migrate ./migrations/main.qiq'".to_string()));
+                }
+                let (command, program) = (words[0], words[1]);
+                let named = command.starts_with(|c: char| c.is_ascii_alphabetic())
+                    && command.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_:".contains(&b));
+                if !named {
+                    return Err(error(format!("invalid command name '{command}': use letters, digits, and - _ :, starting with a letter")));
+                }
+                if BUILT_IN_COMMANDS.contains(&command) {
+                    return Err(error(format!("a command can't be named '{command}': that's qiq's own 'qiq {command}'")));
+                }
+                if file.commands.iter().any(|(existing, _)| existing == command) {
+                    return Err(error(format!("command '{command}' is declared more than once")));
+                }
+                let local = program.starts_with("./") || program.starts_with("../");
+                if !local && !valid_module_path(program, true) {
+                    return Err(error(format!(
+                        "invalid program '{program}': give a file of this module, starting with ./ (./tools/migrate.qiq), or a module's program by its import path (github.com/you/tool/cmd/tool)"
+                    )));
+                }
+                file.commands.push((command.to_string(), program.to_string()));
+            }
+            _ => return Err(error(format!("unknown directive '{directive}': expected module, qiq, require, replace, or command"))),
         }
     }
     if block.is_some() {
@@ -276,6 +311,19 @@ pub fn parse(text: &str, name: &str) -> Result<ModFile, String> {
         }
     }
     Ok(file)
+}
+
+/// The `command` lines of a qiq.mod, as written back when qiq rewrites it.
+pub fn format_commands(commands: &[(String, String)]) -> String {
+    match commands.len() {
+        0 => String::new(),
+        1 => format!("\ncommand {} {}\n", commands[0].0, commands[0].1),
+        _ => {
+            let width = commands.iter().map(|(name, _)| name.len()).max().unwrap_or(0);
+            let lines: String = commands.iter().map(|(name, program)| format!("    {name:width$} {program}\n")).collect();
+            format!("\ncommand (\n{lines})\n")
+        }
+    }
 }
 
 /// The text of a new qiq.mod.
@@ -329,6 +377,13 @@ mod tests {
         assert!(file.indirect.is_empty());
         let file = parse("module app\nrequire (\n    x.com/a v1.0.0\n    x.com/b v1.0.0 // indirect\n)\n", "qiq.mod").unwrap();
         assert_eq!(file.indirect.iter().collect::<Vec<_>>(), vec!["x.com/b"]);
+        // Commands, on a line or in a block, and written back the same way.
+        let file = parse("module app\ncommand migrate ./migrations/main.qiq\ncommand (\n    wisp github.com/qiq-dev/wisp/cmd/wisp\n    db:seed ../tools/seed.qiq\n)\n", "qiq.mod").unwrap();
+        let commands: Vec<(&str, &str)> = file.commands.iter().map(|(name, program)| (name.as_str(), program.as_str())).collect();
+        assert_eq!(commands, vec![("migrate", "./migrations/main.qiq"), ("wisp", "github.com/qiq-dev/wisp/cmd/wisp"), ("db:seed", "../tools/seed.qiq")]);
+        assert_eq!(format_commands(&file.commands[..1]), "\ncommand migrate ./migrations/main.qiq\n");
+        let block = format_commands(&file.commands);
+        assert_eq!(parse(&format!("module app\n{block}"), "qiq.mod").unwrap().commands, file.commands);
 
         let errors = [
             ("qiq 0.1\n", "qiq.mod: missing 'module' line naming the module"),
@@ -341,6 +396,11 @@ mod tests {
             ("module app\nrequire (\nx.com/a v1.0.0\n", "qiq.mod: missing ')'"),
             ("module app\nqiq 99.0\n", "qiq.mod: the module needs qiq 99.0 or newer"),
             ("module app\nversion 1\n", "qiq.mod:2: unknown directive 'version'"),
+            ("module app\ncommand migrate\n", "qiq.mod:2: expected 'command <name> <program>'"),
+            ("module app\ncommand build ./b.qiq\n", "qiq.mod:2: a command can't be named 'build'"),
+            ("module app\ncommand 9x ./b.qiq\n", "qiq.mod:2: invalid command name '9x'"),
+            ("module app\ncommand a ./a.qiq\ncommand a ./b.qiq\n", "qiq.mod:3: command 'a' is declared more than once"),
+            ("module app\ncommand a tools/a.qiq\n", "qiq.mod:2: invalid program 'tools/a.qiq'"),
         ];
         for (text, expected) in errors {
             let error = parse(text, "qiq.mod").unwrap_err();
