@@ -21,16 +21,16 @@ class Task {
 }
 
 Task task = json_decode("{\"name\": \"t\", \"level\": \"High\", \"status\": \"archived\", \"priority\": 2, \"history\": [\"Low\", \"High\"]}");
-print(task->level->name, task->status->name, task->priority->name, task->history[1]->name);
-print(json_encode(task));
+println(task->level->name, task->status->name, task->priority->name, task->history[1]->name);
+println(json_encode(task));
 
 // Defaults for what's missing; an unknown case is an error that says where.
 Task defaulted = json_decode("{\"name\": \"d\"}");
-print(defaulted->level->name, defaulted->status->value, defaulted->priority->value);
+println(defaulted->level->name, defaulted->status->value, defaulted->priority->value);
 try {
     Task bad = json_decode("{\"level\": \"Medium\"}");
 } catch (JsonException e) {
-    print(e->getMessage());
+    println(e->getMessage());
 }
 Level[] levels = json_decode("[\"High\", \"Low\"]");
-print(levels[0] == Level::High, json_encode(levels));
+println(levels[0] == Level::High, json_encode(levels));

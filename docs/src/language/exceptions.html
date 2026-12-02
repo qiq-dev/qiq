@@ -13,13 +13,13 @@ function loadPort(string text): int {
 }
 
 try {
-    print(loadPort(""));
+    println(loadPort(""));
 } catch (ConfigException e) {
-    print("config error: " + e->getMessage());
+    println("config error: " + e->getMessage());
 } catch (Exception e) {
-    print("other error: " + e->getMessage());
+    println("other error: " + e->getMessage());
 } finally {
-    print("done");
+    println("done");
 }
 ```
 ```output
@@ -50,10 +50,10 @@ function attempt(): string {
     try {
         return "from try";
     } finally {
-        print("cleaning up");
+        println("cleaning up");
     }
 }
-print(attempt());
+println(attempt());
 ```
 ```output
 cleaning up
@@ -66,15 +66,15 @@ from try
 ```qiq
 int zero = 0;
 try {
-    print(10 / zero);
+    println(10 / zero);
 } catch (DivisionByZeroException e) {
-    print("caught:", e->getMessage());
+    println("caught:", e->getMessage());
 }
 map[string, int] ages = {"ada" => 36};
 try {
-    print(ages["bob"]);
+    println(ages["bob"]);
 } catch (RuntimeException e) {
-    print("caught a RuntimeException");
+    println("caught a RuntimeException");
 }
 ```
 ```output
@@ -103,7 +103,7 @@ class ApiException extends Exception {}
 try {
     throw new ApiException("not found", 404);
 } catch (ApiException e) {
-    print(e->getCode(), e->getMessage());
+    println(e->getCode(), e->getMessage());
 }
 ```
 ```output

@@ -431,10 +431,18 @@ QIQ_GUARDED(int64_t, qiq_stdlib___file_open, 0, (const char *path, const char *m
     return qiq_file_count++;
 }
 
+// Before reading standard input, writes what's waiting in standard output,
+// so a prompt printed without a newline (`print("Name: ")`) shows before the
+// program waits. glibc does this itself; musl doesn't.
+static void qiq_flush_before_reading(QiqOpenFile *file) {
+    if (file->stream == stdin) fflush(stdout);
+}
+
 // The next line without its line ending ("\n" or "\r\n"), or null at the end
 // of the file. A last line without a line ending is still returned.
 QIQ_GUARDED(char *, qiq_stdlib___file_read_line, NULL, (int64_t handle), (handle)) {
     QiqOpenFile *file = qiq_open_file(handle);
+    qiq_flush_before_reading(file);
     char *line = NULL;
     size_t capacity = 0;
     errno = 0;
@@ -466,6 +474,7 @@ QIQ_GUARDED(void *, qiq_stdlib___file_read, NULL, (int64_t handle, int64_t lengt
     if (length < 0) qiq_throwf(QIQ_INVALID_ARGUMENT_EXCEPTION, "read length must not be negative, found %lld", (long long)length);
     unsigned char *buffer = malloc(length > 0 ? (size_t)length : 1);
     if (buffer == NULL) qiq_fatal("out of memory");
+    qiq_flush_before_reading(file);
     size_t read = fread(buffer, 1, (size_t)length, file->stream);
     if (read < (size_t)length && ferror(file->stream)) {
         int error = errno;

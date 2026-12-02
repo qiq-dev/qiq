@@ -24,8 +24,8 @@ class MathUtil {
     }
 }
 
-print(MathUtil::clamp(150), MathUtil::clamp(-5, high: 10), MathUtil::percent(3, 4));
-print(MathUtil::reveal());
+println(MathUtil::clamp(150), MathUtil::clamp(-5, high: 10), MathUtil::percent(3, 4));
+println(MathUtil::reveal());
 
 // Static factory methods: a common use, here with a private constructor.
 class Temperature {
@@ -61,7 +61,7 @@ class Temperature {
 }
 
 Temperature boiling = Temperature::fromFahrenheit(212.0);
-print(boiling->celsius(), Temperature::fromCelsius(10.0)->describe());
+println(boiling->celsius(), Temperature::fromCelsius(10.0)->describe());
 
 // Static methods are inherited.
 class Base {
@@ -70,12 +70,12 @@ class Base {
     }
 }
 class Child extends Base {}
-print(Child::greet("ada"));
+println(Child::greet("ada"));
 
 // A static call can be a statement on its own.
 class Log {
     static function write(string message): void {
-        print("log: " + message);
+        println("log: " + message);
     }
 }
 Log::write("started");
@@ -91,7 +91,7 @@ class Parse {
     }
 }
 try {
-    print(Parse::port("8080"), Parse::port("70000"));
+    println(Parse::port("8080"), Parse::port("70000"));
 } catch (InvalidArgumentException e) {
-    print(e->getMessage());
+    println(e->getMessage());
 }

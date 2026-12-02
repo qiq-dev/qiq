@@ -12,45 +12,45 @@ function describe(int status): string {
     }
 }
 foreach ([200, 204, 302, 404, 500] as status) {
-    print(status, describe(status));
+    println(status, describe(status));
 }
 
 // Strings and chars compare by content.
 string command = "stop";
 switch (command) {
     case "start":
-        print("starting");
+        println("starting");
     case "stop", "halt":
-        print("stopping");
+        println("stopping");
 }
 switch ('é') {
     case 'a':
-        print("a");
+        println("a");
     default:
-        print("not a");
+        println("not a");
 }
 
 // Bytes: int literals become bytes.
 byte[] data = [137, 80];
 switch (data[0]) {
     case 137:
-        print("PNG");
+        println("PNG");
     case 255:
-        print("JPEG");
+        println("JPEG");
 }
 
 // No match and no default: nothing runs.
 switch (7) {
     case 1:
-        print("unreachable");
+        println("unreachable");
 }
 
 // default can appear anywhere; it runs only when no case matches.
 switch (3) {
     default:
-        print("default");
+        println("default");
     case 3:
-        print("three");
+        println("three");
 }
 
 // break leaves the switch early; continue goes to the enclosing loop.
@@ -60,11 +60,11 @@ foreach ([1, 2, 3, 4] as n) {
             if (n == 4) {
                 break;
             }
-            print(n, "is even");
+            println(n, "is even");
         case 1:
             continue;
     }
-    print("after switch for", n);
+    println("after switch for", n);
 }
 
 // break inside a switch leaves only the switch, so a loop needs its own exit.
@@ -75,7 +75,7 @@ while (true) {
         case 2:
             break;
         default:
-            print("i is", i);
+            println("i is", i);
     }
     if (i >= 3) {
         break;
@@ -88,7 +88,7 @@ switch (1) {
         try {
             break;
         } finally {
-            print("finally ran");
+            println("finally ran");
         }
 }
 
@@ -96,9 +96,9 @@ switch (1) {
 int limit = 10;
 switch (limit) {
     case limit - 1:
-        print("one less");
+        println("one less");
     case limit:
-        print("matches limit");
+        println("matches limit");
 }
 
 // Nested switches.
@@ -106,6 +106,6 @@ switch ("a") {
     case "a":
         switch (2) {
             case 2:
-                print("nested");
+                println("nested");
         }
 }

@@ -9,7 +9,7 @@ int[] numbers = [1, 2, 3];          // literal
 int[] zeroes = new int[3];           // three elements, all 0
 string[] lines = explode("\n", "a\nb");   // any expression of the right type
 int[] empty;                         // an empty array, ready to grow
-print(numbers, zeroes, lines, empty);
+println(numbers, zeroes, lines, empty);
 ```
 ```output
 [1, 2, 3] [0, 0, 0] ["a", "b"] []
@@ -27,11 +27,11 @@ print(numbers, zeroes, lines, empty);
 ```qiq
 string[] names = ["Ada", "Lin"];
 names[0] = "Grace";
-print(names[0], names);
+println(names[0], names);
 try {
-    print(names[5]);
+    println(names[5]);
 } catch (OutOfRangeException e) {
-    print(e->getMessage());
+    println(e->getMessage());
 }
 ```
 ```output
@@ -49,7 +49,7 @@ int[] squares = [];
 foreach (range(1, 3) as n) {
     squares[] = n * n;
 }
-print(squares);
+println(squares);
 ```
 ```output
 [1, 4, 9]
@@ -61,12 +61,12 @@ print(squares);
 string[] queue = ["b"];
 array_push(queue, "c", "d");       // add to the end
 array_unshift(queue, "a");         // add to the front
-print(queue);
+println(queue);
 string first = array_shift(queue); // remove from the front: the rest move down
 string last = array_pop(queue);    // remove from the end
-print(first, last, queue, queue[0]);
+println(first, last, queue, queue[0]);
 string[] removed = array_splice(queue, 0, 1, ["x", "y"]);
-print(removed, queue);
+println(removed, queue);
 ```
 ```output
 ["a", "b", "c", "d"]
@@ -99,7 +99,7 @@ function squares(int count): int[] {
     }
     return values;
 }
-print(squares(5));
+println(squares(5));
 ```
 ```output
 [0, 1, 4, 9, 16]
@@ -114,7 +114,7 @@ int total = 0;
 foreach (scores as score) {
     total += score;
 }
-print(len(scores), total / len(scores));
+println(len(scores), total / len(scores));
 ```
 ```output
 3 82
@@ -126,14 +126,14 @@ print(len(scores), total / len(scores));
 
 ```qiq
 int[][] grid = [[1, 2, 3], [4, 5], [6]];
-print(grid[1][0]);
+println(grid[1][0]);
 grid[2] = [7, 8, 9];
-print(grid);
+println(grid);
 
 int[][] matrix = new int[][2];   // two rows, null until assigned
 matrix[0] = [1, 0];
 matrix[1] = [0, 1];
-print(matrix);
+println(matrix);
 ```
 ```output
 4

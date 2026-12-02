@@ -1,6 +1,6 @@
 // Functions
 function greet(string name, string greeting = "Hello", int times = 1): void {
-    print(str_repeat(greeting + ", " + name + "! ", times));
+    println(str_repeat(greeting + ", " + name + "! ", times));
 }
 
 greet("Ada");
@@ -10,7 +10,7 @@ greet("Ada", "Hi", 3);
 function scale(double value, double factor = -1.5): double {
     return value * factor;
 }
-print(scale(2.0));
+println(scale(2.0));
 
 // Methods, constructors, and parent::__construct(...)
 class Logger {
@@ -21,7 +21,7 @@ class Logger {
     }
 
     function log(string message, string level = "info"): void {
-        print(this->prefix + " " + level + ": " + message);
+        println(this->prefix + " " + level + ": " + message);
     }
 }
 
@@ -64,8 +64,8 @@ class RawPage implements Template {
 }
 
 function show(Template view): void {
-    print(view->render("<p>"));          // each class's own default
-    print(view->render("<p>", true));    // explicit argument
+    println(view->render("<p>"));          // each class's own default
+    println(view->render("<p>", true));    // explicit argument
 }
 
 show(new Page());
@@ -76,7 +76,7 @@ abstract class Shape {
     abstract function describe(string unit = "cm"): string;
 
     function summary(): void {
-        print(this->describe());
+        println(this->describe());
     }
 }
 
@@ -88,11 +88,11 @@ class Square extends Shape {
 
 Square square = new Square();
 square->summary();
-print(square->describe("in"));
+println(square->describe("in"));
 
 // Standard library functions with optional parameters
-print(substr("héllo wörld", 6));
-print(substr("héllo wörld", -5));
-print(strpos("ab-ab", "ab", 1));
-print(trim("  padded  "));
-print(trim("--==héllo==--", "-="));
+println(substr("héllo wörld", 6));
+println(substr("héllo wörld", -5));
+println(strpos("ab-ab", "ab", 1));
+println(trim("  padded  "));
+println(trim("--==héllo==--", "-="));

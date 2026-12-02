@@ -22,36 +22,36 @@ map[string, string] words = {
 };
 words["new"] = "entry";
 words["hello"] = "updated";
-print(words["hello"]);
-print(words["new"]);
-print(words["key17"]);
+println(words["hello"]);
+println(words["new"]);
+println(words["key17"]);
 
 map[int, string] empty;
 empty[5] = "inserted into an empty map";
-print(empty[5]);
+println(empty[5]);
 
 map[int, double] decimals = {1 => 2.5};
-print(decimals[1]);
+println(decimals[1]);
 
 map[double, bool] flags = {1.5 => true};
-print(flags[1.5]);
+println(flags[1.5]);
 
 map[bool, char] symbols = {false => 'Ω'};
-print(symbols[false]);
+println(symbols[false]);
 
 map[char, int] counts = {'é' => 7};
-print(counts['é']);
+println(counts['é']);
 
 int[] numbers = [3, 4];
 map[string, int[]] arrays = {"numbers" => numbers};
-print(arrays["numbers"][1]);
+println(arrays["numbers"][1]);
 
 map[string, int] inner = {"answer" => 42};
 map[string, map[string, int]] nested = {"inner" => inner};
-print(nested["inner"]["answer"]);
+println(nested["inner"]["answer"]);
 
 function find(map[string, string] values): string {
     return values["new"];
 }
 string fromFunction = find(words);
-print(fromFunction);
+println(fromFunction);

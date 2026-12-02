@@ -9,42 +9,42 @@ function total(int[] values): int {
     foreach (values as value) { sum = sum + value; }
     return sum;
 }
-print(total([10, 20, 30]));
-print(total(numbers));
+println(total([10, 20, 30]));
+println(total(numbers));
 
 function defaults(): map[string, string] {
     return {"theme" => "dark", "lang" => "en"};
 }
 map[string, string] settings = defaults();
-print(settings["theme"]);
+println(settings["theme"]);
 
 // Without a declared type, the type comes from the contents.
 words = ["x", "y"];
-print(implode("+", words));
+println(implode("+", words));
 scores = {"ada" => 1.5};
-print(scores["ada"]);
-foreach ([3, 1, 2] as value) { print(value); }
+println(scores["ada"]);
+foreach ([3, 1, 2] as value) { println(value); }
 
 // Empty literals take their type from where they're used.
 numbers = [];
-print(total(numbers));
-print(total([]));
+println(total(numbers));
+println(total([]));
 ages = {};
 function empty(): string[] {
     return [];
 }
-print(implode(",", empty()) == "");
+println(implode(",", empty()) == "");
 
 // Nested: map values can be arrays or maps.
 map[string, int[]] groups = {"small" => [1, 2], "none" => []};
 int[] small = groups["small"];
-print(small[1]);
+println(small[1]);
 groups["big"] = [7, 8, 9];
 int[] big = groups["big"];
-print(big[2]);
+println(big[2]);
 map[string, map[string, int]] nested = {"a" => {"b" => 42}};
 map[string, int] inner = nested["a"];
-print(inner["b"]);
+println(inner["b"]);
 
 // Properties
 class Bag {
@@ -53,4 +53,4 @@ class Bag {
 Bag bag = new Bag();
 bag->items = ["pen", "cup"];
 string[] items = bag->items;
-print(items[1]);
+println(items[1]);

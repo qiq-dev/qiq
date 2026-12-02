@@ -43,46 +43,46 @@ db->executeScript("create table users (id integer primary key, name text, age in
 
 User ada = new User(0, "Ada", 36, true);
 db->insertAs("users", ada);
-print("ada's id:", ada->id);
+println("ada's id:", ada->id);
 User grace = new User(0, "Grace");
 db->insertAs("users", grace);
-print("grace's id:", grace->id);
+println("grace's id:", grace->id);
 User given = new User(10, "Linus");
 db->insertAs("users", given);
-print("given id kept:", given->id);
+println("given id kept:", given->id);
 foreach (db->query("select * from users order by id") as row) {
-    print(row->getInt("id"), row->getString("name"), row->getIntOrNull("age"), row->getBool("admin"));
+    println(row->getInt("id"), row->getString("name"), row->getIntOrNull("age"), row->getBool("admin"));
 }
 
 grace->age = 85;
 grace->name = "Grace Hopper";
-print("updated:", db->updateAs("users", grace));
+println("updated:", db->updateAs("users", grace));
 User again = db->queryOneAs("select * from users where id = ?", grace->id);
-print(again->name, again->age);
-print("by name:", db->updateAs("users", again, key: "name"));
-print("missing row:", db->updateAs("users", new User(99, "Nobody")));
+println(again->name, again->age);
+println("by name:", db->updateAs("users", again, key: "name"));
+println("missing row:", db->updateAs("users", new User(99, "Nobody")));
 
 Note note = new Note();
 note->text = "hello";
 note->data = string_to_bytes("abc");
 db->insertAs("notes", note);
-print("note id:", note->id);
+println("note id:", note->id);
 Row n = db->queryOne("select * from notes");
-print(n->getString("text"), n->getString("at"), bytes_to_string(n->getBytes("data")));
+println(n->getString("text"), n->getString("at"), bytes_to_string(n->getBytes("data")));
 
 Fixed f = new Fixed(0, "zero");
 db->insertAs("fixed", f);
-print("readonly key inserted as given:", db->queryOne("select id from fixed")->getInt("id"), f->id);
+println("readonly key inserted as given:", db->queryOne("select id from fixed")->getInt("id"), f->id);
 
 try {
     string key = "nope";
     db->updateAs("users", ada, key: key);
 } catch (InvalidArgumentException e) {
-    print(e->getMessage());
+    println(e->getMessage());
 }
 
 Repository<User> users = new Repository<User>(db, "users");
 User bob = new User(0, "Bob", 40);
 users->insert(bob);
 bob->age = 41;
-print("repository:", bob->id, users->update(bob), users->find(bob->id)->age);
+println("repository:", bob->id, users->update(bob), users->find(bob->id)->age);

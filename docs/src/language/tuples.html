@@ -18,7 +18,7 @@ function minMax(int[] values): (int, int) {
 }
 
 (int lo, int hi) = minMax([3, 9, 1]);
-print(f"{lo}..{hi}");
+println(f"{lo}..{hi}");
 ```
 ```output
 1..9
@@ -29,7 +29,7 @@ print(f"{lo}..{hi}");
 
 ```qiq
 (string, int) person = ("Ada", 36);
-print(person[0], person[1] + 1, person);
+println(person[0], person[1] + 1, person);
 ```
 ```output
 Ada 37 ("Ada", 36)
@@ -52,12 +52,12 @@ function parse(string text): (int, string) {
 
 (int value, string status) = parse("42");
 (value, _) = parse("7");
-print(value, status);
+println(value, status);
 
 int a = 1;
 int b = 2;
 (a, b) = (b, a);
-print(a, b);
+println(a, b);
 ```
 ```output
 7 ok
@@ -71,7 +71,7 @@ print(a, b);
 ```qiq
 (string, int)[] people = [("Ada", 36), ("Lin", 29)];
 foreach (people as (string name, int age)) {
-    print(name, age);
+    println(name, age);
 }
 ```
 ```output
@@ -95,7 +95,7 @@ function swap<A, B>((A, B) pair): (B, A) {
     return (pair[1], pair[0]);
 }
 
-print(swap((1, "one")), swap((true, 2.5)));
+println(swap((1, "one")), swap((true, 2.5)));
 ```
 ```output
 ("one", 1) (2.5, true)

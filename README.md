@@ -17,7 +17,7 @@ class Greeter {
 
 Greeter greeter = new Greeter();
 foreach (["Ada", "Linus"] as name) {
-    print(greeter->greet(name));
+    println(greeter->greet(name));
 }
 ```
 

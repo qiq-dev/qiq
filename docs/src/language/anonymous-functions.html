@@ -6,11 +6,11 @@
 function(int, int): int add = function(int a, int b): int {
     return a + b;
 };
-print(add(2, 3));
+println(add(2, 3));
 
 // The short form for a single expression; its return type is inferred.
 twice = fn(int x) => x * 2;
-print(twice(21));
+println(twice(21));
 ```
 ```output
 5
@@ -28,13 +28,13 @@ function applyAll(int[] values, function(int): int f): int[] {
     }
     return results;
 }
-print(applyAll([1, 2, 3], fn(int v) => v * v));
+println(applyAll([1, 2, 3], fn(int v) => v * v));
 
 map[string, function(int, int): int] operations = {
     "add" => fn(int a, int b) => a + b,
     "multiply" => fn(int a, int b) => a * b
 };
-print(operations["multiply"](6, 7));
+println(operations["multiply"](6, 7));
 ```
 ```output
 [1, 4, 9]
@@ -57,7 +57,7 @@ function(): void increment = function(): void {
 };
 increment();
 increment();
-print(count);
+println(count);
 ```
 ```output
 2
@@ -75,7 +75,7 @@ function makeCounter(int start): function(): int {
 }
 function(): int a = makeCounter(10);
 function(): int b = makeCounter(100);
-print(a(), a(), b(), a());
+println(a(), a(), b(), a());
 ```
 ```output
 11 12 101 13
@@ -94,7 +94,7 @@ foreach (["Ada", "Lin"] as name) {
     array_push(greeters, fn() => "hello " + name);
 }
 foreach (greeters as greet) {
-    print(greet());
+    println(greet());
 }
 
 function(int): int factorial = null;
@@ -104,7 +104,7 @@ factorial = function(int n): int {
     }
     return n * factorial(n - 1);
 };
-print(factorial(10));
+println(factorial(10));
 ```
 ```output
 hello Ada
@@ -136,9 +136,9 @@ function cheapest(Product[] products, function(Product): double priceOf): string
 }
 
 Product[] products = [new Product("Tea", 3.5), new Product("Cake", 2.25)];
-print(cheapest(products, fn(p) => p->price));          // p is a Product
+println(cheapest(products, fn(p) => p->price));          // p is a Product
 function(int, int): int add = fn(a, b) => a + b;       // a and b are ints
-print(add(2, 3));
+println(add(2, 3));
 ```
 ```output
 Cake

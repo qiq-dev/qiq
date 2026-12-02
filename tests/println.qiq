@@ -1,4 +1,5 @@
-// println: the same as print, except that each value goes on its own line.
+// print writes its values separated by spaces and leaves the line open;
+// println does the same and then ends the line.
 class Point {
     function __construct(public int x, public int y) {}
     function __toString(): string {
@@ -10,20 +11,27 @@ class Plain {}
 string missing = null;
 Point origin = new Point(0, 0);
 
-// No values, and one: exactly as print.
+// No values: println writes an empty line, print nothing at all.
+println();
 print();
 println();
-print("one");
-println("one");
-print(missing);
-println(missing);
-print(2.50, true, 'c');
-println(2.50);
-println(true);
-println('c');
 
-// Several: one per line.
+// One scalar at a time, continuing the same line.
+print("one");
+print(" ");
+print(missing);
+print(' ', 2.50, true, 'c', 7, to_byte(7));
+println();
+
+// Several values, of every kind, then the newline.
 print("Ada", 36, 2.5, false, missing, null);
-println("Ada", 36, 2.5, false, missing, null);
+println(" end");
 println([1, 2, 3], {"a" => [true]}, origin, new Plain(), to_byte(7));
+print([1], {"a" => 1}, origin);
+print(new Plain());
+println();
 println(f"{origin} and {missing}", "done");
+// A text with its own newline.
+print("line\n");
+print("last");
+println();

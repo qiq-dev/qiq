@@ -19,7 +19,7 @@ function size(int n): string {
 }
 
 function loud(string s): string {
-    print("evaluated " + s);
+    println("evaluated " + s);
     return s;
 }
 
@@ -29,36 +29,36 @@ function fail(): string {
 
 function run(): void {
     int x = 5;
-    print(x > 3 ? "big" : "small");
-    print(x % 2 == 0 ? x / 2 : x * 3 + 1);
-    print(plural(1, "apple"), plural(3, "apple"));
-    print(size(0), size(4), size(40));
+    println(x > 3 ? "big" : "small");
+    println(x % 2 == 0 ? x / 2 : x * 3 + 1);
+    println(plural(1, "apple"), plural(3, "apple"));
+    println(size(0), size(4), size(40));
 
     // Only the branch chosen runs.
-    print(x > 0 ? loud("yes") : loud("no"));
-    print(x < 0 ? fail() : "safe");
+    println(x > 0 ? loud("yes") : loud("no"));
+    println(x < 0 ? fail() : "safe");
 
     // null, [], and {} take the other branch's type.
     string missing = x > 10 ? "found" : null;
-    print(missing ?? "not found");
+    println(missing ?? "not found");
     int[] evens = x > 10 ? [x] : [];
-    print(len(evens));
+    println(len(evens));
     map[string, int] counts = x > 1 ? {"x" => x} : {};
-    print(counts);
+    println(counts);
 
     // Objects of related classes give the class they share.
     Animal pet = x > 1 ? new Dog() : new Cat();
-    print(pet->name());
+    println(pet->name());
 
     // Inside expressions, conditions, and f-strings.
-    print("a" + (x > 1 ? "b" : "c") + "d");
+    println("a" + (x > 1 ? "b" : "c") + "d");
     if (x > 1 ? x < 10 : false) {
-        print("between");
+        println("between");
     }
     double price = 2.5;
-    print(f"{x > 1 ? price * 2.0 : price:.2f}");
+    println(f"{x > 1 ? price * 2.0 : price:.2f}");
     function(int): int step = x > 1 ? fn(int v) => v + 1 : fn(int v) => v - 1;
-    print(step(10));
+    println(step(10));
 }
 
 run();

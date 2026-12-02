@@ -16,9 +16,9 @@ function setting(string text): int {
 try {
     setting("x");
 } catch (InvalidArgumentException e) {
-    print(e->getMessage());
+    println(e->getMessage());
     foreach (e->getTrace() as frame) {
-        print(frame);
+        println(frame);
     }
 }
 
@@ -42,9 +42,9 @@ function retry(): int {
 try {
     retry();
 } catch (RuntimeException e) {
-    print(len(e->getTrace()), e->getTrace()[3]);
+    println(len(e->getTrace()), e->getTrace()[3]);
 }
 
 function(string): int parse = fn(string text) => setting(text);
-print("about to fail");
-print(parse("y"));
+println("about to fail");
+println(parse("y"));

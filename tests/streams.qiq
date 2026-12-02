@@ -20,7 +20,7 @@ try {
     while (line != null) {
         number = number + 1;
         if (str_starts_with(line, "ERROR")) {
-            print(number, line);
+            println(number, line);
         }
         line = log->readLine();
     }
@@ -36,12 +36,12 @@ while (!again->eof()) {
     count = count + 1;
 }
 again->close();
-print("lines:", count);
+println("lines:", count);
 
 File appended = File::open(path, "a");
 appended->write("\nINFO appended");
 appended->close();
-print("after append:", len(file(path)));
+println("after append:", len(file(path)));
 
 // Bytes in fixed-size chunks; read returns an empty array at the end.
 string binary = "tests/streams_output.bin";
@@ -53,27 +53,27 @@ writer->close();
 File reader = File::open(binary);
 byte[] chunk = reader->read(4);
 while (len(chunk) > 0) {
-    print(chunk);
+    println(chunk);
     chunk = reader->read(4);
 }
-print("at end:", reader->eof());
+println("at end:", reader->eof());
 reader->close();
 
 // Errors.
 try {
     appended->write("too late");
 } catch (IOException e) {
-    print(e->getMessage());
+    println(e->getMessage());
 }
 try {
     File missing = File::open("tests/no-such-file.txt");
 } catch (FileNotFoundException e) {
-    print(e->getMessage());
+    println(e->getMessage());
 }
 try {
     File bad = File::open(path, "rw");
 } catch (InvalidArgumentException e) {
-    print(e->getMessage());
+    println(e->getMessage());
 }
 
 File::stdout()->write("written with File::stdout()\n");

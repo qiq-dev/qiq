@@ -105,4 +105,4 @@ while (round < 1000) {
     total = total + work(round) + attempt(fn(int n) => fail("round " + to_string(n)), round);
     round = round + 1;
 }
-print(total);
+println(total);

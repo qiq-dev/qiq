@@ -22,7 +22,7 @@ class Stack<T> {
 Stack<string> names = new Stack<string>();
 names->push("Ada");
 names->push("Lin");
-print(names->pop(), names->size(), names);
+println(names->pop(), names->size(), names);
 ```
 ```output
 Lin 1 Stack<string>
@@ -55,7 +55,7 @@ class Pair<A, B> {
 }
 
 Pair<int, string> pair = new Pair(1, "one");
-print(pair->swap()->first, pair->swap());
+println(pair->swap()->first, pair->swap());
 ```
 ```output
 one Pair<string, int>
@@ -77,9 +77,9 @@ function transform<T, U>(T[] values, function(T): U change): U[] {
     return result;
 }
 
-print(firstOr([3, 4], 0), firstOr([], "none"));
-print(transform([1, 2, 3], fn(n) => n * 10));
-print(transform(["a", "bb"], fn(string s) => len(s)));
+println(firstOr([3, 4], 0), firstOr([], "none"));
+println(transform([1, 2, 3], fn(n) => n * 10));
+println(transform(["a", "bb"], fn(string s) => len(s)));
 ```
 ```output
 3 none
@@ -108,8 +108,8 @@ class Repeat {
     }
 }
 
-print(len(emptyOf<string>()));
-print(Repeat::times<char>('x', 3));
+println(len(emptyOf<string>()));
+println(Repeat::times<char>('x', 3));
 ```
 ```output
 0
@@ -137,7 +137,7 @@ class Box<T> {
 
 Box<int> number = new Box(21);
 Box<string> label = number->convert(fn(n) => f"#{n * 2}");
-print(label->value, label);
+println(label->value, label);
 ```
 ```output
 #42 Box<string>
@@ -178,7 +178,7 @@ function labels(Collection<int> numbers): string[] {
     return numbers->map(fn(n) => f"#{n}")->toArray();
 }
 
-print(labels(new ArrayList<int>([1, 2, 3])), labels(new ReversedList<int>([4, 5])));
+println(labels(new ArrayList<int>([1, 2, 3])), labels(new ReversedList<int>([4, 5])));
 ```
 ```output
 ["#1", "#2", "#3"] ["#4", "#5"]
@@ -212,7 +212,7 @@ class UserRepository extends Repository<string> {
 
 Repository<string> users = new UserRepository();
 users->save(1, "Ada");
-print(users->name(), users->count());
+println(users->name(), users->count());
 ```
 ```output
 users 1
@@ -241,7 +241,7 @@ class MemoryRepository<T> implements Repository<T> {
 
 Repository<string> names = new MemoryRepository();
 names->save("Ada");
-print(names->find(1), names);
+println(names->find(1), names);
 ```
 ```output
 Ada MemoryRepository<string>
@@ -279,7 +279,7 @@ function longest<T: HasLength>(T[] items): T {
     return best;
 }
 
-print(longest([new Word("hi"), new Word("hello")])->text);
+println(longest([new Word("hi"), new Word("hello")])->text);
 ```
 ```output
 hello
@@ -315,7 +315,7 @@ function largest<T: Comparable<T>>(T[] items): T {
     return best;
 }
 
-print(largest([new Money(5), new Money(12), new Money(7)])->cents);
+println(largest([new Money(5), new Money(12), new Money(7)])->cents);
 ```
 ```output
 12
@@ -337,8 +337,8 @@ function groupBy<T, K: key>(T[] items, function(T): K keyOf): map[K, T[]] {
     return groups;
 }
 
-print(groupBy(["tea", "jam", "cake"], fn(w) => len(w)));
-print(groupBy([1, 2, 3, 4], fn(n) => n % 2 == 0));
+println(groupBy(["tea", "jam", "cake"], fn(w) => len(w)));
+println(groupBy([1, 2, 3, 4], fn(n) => n % 2 == 0));
 ```
 ```output
 {3 => ["tea", "jam"], 4 => ["cake"]}
@@ -388,8 +388,8 @@ db->execute("create table users (id integer primary key, name text)");
 Repository<User> users = new Repository<User>(db, "users");
 users->save(new User(0, "Ada"));
 users->save(new User(0, "Grace"));
-print(users->find(2)->name, len(users->all()));
-print(decode<User>("[{\"id\": 3, \"name\": \"Linus\"}]")[0]->name);
+println(users->find(2)->name, len(users->all()));
+println(decode<User>("[{\"id\": 3, \"name\": \"Linus\"}]")[0]->name);
 ```
 ```output
 Grace 2

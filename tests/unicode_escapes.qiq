@@ -1,6 +1,6 @@
 // \u{...}: a Unicode character by its code in hex, in strings, f-strings,
 // and chars.
-print("caf\u{e9}", "\u{1F600}", '\u{263A}', f"x\u{41}{1 + 1}");
-print(len("\u{feff}"), string_to_bytes("\u{e9}"), "\u{48}\u{49}" == "HI");
+println("caf\u{e9}", "\u{1F600}", '\u{263A}', f"x\u{41}{1 + 1}");
+println(len("\u{feff}"), string_to_bytes("\u{e9}"), "\u{48}\u{49}" == "HI");
 // \' works in strings too, as in chars.
-print("it\'s", '\'');
+println("it\'s", '\'');

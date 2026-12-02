@@ -29,10 +29,10 @@ foreach (requests as request) {
     array_push(bodies, request->await());
 }
 int took = (hrtime() - start) / 1000000;
-print(bodies);
-print("ten 0.2-second requests at once took under a second:", took < 1000);
-print("a failing handler's status:", failing->await());
+println(bodies);
+println("ten 0.2-second requests at once took under a second:", took < 1000);
+println("a failing handler's status:", failing->await());
 
 exec(["kill", "-TERM", to_string(getpid())]);
 server->join();
-print("the server stopped");
+println("the server stopped");

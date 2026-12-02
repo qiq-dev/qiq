@@ -32,43 +32,43 @@ class Fibonacci implements Iterable<int> {
     function iterator(): Iterator<int> { return new FibIterator(); }
 }
 
-foreach (new Countdown(3) as n) { print(n); }
+foreach (new Countdown(3) as n) { println(n); }
 Bag<string> bag = new Bag();
 bag->add("a")->add("b")->add("c");
-foreach (bag as i => word) { print(i, word); }
+foreach (bag as i => word) { println(i, word); }
 foreach (bag as word) {
     if (word == "b") { continue; }
-    print(word);
+    println(word);
 }
 foreach (new Fibonacci() as value) {
     if (value > 20) { break; }
-    print(value);
+    println(value);
 }
 Iterable<string> seen = bag;
-foreach (seen as w) { print(w + "!"); }
+foreach (seen as w) { println(w + "!"); }
 function total(Iterable<int> values): int {
     int sum = 0;
     foreach (values as v) { sum += v; }
     return sum;
 }
-print(total(new Bag<int>()->add(4)->add(5)));
+println(total(new Bag<int>()->add(4)->add(5)));
 function firstOver(Iterable<int> values, int limit): int {
     foreach (values as v) {
         if (v > limit) { return v; }
     }
     return -1;
 }
-print(firstOver(new Fibonacci(), 50));
+println(firstOver(new Fibonacci(), 50));
 
 // Standard library types that read a piece at a time are iterators too.
 file_put_contents("tests/iterators_output.txt", "one\ntwo\n");
 foreach (File::open("tests/iterators_output.txt") as i => line) {
-    print(i, line);
+    println(i, line);
 }
 file_put_contents("tests/iterators_output.txt", "name,age\nAda,36\n");
 CsvReader reader = CsvReader::open("tests/iterators_output.txt");
 foreach (reader as record) {
-    print(record, reader->line());
+    println(record, reader->line());
 }
 Database db = Database::open("sqlite::memory:");
 db->execute("create table t (n integer)");
@@ -77,4 +77,4 @@ int rows = 0;
 foreach (db->cursor("select n from t") as row) {
     rows += row->getInt("n");
 }
-print(rows);
+println(rows);

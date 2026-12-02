@@ -6,10 +6,10 @@ char greeting = echo('é');
 char symbol = '界';
 char quote = '\'';
 
-print(greeting);
-print(symbol);
-print(quote);
+println(greeting);
+println(symbol);
+println(quote);
 
 if (greeting < symbol) {
-    print("greeting sorts first");
+    println("greeting sorts first");
 }

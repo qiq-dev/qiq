@@ -20,7 +20,7 @@ class MathUtil {
         return self::clamp(part * 100 / whole);
     }
 }
-print(MathUtil::clamp(150), MathUtil::percent(3, 4));
+println(MathUtil::clamp(150), MathUtil::percent(3, 4));
 ```
 ```output
 100 75
@@ -50,7 +50,7 @@ class Temperature {
         return this->celsius;
     }
 }
-print(Temperature::fromFahrenheit(212.0)->celsius());
+println(Temperature::fromFahrenheit(212.0)->celsius());
 ```
 ```output
 100
@@ -71,9 +71,9 @@ class Counter {
 }
 int first = Counter::increment();
 int second = Counter::increment();
-print(Counter::label, second);
+println(Counter::label, second);
 Counter::label = "visits";
-print(Counter::label);
+println(Counter::label);
 ```
 ```output
 hits 2
@@ -114,9 +114,9 @@ class User extends Model {
     }
 }
 
-print(Model::tableName(), User::tableName());
+println(Model::tableName(), User::tableName());
 User user = User::create();
-print(user->greet(), user->describe());
+println(user->greet(), user->describe());
 ```
 ```output
 models users

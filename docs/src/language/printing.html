@@ -1,27 +1,30 @@
 <!-- title: Printing -->
 <h1>Printing</h1>
-<p><code>print(...)</code> writes its arguments on one line, separated by single spaces, followed by a newline. With no arguments it prints an empty line. See also the <a href="function.print.html">print</a> reference page.</p>
+<p><code>println(...)</code> writes its arguments on one line, separated by single spaces, followed by a newline. With no arguments it prints an empty line. <code>print(...)</code> is the same without the newline, so the next output continues the line. See also the <a href="function.println.html">println</a> and <a href="function.print.html">print</a> reference pages.</p>
 
 ```qiq
-print("age:", 36);
-print();
-print(1.5, 2.0, 1e20, true, false);
+println("age:", 36);
+println();
+println(1.5, 2.0, 1e20, true, false);
+print("one");
+print(" two", 3);
+println();
 ```
 ```output
 age: 36
 
 1.5 2 1e+20 true false
+one two 3
 ```
 
-<p><code>println(...)</code> is the same, except that it writes each argument on its own line. With one argument or none, it's the same as <code>print</code>.</p>
+<p>A prompt can stay on the line the user types on: what was printed is written out before the program reads standard input.</p>
 
 ```qiq
-println("age:", 36, [1, 2]);
-```
-```output
-age:
-36
-[1, 2]
+import File from "std/file";
+
+print("Name: ");
+string name = File::stdin()->readLine() ?? "";
+println(f"Hello, {name}!");
 ```
 
 <h2>Scalars</h2>
@@ -40,12 +43,12 @@ age:
 class Shape {}
 class Square extends Shape {}
 
-print([1, 2, 3]);
-print(["a", "b,c", "say \"hi\""]);
-print([[1, 2], [3]], [true, false]);
-print({"ada" => 36});
+println([1, 2, 3]);
+println(["a", "b,c", "say \"hi\""]);
+println([[1, 2], [3]], [true, false]);
+println({"ada" => 36});
 Shape shape = new Square();
-print(shape);
+println(shape);
 ```
 ```output
 [1, 2, 3]

@@ -12,10 +12,10 @@ class Plain {}
 Money price = new Money(1250);
 Money tip = new Tip(300);
 Labelled labelled = new Money(5);
-print(price);
-print(price, tip, labelled);
-print("price: " + price, tip + " (thanks)", 'x' + price);
-print(to_string(price), to_string(tip), sprintf("[%s] [%10s]", price, tip));
-print(new Plain(), [price]);
+println(price);
+println(price, tip, labelled);
+println("price: " + price, tip + " (thanks)", 'x' + price);
+println(to_string(price), to_string(tip), sprintf("[%s] [%10s]", price, tip));
+println(new Plain(), [price]);
 string line = "total " + price + " plus " + tip;
-print(line, len(line));
+println(line, len(line));

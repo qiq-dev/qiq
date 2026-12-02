@@ -2,7 +2,7 @@
 int[] numbers = [1];
 numbers[] = 2;
 numbers[] = numbers[0] + numbers[1];
-print(numbers);
+println(numbers);
 
 // Through elements and properties too: arrays are references.
 int[][] grid = [[], [1]];
@@ -17,11 +17,11 @@ class Bag {
 Bag bag = new Bag();
 bag->put("a");
 bag->put("b");
-print(grid, bag->items);
+println(grid, bag->items);
 
 // Building an array in a loop.
 string[] squares = [];
 foreach (range(1, 4) as n) {
     squares[] = f"{n * n}";
 }
-print(squares);
+println(squares);

@@ -18,7 +18,7 @@ foreach (["https://example.com/", "https://example.org/", "https://example.net/"
     array_push(requests, spawn(fn() => http_get(url, timeout: 20)->status));
 }
 foreach (requests as request) {
-    print(request->await());
+    println(request->await());
 }
 waiting = false;
-print("another task ran while they waited:", ticks > 0);
+println("another task ran while they waited:", ticks > 0);

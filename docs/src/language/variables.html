@@ -10,7 +10,7 @@ string name = "Ada";
 int[] later;
 map[string, int] counts;
 counts["a"] = 1;
-print(count, name, counts);
+println(count, name, counts);
 ```
 ```output
 0 Ada {"a" => 1}
@@ -23,7 +23,7 @@ print(count, name, counts);
 num = 123;              // int
 greeting = "hi";        // string
 words = ["a", "b"];     // string[]
-print(num + 1, greeting, words);
+println(num + 1, greeting, words);
 ```
 ```output
 124 hi ["a", "b"]
@@ -41,7 +41,7 @@ foreach ([5, 10, 15] as value) {
 }
 string[] names = ["a"];
 names = explode(",", "x,y");
-print(total, names);
+println(total, names);
 ```
 ```output
 30 ["x", "y"]
@@ -66,7 +66,7 @@ while (current != null) {
     total += current->value;
     current = current->next;
 }
-print(total);
+println(total);
 ```
 ```output
 6
@@ -93,7 +93,7 @@ map[string, int] seen = {"ada" => 1};
 seen["ada"]++;
 string greeting = "Hello";
 greeting += ", world";
-print(scores, seen, greeting);
+println(scores, seen, greeting);
 ```
 ```output
 [75, 85] {"ada" => 2} Hello, world
@@ -117,9 +117,9 @@ int outer = 1;
 if (outer > 0) {
     outer = 2;          // updates the outer variable
     int inner = 3;      // visible only in this block
-    print(inner);
+    println(inner);
 }
-print(outer);
+println(outer);
 ```
 ```output
 3

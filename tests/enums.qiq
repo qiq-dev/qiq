@@ -43,29 +43,29 @@ enum Priority: int {
 }
 
 Suit suit = Suit::Hearts;
-print(suit);
-print(suit->name, suit->color(), suit->label(), Suit::Count);
-print(suit == Suit::Hearts, suit == Suit::Spades, suit != Suit::Clubs);
-print(Suit::cases());
-print(Suit::fromSymbol("♥"));
+println(suit);
+println(suit->name, suit->color(), suit->label(), Suit::Count);
+println(suit == Suit::Hearts, suit == Suit::Spades, suit != Suit::Clubs);
+println(Suit::cases());
+println(Suit::fromSymbol("♥"));
 
-print(Status::Active->value, Priority::High->value, Priority::Below->value);
-print(Status::from("archived"), Priority::from(1)->name);
-print(Status::tryFrom("deleted") == null, Status::tryFrom("active"));
+println(Status::Active->value, Priority::High->value, Priority::Below->value);
+println(Status::from("archived"), Priority::from(1)->name);
+println(Status::tryFrom("deleted") == null, Status::tryFrom("active"));
 try {
     Priority::from(3);
 } catch (InvalidArgumentException e) {
-    print(e->getMessage(), "at line", e->getLine());
+    println(e->getMessage(), "at line", e->getLine());
 }
 
 // Cases are objects: in arrays and maps, as interface values, and with instanceof.
 HasLabel labelled = Suit::Spades;
-print(labelled->label(), labelled instanceof Suit);
+println(labelled->label(), labelled instanceof Suit);
 map[string, Suit] byName = {};
 foreach (Suit::cases() as each) {
     byName[each->name] = each;
 }
-print(byName["Clubs"], len(byName));
+println(byName["Clubs"], len(byName));
 
 // Defaults, in properties and parameters.
 class Task {
@@ -82,26 +82,26 @@ function describe(Task task, Priority minimum = Priority::High): string {
     return f"{task->title}: {task->status->value}, {urgent}";
 }
 Task task = new Task("write docs");
-print(describe(task), describe(task, Priority::Low));
+println(describe(task), describe(task, Priority::Low));
 
 // A backed enum is written to JSON as its value.
-print(json_encode(task));
+println(json_encode(task));
 
 // A switch with a default can list only some cases.
 foreach ([Suit::Hearts, Suit::Clubs] as each) {
     switch (each) {
         case Suit::Hearts:
-            print("hearts");
+            println("hearts");
         default:
-            print("not hearts");
+            println("not hearts");
     }
 }
 
 // json_decode reads a backed enum from its value.
 Task fromJson = json_decode("{\"title\": \"ship\", \"status\": \"archived\", \"priority\": 10}");
-print(fromJson->status, fromJson->priority);
+println(fromJson->status, fromJson->priority);
 try {
     Status unknown = json_decode("\"deleted\"");
 } catch (JsonException e) {
-    print(e->getMessage());
+    println(e->getMessage());
 }

@@ -33,7 +33,7 @@ class Node {
 Tree tree = new Tree();
 Node first = tree->add("root");
 tree->add("leaf");
-print(first->name, tree->size(), first->tree == tree);
+println(first->name, tree->size(), first->tree == tree);
 
 // Generic classes, enums, interfaces, and exceptions declared later.
 class Shop {
@@ -67,8 +67,8 @@ class Shop {
 }
 
 Shop shop = new Shop();
-print(shop->stock()->value, shop->label(), shop->label(Size::Small));
-print(shop->check(new Lamp()), shop->tryFail(), Later::make()->value);
+println(shop->stock()->value, shop->label(), shop->label(Size::Small));
+println(shop->check(new Lamp()), shop->tryFail(), Later::make()->value);
 
 final class Box<T> {
     function __construct(public T value) {}
@@ -134,10 +134,10 @@ class Stack<T> {
 }
 
 Shape square = new Square(2.0);
-print(square->describe());
+println(square->describe());
 Named named = new Square(3.0);
-print(named->name(), named instanceof Labelled);
+println(named->name(), named instanceof Labelled);
 IntStack stack = new IntStack();
 stack->push(4);
 stack->push(5);
-print(stack->total(), stack->items);
+println(stack->total(), stack->items);

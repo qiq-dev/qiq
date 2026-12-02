@@ -103,7 +103,7 @@ extern function __url_remove_dots(string path): string;
 // DateTime is: the methods that change something give a new Url.
 //
 //   Url search = Url::parse("https://api.example.com/v1/")->resolve("search")->withQuery("q", "café");
-//   print(search); // https://api.example.com/v1/search?q=caf%C3%A9
+//   println(search); // https://api.example.com/v1/search?q=caf%C3%A9
 //
 // The parts it returns are unescaped (path(), query(name), ...), except
 // rawPath() and rawQuery(); the ones it's given are escaped as each part

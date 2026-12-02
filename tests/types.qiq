@@ -5,7 +5,7 @@ bool ready=true;
 string greeting="hello, qiq";
 int answer=40+2;
 answer=123;
-print(total);
-print(ready);
-print(greeting);
-print(answer); // trailing comments are ignored
+println(total);
+println(ready);
+println(greeting);
+println(answer); // trailing comments are ignored

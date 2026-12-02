@@ -10,4 +10,4 @@ class Plugin {
 }
 new Plugin("logging");
 new Plugin("metrics");
-print(Registry::names);
+println(Registry::names);

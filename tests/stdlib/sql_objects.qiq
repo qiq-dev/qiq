@@ -21,17 +21,17 @@ db->execute("insert into tags values (?, ?, ?)", "red", 4, icon);
 db->execute("insert into tags (label) values (?)", "blue");
 
 User[] users = db->queryAs("select * from users order by id");
-foreach (users as u) { print(u); }
+foreach (users as u) { println(u); }
 User[] names = db->queryAs("select id, name from users where id > ?", 1);
-print(names[0]);
+println(names[0]);
 User ada = db->queryOneAs("select * from users where name = ?", "Ada");
-print(ada->name, ada->admin);
+println(ada->name, ada->admin);
 User nobody = db->queryOneAs("select * from users where name = ?", "Nobody");
-print(nobody == null);
+println(nobody == null);
 Tag[] tags = db->queryAs("select * from tags order by label");
-foreach (tags as t) { print(t->label, t->uses, t->icon); }
+foreach (tags as t) { println(t->label, t->uses, t->icon); }
 function adults(Database db): User[] {
     return db->queryAs("select * from users where age >= ?", 18);
 }
-print(len(adults(db)));
-try { User[] bad = db->queryAs("select id from users"); } catch (DatabaseException e) { print("error:", e->getMessage()); }
+println(len(adults(db)));
+try { User[] bad = db->queryAs("select id from users"); } catch (DatabaseException e) { println("error:", e->getMessage()); }

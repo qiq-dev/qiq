@@ -10,7 +10,7 @@ function slug(string title): string {
     return str_replace(" ", "-", strtolower(trim(title)));
 }
 
-print(slug(argv()[1]));
+println(slug(argv()[1]));
 
 function test_slug(Test t): void {
     t->equal(slug("Hello World"), "hello-world");

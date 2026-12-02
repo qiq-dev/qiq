@@ -8,7 +8,7 @@
 //   Database db = Database::open("sqlite:app.db");
 //   db->execute("insert into users (name, age) values (?, ?)", name, age);
 //   foreach (db->query("select id, name from users where age > ?", 30) as row) {
-//       print(row->getInt("id"), row->getString("name"));
+//       println(row->getInt("id"), row->getString("name"));
 //   }
 //
 // Values for a statement's `?` placeholders follow the SQL, in order, as

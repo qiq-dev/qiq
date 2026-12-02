@@ -39,7 +39,7 @@ function show(Router router, string method, string target, string body = ""): vo
     try {
         router->serve(r, w);
     } catch (RuntimeException e) {
-        print(method, target, "threw", e->getMessage());
+        println(method, target, "threw", e->getMessage());
         return;
     }
     string extra = "";
@@ -48,7 +48,7 @@ function show(Router router, string method, string target, string body = ""): vo
             extra = extra + " " + name + "=" + w->getHeader(name);
         }
     }
-    print(method, target, "->", w->statusCode(), trim(bytes_to_string(w->bytes())) + extra);
+    println(method, target, "->", w->statusCode(), trim(bytes_to_string(w->bytes())) + extra);
 }
 
 show(router, "GET", "/");
@@ -81,7 +81,7 @@ foreach (["items", "/a/{$}/b", "/{rest...}/x", "/{x", "/a//b", "GET /items/{name
     try {
         router->handle(pattern, named("bad"));
     } catch (InvalidArgumentException e) {
-        print(e->getMessage());
+        println(e->getMessage());
     }
 }
 
@@ -91,7 +91,7 @@ site->handle("/docs/", http_strip_prefix("/docs", fn(Request r, ResponseWriter w
 show(site, "GET", "/docs/a/b.html");
 
 // Helpers.
-print(rawurldecode("a%20b+c"), urldecode("a%20b+c"));
-print(htmlspecialchars("<a href=\"x\">Tom & 'Jerry'</a>"));
-print(http_content_type("index.HTML"), http_content_type("app.js"), http_content_type("archive"),
+println(rawurldecode("a%20b+c"), urldecode("a%20b+c"));
+println(htmlspecialchars("<a href=\"x\">Tom & 'Jerry'</a>"));
+println(http_content_type("index.HTML"), http_content_type("app.js"), http_content_type("archive"),
     http_content_type("v1.2/README"));

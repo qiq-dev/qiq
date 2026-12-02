@@ -4,7 +4,7 @@ abstract class AbstractClass {
 
 class ConcreteClass extends AbstractClass {
     protected function getValue(): void {
-        print(42);
+        println(42);
     }
 
     public function display(): void {

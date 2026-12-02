@@ -10,39 +10,39 @@ db->transaction(function(): void {
 });
 Cursor c = db->cursor("select n, label from nums where n >= ? order by n", 10);
 Row first = c->next();
-print(first->getInt("n"), first->getString("label"));
+println(first->getInt("n"), first->getString("label"));
 Row[] some = c->fetch(3);
-print(len(some), some[0]->getInt("n"), some[2]->getInt("n"));
+println(len(some), some[0]->getInt("n"), some[2]->getInt("n"));
 int total = 0;
 int count = 0;
 Row row = c->next();
 while (row != null) { total += row->getInt("n"); count++; row = c->next(); }
-print(count, total, c->next() == null, len(c->fetch(5)));
+println(count, total, c->next() == null, len(c->fetch(5)));
 c->close();
 // a big batch, and stopping early
 Cursor d = db->cursor("select n from nums order by n");
-print(len(d->fetch(600)), len(d->fetch(600)), len(d->fetch(600)));
+println(len(d->fetch(600)), len(d->fetch(600)), len(d->fetch(600)));
 Cursor early = db->cursor("select n from nums order by n");
-print(early->next()->getInt("n"));
+println(early->next()->getInt("n"));
 early->close();
 early->close();
-print("after close:", early->next() == null);
-print("db usable:", db->queryOne("select count(*) as c from nums")->getInt("c"));
+println("after close:", early->next() == null);
+println("db usable:", db->queryOne("select count(*) as c from nums")->getInt("c"));
 // a statement with no rows
 Cursor f = db->cursor("update nums set label = ? where n = ?", "x", 1);
-print("update cursor:", f->next() == null, db->queryOne("select label from nums where n = 1")->getString("label"));
-try { db->cursor("select * from nums where n = ?"); } catch (DatabaseException ex) { print("error:", ex->getMessage()); }
-try { db->cursor("select * from nope"); } catch (DatabaseException ex) { print("error:", ex->getMessage()); }
+println("update cursor:", f->next() == null, db->queryOne("select label from nums where n = 1")->getString("label"));
+try { db->cursor("select * from nums where n = ?"); } catch (DatabaseException ex) { println("error:", ex->getMessage()); }
+try { db->cursor("select * from nope"); } catch (DatabaseException ex) { println("error:", ex->getMessage()); }
 // another statement while a cursor is open
 Cursor g = db->cursor("select n from nums order by n");
 g->next();
-try { print("during:", db->queryOne("select 7 as seven")->getInt("seven")); } catch (DatabaseException ex) { print("during error:", ex->getMessage()); }
+try { println("during:", db->queryOne("select 7 as seven")->getInt("seven")); } catch (DatabaseException ex) { println("during error:", ex->getMessage()); }
 g->close();
-print("after:", db->queryOne("select 8 as eight")->getInt("eight"));
+println("after:", db->queryOne("select 8 as eight")->getInt("eight"));
 Cursor h = db->cursor("select n from nums");
 h->next();
 db->close();
-try { h->next(); h->next(); print("h ok"); } catch (DatabaseException ex) { print("h error:", ex->getMessage()); }
+try { h->next(); h->next(); println("h ok"); } catch (DatabaseException ex) { println("h error:", ex->getMessage()); }
 
 // Error codes.
 db = Database::open("sqlite::memory:");
@@ -52,11 +52,11 @@ function attempt(Database db, string sql, string email, string name, int age, in
     try {
         db->execute(sql, email, name, age, team);
     } catch (UniqueViolationException e) {
-        print("unique:", e->getSqlState(), e->getCode(), e->getMessage());
+        println("unique:", e->getSqlState(), e->getCode(), e->getMessage());
     } catch (ConstraintViolationException e) {
-        print("constraint:", e->getSqlState(), e->getCode(), e->getMessage());
+        println("constraint:", e->getSqlState(), e->getCode(), e->getMessage());
     } catch (DatabaseException e) {
-        print("other:", e->getSqlState(), e->getCode(), e->getMessage());
+        println("other:", e->getSqlState(), e->getCode(), e->getMessage());
     }
 }
 string insert = "insert into users (email, name, age, team) values (?, ?, ?, nullif(?, 0))";
@@ -67,8 +67,8 @@ attempt(db, insert, "c@example.com", "C", -1, 0);
 attempt(db, insert, "d@example.com", "D", 1, 99);
 attempt(db, "insert into nope values (?, ?, ?, ?)", "e", "E", 1, 0);
 DatabaseException mine = new DatabaseException("my own", 7);
-print(mine->getSqlState(), mine->getCode());
-try { db->query("select 1 where 1 = ?"); } catch (DatabaseException e) { print(e->getSqlState(), e->getMessage()); }
+println(mine->getSqlState(), mine->getCode());
+try { db->query("select 1 where 1 = ?"); } catch (DatabaseException e) { println(e->getSqlState(), e->getMessage()); }
 
 // Rows read into objects: nextAs and fetchAs.
 class Event {
@@ -87,17 +87,17 @@ asDb->transaction(function(): void {
 Cursor eventRows = asDb->cursor("select * from events where kind = ? order by id", "click");
 Event event = eventRows->nextAs();
 while (event != null) {
-    print(event->id, event->kind, event->note);
+    println(event->id, event->kind, event->note);
     event = eventRows->nextAs();
 }
 Cursor batches = asDb->cursor("select id, kind from events order by id");
 Event[] batch = batches->fetchAs(4);
 while (len(batch) > 0) {
-    print("batch", len(batch), batch[0]->id);
+    println("batch", len(batch), batch[0]->id);
     batch = batches->fetchAs(4);
 }
 Cursor tallies = asDb->cursor("select kind, count(*) as n from events group by kind order by kind");
 Tally[] counts = tallies->fetchAs(10);
-foreach (counts as tally) { print(tally->kind, tally->n); }
+foreach (counts as tally) { println(tally->kind, tally->n); }
 function first(Cursor c): Event { return c->nextAs(); }
-print(first(asDb->cursor("select * from events where id = ?", 2))->kind);
+println(first(asDb->cursor("select * from events where id = ?", 2))->kind);

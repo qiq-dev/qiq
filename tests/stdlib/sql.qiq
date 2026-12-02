@@ -6,32 +6,32 @@ db->executeScript("create table users (id integer primary key, name text not nul
 byte[] avatar = [1, 2, 255];
 int changed = db->execute("insert into users (name, email, age, score, active, avatar) values (?, ?, ?, ?, ?, ?)",
     "Ada", "ada@example.com", 36, 9.5, true, avatar);
-print("inserted", changed, db->lastInsertId());
+println("inserted", changed, db->lastInsertId());
 string missing = null;
 db->execute("insert into users (name, email, age, score, active) values (?, ?, ?, ?, ?)", "Lin", missing,
     41, 7.25, false);
 db->execute("insert into users (name, age) values (?, ?)", "Bob", null);
 foreach (db->query("select * from users where age > ? or age is null order by id", 30) as row) {
-    print(row->getInt("id"), row->getString("name"), row->getString("email") ?? "-", row->getIntOr("age", -1),
+    println(row->getInt("id"), row->getString("name"), row->getString("email") ?? "-", row->getIntOr("age", -1),
         row->getDoubleOr("score", 0.0), row->getBoolOr("active", false), row->isNull("avatar"));
 }
 Row ada = db->queryOne("select avatar, count(*) as n, avg(age) as mean from users where name = ?", "Ada");
-print(ada->getBytes("avatar"), ada->getInt("n"), ada->getDouble("mean"));
-print(ada->toMap());
-print(db->queryOne("select * from users where name = ?", "Nobody") == null);
-print(db->execute("update users set age = age + 1 where age is not null"));
-print(db->execute("select 1"));
+println(ada->getBytes("avatar"), ada->getInt("n"), ada->getDouble("mean"));
+println(ada->toMap());
+println(db->queryOne("select * from users where name = ?", "Nobody") == null);
+println(db->execute("update users set age = age + 1 where age is not null"));
+println(db->execute("select 1"));
 
-try { db->execute("insert into users (name, email) values (?, ?)", "Ada2", "ada@example.com"); } catch (DatabaseException e) { print("error:", e->getMessage()); }
-try { db->query("select * from users where id = ?"); } catch (DatabaseException e) { print("error:", e->getMessage()); }
-try { db->query("select * from users where id = ?", 1, 2); } catch (DatabaseException e) { print("error:", e->getMessage()); }
-try { db->query("select * from nope"); } catch (DatabaseException e) { print("error:", e->getMessage()); }
-try { db->execute("delete from users; delete from users"); } catch (DatabaseException e) { print("error:", e->getMessage()); }
-try { db->query("select * from users where id = :id", 1); } catch (DatabaseException e) { print("error:", e->getMessage()); }
+try { db->execute("insert into users (name, email) values (?, ?)", "Ada2", "ada@example.com"); } catch (DatabaseException e) { println("error:", e->getMessage()); }
+try { db->query("select * from users where id = ?"); } catch (DatabaseException e) { println("error:", e->getMessage()); }
+try { db->query("select * from users where id = ?", 1, 2); } catch (DatabaseException e) { println("error:", e->getMessage()); }
+try { db->query("select * from nope"); } catch (DatabaseException e) { println("error:", e->getMessage()); }
+try { db->execute("delete from users; delete from users"); } catch (DatabaseException e) { println("error:", e->getMessage()); }
+try { db->query("select * from users where id = :id", 1); } catch (DatabaseException e) { println("error:", e->getMessage()); }
 Row bob = db->queryOne("select * from users where name = 'Bob'");
-try { bob->getInt("age"); } catch (DatabaseException e) { print("error:", e->getMessage()); }
-try { bob->getInt("name"); } catch (DatabaseException e) { print("error:", e->getMessage()); }
-try { bob->getInt("nope"); } catch (DatabaseException e) { print("error:", e->getMessage()); }
+try { bob->getInt("age"); } catch (DatabaseException e) { println("error:", e->getMessage()); }
+try { bob->getInt("name"); } catch (DatabaseException e) { println("error:", e->getMessage()); }
+try { bob->getInt("nope"); } catch (DatabaseException e) { println("error:", e->getMessage()); }
 
 db->transaction(function(): void {
     db->execute("insert into users (name) values (?)", "Tx1");
@@ -41,12 +41,12 @@ try {
         db->execute("insert into users (name) values (?)", "Tx2");
         throw new RuntimeException("boom");
     });
-} catch (RuntimeException e) { print("rolled back:", e->getMessage(), db->inTransaction()); }
-print(db->queryOne("select count(*) as n from users where name like 'Tx%'")->getInt("n"));
+} catch (RuntimeException e) { println("rolled back:", e->getMessage(), db->inTransaction()); }
+println(db->queryOne("select count(*) as n from users where name like 'Tx%'")->getInt("n"));
 db->close();
 db->close();
-try { db->query("select 1"); } catch (DatabaseException e) { print("error:", e->getMessage()); }
-try { Database::open("oracle://x"); } catch (InvalidArgumentException e) { print("error:", e->getMessage()); }
+try { db->query("select 1"); } catch (DatabaseException e) { println("error:", e->getMessage()); }
+try { Database::open("oracle://x"); } catch (InvalidArgumentException e) { println("error:", e->getMessage()); }
 
 // Nested transactions: transaction() inside another uses a savepoint.
 Database nest = Database::open("sqlite::memory:");
@@ -64,10 +64,10 @@ nest->transaction(function(): void {
             nest->execute("insert into items values (?)", "b");
             nest->execute("insert into items values (?)", "a");   // duplicate
         });
-    } catch (UniqueViolationException e) { print("inner rolled back:", nest->inTransaction()); }
+    } catch (UniqueViolationException e) { println("inner rolled back:", nest->inTransaction()); }
     nest->execute("insert into items values (?)", "c");
 });
-print(nestedNames(nest), nest->inTransaction());
+println(nestedNames(nest), nest->inTransaction());
 // The inner part succeeds; the outer fails: everything rolls back.
 try {
     nest->transaction(function(): void {
@@ -77,17 +77,17 @@ try {
         });
         throw new RuntimeException("outer fails");
     });
-} catch (RuntimeException e) { print(e->getMessage(), nest->inTransaction()); }
-print(nestedNames(nest));
+} catch (RuntimeException e) { println(e->getMessage(), nest->inTransaction()); }
+println(nestedNames(nest));
 // begin() by hand, then transaction() inside it.
 nest->begin();
 nest->transaction(function(): void { nest->execute("insert into items values (?)", "f"); });
 nest->commit();
-print(nestedNames(nest));
+println(nestedNames(nest));
 
 // Connection options that don't fit together, and a missing Unix socket.
 foreach (["postgres://u@db.example.com/app?sslrootcert=/ca.pem&sslmode=disable",
     "mysql://u@/app?socket=/run/mysqld/mysqld.sock&sslmode=require", "postgres://u@db/app?ssl=true"] as url) {
-    try { Database::open(url); } catch (InvalidArgumentException e) { print("error:", e->getMessage()); }
+    try { Database::open(url); } catch (InvalidArgumentException e) { println("error:", e->getMessage()); }
 }
-try { Database::open("postgres://u@/app?host=/no/such/dir/.s.PGSQL.5432"); } catch (NetworkException e) { print("error:", e->getMessage()); }
+try { Database::open("postgres://u@/app?host=/no/such/dir/.s.PGSQL.5432"); } catch (NetworkException e) { println("error:", e->getMessage()); }

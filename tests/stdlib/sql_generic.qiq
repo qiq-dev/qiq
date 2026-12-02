@@ -41,7 +41,7 @@ db->execute("insert into posts (title) values (?)", "Hello");
 
 Repository<User> users = new Repository<User>(db, "users");
 Repository<Post> posts = new Repository<Post>(db, "posts");
-print(users->find(1)->name, users->find(2)->age);
-print(len(users->all()), posts->all()[0]->title);
-users->each(function(User u): void { print("each:", u->name); });
-print(users->find(99) == null);
+println(users->find(1)->name, users->find(2)->age);
+println(len(users->all()), posts->all()[0]->title);
+users->each(function(User u): void { println("each:", u->name); });
+println(users->find(99) == null);

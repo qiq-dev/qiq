@@ -7,7 +7,7 @@ import microtime from "std/time";
 
 string url = getenv("QIQ_TEST_MYSQL");
 if (url == null) {
-    print("skipped: set QIQ_TEST_MYSQL to a mysql:// URL of a database the test may create tables in");
+    println("skipped: set QIQ_TEST_MYSQL to a mysql:// URL of a database the test may create tables in");
     exit(0);
 }
 Database db = Database::open(url);
@@ -16,35 +16,35 @@ byte[] avatar = [1, 2, 255];
 int changed = db->execute("insert into users (name, email, age, score, active, avatar, balance, born, seen, f, big, nick) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     "Ada", "ada@example.com", 36, 9.5, true, avatar, "1234.50", "1815-12-10", "2026-11-22 10:30:00.125", 3.14,
     "18446744073709551615", "ada");
-print("inserted", changed, db->lastInsertId());
+println("inserted", changed, db->lastInsertId());
 string missing = null;
 db->execute("insert into users (name, email, age, score, active) values (?, ?, ?, ?, ?)", "Lin", missing,
     41, 7.25, false);
 db->execute("insert into users (name, age) values (?, ?)", "Bob", null);
-print("last id", db->lastInsertId());
+println("last id", db->lastInsertId());
 foreach (db->query("select * from users where age > ? or age is null order by id", 30) as row) {
-    print(row->getInt("id"), row->getString("name"), row->getString("email") ?? "-", row->getIntOr("age", -1),
+    println(row->getInt("id"), row->getString("name"), row->getString("email") ?? "-", row->getIntOr("age", -1),
         row->getDoubleOr("score", 0.0), row->getBoolOr("active", false), row->isNull("avatar"));
 }
 Row ada = db->queryOne("select avatar, balance, born, seen, f, big, nick, count(*) over () as n, sum(age) over () as total, avg(age) over () as mean, cast('12:30:05' as time) as t, json_object('a', 1) as j from users where name = ?",
     "Ada");
-print(ada->getBytes("avatar"), ada->getString("balance"), ada->getDouble("balance"), ada->getInt("n"),
+println(ada->getBytes("avatar"), ada->getString("balance"), ada->getDouble("balance"), ada->getInt("n"),
     ada->getInt("total"), ada->getDouble("mean"));
-print(ada->toMap());
-print(ada->getBytes("nick"));
-print(db->queryOne("select * from users where name = ?", "Nobody") == null);
-print(db->execute("update users set age = age + 1 where age is not null"));
-print(db->execute("update users set age = age where id = 1"), "(matched, not changed)");
-print(db->execute("select 1"));
-print(db->query("insert into users (name) values ('viaquery')"));
-print(db->queryOne("select 'it''s ? not a placeholder' as a, ? as c -- and ? here", "yes")->toMap());
+println(ada->toMap());
+println(ada->getBytes("nick"));
+println(db->queryOne("select * from users where name = ?", "Nobody") == null);
+println(db->execute("update users set age = age + 1 where age is not null"));
+println(db->execute("update users set age = age where id = 1"), "(matched, not changed)");
+println(db->execute("select 1"));
+println(db->query("insert into users (name) values ('viaquery')"));
+println(db->queryOne("select 'it''s ? not a placeholder' as a, ? as c -- and ? here", "yes")->toMap());
 
-try { db->execute("insert into users (name, email) values (?, ?)", "Ada2", "ada@example.com"); } catch (DatabaseException e) { print("error:", substr(e->getMessage(), 0, 38)); }
-try { db->query("select * from users where id = ?"); } catch (DatabaseException e) { print("error:", e->getMessage()); }
-try { db->query("select * from nope"); } catch (DatabaseException e) { print("error:", e->getMessage()); }
-try { db->execute("delete from users; delete from users"); } catch (DatabaseException e) { print("error:", e->getMessage()); }
-try { db->executeScript("select 1; select * from nope; select 2"); } catch (DatabaseException e) { print("script error:", e->getMessage()); }
-print("still works:", db->queryOne("select 5 as five")->getInt("five"));
+try { db->execute("insert into users (name, email) values (?, ?)", "Ada2", "ada@example.com"); } catch (DatabaseException e) { println("error:", substr(e->getMessage(), 0, 38)); }
+try { db->query("select * from users where id = ?"); } catch (DatabaseException e) { println("error:", e->getMessage()); }
+try { db->query("select * from nope"); } catch (DatabaseException e) { println("error:", e->getMessage()); }
+try { db->execute("delete from users; delete from users"); } catch (DatabaseException e) { println("error:", e->getMessage()); }
+try { db->executeScript("select 1; select * from nope; select 2"); } catch (DatabaseException e) { println("script error:", e->getMessage()); }
+println("still works:", db->queryOne("select 5 as five")->getInt("five"));
 
 db->transaction(function(): void {
     db->execute("insert into users (name) values (?)", "Tx1");
@@ -54,25 +54,25 @@ try {
         db->execute("insert into users (name) values (?)", "Tx2");
         throw new RuntimeException("boom");
     });
-} catch (RuntimeException e) { print("rolled back:", e->getMessage(), db->inTransaction()); }
-print(db->queryOne("select count(*) as n from users where name like 'Tx%'")->getInt("n"));
+} catch (RuntimeException e) { println("rolled back:", e->getMessage(), db->inTransaction()); }
+println(db->queryOne("select count(*) as n from users where name like 'Tx%'")->getInt("n"));
 db->begin();
-print("in tx:", db->inTransaction());
+println("in tx:", db->inTransaction());
 db->rollback();
-print("after rollback:", db->inTransaction());
+println("after rollback:", db->inTransaction());
 
 class User { function __construct(public int id, public string name, public int age = 0) {} }
 User[] users = db->queryAs("select id, name, age from users order by id limit ?", 2);
-print(users[0]->name, users[1]->age);
+println(users[0]->name, users[1]->age);
 db->execute("set @greeting = 'hi'");
-print(db->queryOne("select @greeting as g")->getString("g"));
+println(db->queryOne("select @greeting as g")->getString("g"));
 foreach (range(20) as i) { db->queryOne("select ? + ? as s", i, 1); }
-print("cache ok:", db->queryOne("select ? * 2 as d", 21)->getInt("d"));
+println("cache ok:", db->queryOne("select ? * 2 as d", 21)->getInt("d"));
 string big = "";
 foreach (range(20000) as i) { big += "0123456789"; }
 db->execute("create temporary table big (t longtext)");
 db->execute("insert into big values (?)", big);
-print("big:", len(db->queryOne("select t from big")->getString("t")));
+println("big:", len(db->queryOne("select t from big")->getString("t")));
 db->close();
 
 // Cursors and error codes.
@@ -82,14 +82,14 @@ more->transaction(function(): void {
     foreach (range(600) as i) { more->execute("insert into nums values (?)", i); }
 });
 Cursor c = more->cursor("select n from nums where n >= ? order by n", 100);
-print(c->next()->getInt("n"), len(c->fetch(300)));
-try { more->execute("delete from nums"); } catch (DatabaseException e) { print("busy:", e->getMessage()); }
+println(c->next()->getInt("n"), len(c->fetch(300)));
+try { more->execute("delete from nums"); } catch (DatabaseException e) { println("busy:", e->getMessage()); }
 c->close();
-print("after close:", more->execute("delete from nums where n < ?", 10));
+println("after close:", more->execute("delete from nums where n < ?", 10));
 more->executeScript("drop table if exists uniq; create table uniq (k int primary key)");
 more->execute("insert into uniq values (?)", 1);
-try { more->execute("insert into uniq values (?)", 1); } catch (UniqueViolationException e) { print("unique:", substr(e->getSqlState(), 0, 2)); }
-try { more->query("select * from no_such_table"); } catch (DatabaseException e) { print("state:", e->getSqlState()); }
+try { more->execute("insert into uniq values (?)", 1); } catch (UniqueViolationException e) { println("unique:", substr(e->getSqlState(), 0, 2)); }
+try { more->query("select * from no_such_table"); } catch (DatabaseException e) { println("state:", e->getSqlState()); }
 
 // Nested transactions: transaction() inside another uses a savepoint.
 Database nest = Database::open(url);
@@ -107,10 +107,10 @@ nest->transaction(function(): void {
             nest->execute("insert into items values (?)", "b");
             nest->execute("insert into items values (?)", "a");   // duplicate
         });
-    } catch (UniqueViolationException e) { print("inner rolled back:", nest->inTransaction()); }
+    } catch (UniqueViolationException e) { println("inner rolled back:", nest->inTransaction()); }
     nest->execute("insert into items values (?)", "c");
 });
-print(nestedNames(nest), nest->inTransaction());
+println(nestedNames(nest), nest->inTransaction());
 // The inner part succeeds; the outer fails: everything rolls back.
 try {
     nest->transaction(function(): void {
@@ -120,13 +120,13 @@ try {
         });
         throw new RuntimeException("outer fails");
     });
-} catch (RuntimeException e) { print(e->getMessage(), nest->inTransaction()); }
-print(nestedNames(nest));
+} catch (RuntimeException e) { println(e->getMessage(), nest->inTransaction()); }
+println(nestedNames(nest));
 // begin() by hand, then transaction() inside it.
 nest->begin();
 nest->transaction(function(): void { nest->execute("insert into items values (?)", "f"); });
 nest->commit();
-print(nestedNames(nest));
+println(nestedNames(nest));
 
 // Closing a cursor early stops its statement on the server.
 Database server = Database::open(url);
@@ -136,5 +136,5 @@ double started = microtime();
 Cursor billion = server->cursor("select a.n as x, b.n as y, c.n as z from k a, k b, k c");
 billion->next();
 billion->close();
-print("closed a billion-row query quickly:", microtime() - started < 5.0,
+println("closed a billion-row query quickly:", microtime() - started < 5.0,
     server->queryOne("select count(*) as c from k")->getInt("c"));

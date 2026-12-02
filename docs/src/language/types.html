@@ -27,7 +27,7 @@ string name = "Ada";
 char initial = 'A';
 int[] scores = [90, 85];
 map[string, int] ages = {"ada" => 36};
-print(count, ratio, ready, flags, name, initial, scores, ages);
+println(count, ratio, ready, flags, name, initial, scores, ages);
 ```
 ```output
 3 0.75 true 255 Ada A [90, 85] {"ada" => 36}
@@ -48,9 +48,9 @@ print(count, ratio, ready, flags, name, initial, scores, ages);
 ```qiq
 byte[] header = [137, 80, 78, 71];
 if (header[0] == 137) {
-    print("PNG signature");
+    println("PNG signature");
 }
-print(to_int(header[1]) + 1);
+println(to_int(header[1]) + 1);
 ```
 ```output
 PNG signature
@@ -69,11 +69,11 @@ PNG signature
 ```qiq
 ?int age = null;
 ?double score = 9.5;
-print(age, score, age == null, score == 9.5);
+println(age, score, age == null, score == 9.5);
 
 age = 41;
 int next = (age ?? 0) + 1;
-print(next);
+println(next);
 ```
 ```output
 null 9.5 true true
@@ -105,7 +105,7 @@ foreach (readings as reading) {
         total += reading;
     }
 }
-print(describe(null), describe(41), total);
+println(describe(null), describe(41), total);
 ```
 ```output
 unknown 42 10
@@ -121,7 +121,7 @@ unknown 42 10
 int[] first = [1, 2];
 int[] second = first;
 second[0] = 99;
-print(first);
+println(first);
 ```
 ```output
 [99, 2]

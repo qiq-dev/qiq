@@ -16,8 +16,8 @@ class Page implements Template, Named {
     }
 
     function setVariable(string name, string var): void {
-        print(name);
-        print(var);
+        println(name);
+        println(var);
     }
 
     function getHtml(string template): string {
@@ -31,7 +31,7 @@ class Page implements Template, Named {
 
 class Email implements Template {
     function setVariable(string name, string var): void {
-        print("email variable");
+        println("email variable");
     }
 
     function getHtml(string template): string {
@@ -42,14 +42,14 @@ class Email implements Template {
 // Interface-typed parameter: the method is chosen at run time.
 function render(Template template): void {
     template->setVariable("title", "Welcome");
-    print(template->getHtml("<h1>Welcome</h1>"));
+    println(template->getHtml("<h1>Welcome</h1>"));
 }
 
 Page page = new Page("Home");
 Email email = new Email();
 render(page);
 render(email);
-print(page->getName());
+println(page->getName());
 
 // An implementation inherited from a parent class, behind an extended interface.
 interface Shape {
@@ -84,8 +84,8 @@ class Square extends BaseSquare implements Scalable {
 
 function measure(Scalable shape): void {
     int[] values = [3, 4];
-    print(shape->area());
-    print(shape->sum(values));
+    println(shape->area());
+    println(shape->sum(values));
 }
 
 measure(new Square(5));
@@ -95,7 +95,7 @@ abstract class Greeter {
     abstract protected function greeting(): string;
 
     function greet(): void {
-        print(this->greeting());
+        println(this->greeting());
     }
 }
 

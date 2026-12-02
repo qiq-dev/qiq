@@ -22,16 +22,16 @@ abstract class Model {
 class Post extends Model {
     function parentName(): string { return parent::class; }
 }
-print(Account::class, Shape::class, Circle::class, Url::class, Link::class);
+println(Account::class, Shape::class, Circle::class, Url::class, Link::class);
 Shape[] shapes = [new Circle(), new Square()];
-foreach (shapes as shape) { print(shape::class, shape::class + " has area " + to_string(shape->area())); }
-print(Post::create(), new Post()->kind(), new Post()->me(), new Post()->parentName(), new Post()->later()());
-print(new Account("Ada")::class, shapes[1]::class, Url::parse("/x")::class);
+foreach (shapes as shape) { println(shape::class, shape::class + " has area " + to_string(shape->area())); }
+println(Post::create(), new Post()->kind(), new Post()->me(), new Post()->parentName(), new Post()->later()());
+println(new Account("Ada")::class, shapes[1]::class, Url::parse("/x")::class);
 map[string, int] counts = {};
 foreach (shapes as shape) { counts[shape::class] = (counts[shape::class] ?? 0) + 1; }
-print(counts);
+println(counts);
 string Square = "a variable named like a class";
-print(Square::class);
+println(Square::class);
 Shape none = null;
-try { print(none::class); } catch (RuntimeException e) { print("error:", e->getMessage()); }
-try { print(shapes[5]::class); } catch (OutOfRangeException e) { print("error:", e->getMessage()); }
+try { println(none::class); } catch (RuntimeException e) { println("error:", e->getMessage()); }
+try { println(shapes[5]::class); } catch (OutOfRangeException e) { println("error:", e->getMessage()); }

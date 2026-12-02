@@ -6,5 +6,5 @@ function label(): string {
 
 function render(Template view): void {
     view->setVariable("title", "Welcome");
-    print(view->getHtml("<h1>Welcome</h1>"));
+    println(view->getHtml("<h1>Welcome</h1>"));
 }

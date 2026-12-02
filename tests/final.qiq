@@ -12,7 +12,7 @@ final class Money {
 }
 
 Money price = new Money(1250);
-print(price->format());
+println(price->format());
 
 // A final method can't be overridden. Here it fixes the overall shape
 // (the template), while subclasses fill in the abstract part.
@@ -31,7 +31,7 @@ class SalesReport extends Report {
 }
 
 Report report = new SalesReport();
-print(report->render());
+println(report->render());
 
 // Modifiers can come in any order.
 class Base {
@@ -40,4 +40,4 @@ class Base {
     }
 }
 class Derived extends Base {}
-print(new Derived()->id());
+println(new Derived()->id());

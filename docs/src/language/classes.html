@@ -20,7 +20,7 @@ class Person {
 }
 
 Person ada = new Person("Ada", 36);
-print(ada->describe());
+println(ada->describe());
 ```
 ```output
 Ada (36)
@@ -53,7 +53,7 @@ Cart mine = new Cart();
 Cart yours = new Cart();
 mine->add("tea");
 mine->add("tea");
-print(mine->currency, mine->items, mine->quantities, yours->items);
+println(mine->currency, mine->items, mine->quantities, yours->items);
 ```
 ```output
 EUR ["tea", "tea"] {"tea" => 2} []
@@ -103,7 +103,7 @@ class Square extends Shape {
 }
 
 Square square = new Square(3);
-print(square->describe());
+println(square->describe());
 ```
 ```output
 a square with side 3
@@ -126,9 +126,9 @@ class Dog extends Animal {
 }
 
 Animal pet = new Dog();
-print(pet->speak());
+println(pet->speak());
 pet = new Animal();
-print(pet->speak());
+println(pet->speak());
 ```
 ```output
 It says woof
@@ -150,12 +150,12 @@ class Point {
 }
 class User {
     function __construct(public string name, private string email, bool admin = false) {
-        print("new user", this->name, admin);
+        println("new user", this->name, admin);
     }
 }
 Point p = new Point(1.5, 2.0)->moved(1.0);
 User ada = new User("Ada", "ada@example.com");
-print(p->x, p->y, ada->name);
+println(p->x, p->y, ada->name);
 ```
 ```output
 new user Ada false
@@ -190,7 +190,7 @@ class Http {
 }
 class Api extends Http {}
 Http response = new Http();
-print(Http::OK, Http::NOT_FOUND, Api::AGENT, response->status, response->hint());
+println(Http::OK, Http::NOT_FOUND, Api::AGENT, response->status, response->hint());
 ```
 ```output
 200 404 qiq 200 qiq/s3
@@ -231,7 +231,7 @@ function describe(Shape shape): string {
 }
 Shape[] shapes = [new Circle(1.5), new Square(3.0), new Square(1.0)];
 foreach (shapes as shape) {
-    print(describe(shape), shape instanceof Square);
+    println(describe(shape), shape instanceof Square);
 }
 ```
 ```output
@@ -256,13 +256,13 @@ interface Shape { function area(): double; }
 class Circle implements Shape { function area(): double { return 3.14; } }
 class Square implements Shape { function area(): double { return 4.0; } }
 
-print(Shape::class, Circle::class);
+println(Shape::class, Circle::class);
 Shape[] shapes = [new Circle(), new Square(), new Circle()];
 map[string, int] counts = {};
 foreach (shapes as shape) {
     counts[shape::class] = (counts[shape::class] ?? 0) + 1;
 }
-print(counts);
+println(counts);
 ```
 ```output
 Shape Circle
@@ -290,7 +290,7 @@ Node first = new Node(1);
 Node copy = new Node(1);
 Node same = first;
 first->next = first;
-print(first == same, first == copy, first->next == first, copy->next == null);
+println(first == same, first == copy, first->next == first, copy->next == null);
 ```
 ```output
 true false true true
@@ -309,13 +309,13 @@ class User {
     public string name;
     public Address address;
     function __construct(string name, Address address = null) { this->name = name; this->address = address; }
-    function greet(): void { print("hello,", this->name); }
+    function greet(): void { println("hello,", this->name); }
 }
 User ada = new User("Ada", new Address("London", 3));
 User bob = new User("Bob");
 User nobody = null;
-print(ada?->address?->city, bob?->address?->city ?? "no address");
-print(ada?->address?->floor ?? 0, nobody?->address?->floor ?? 0);
+println(ada?->address?->city, bob?->address?->city ?? "no address");
+println(ada?->address?->floor ?? 0, nobody?->address?->floor ?? 0);
 ada?->greet();
 nobody?->greet();
 ```
@@ -342,8 +342,8 @@ class Money {
     }
 }
 Money price = new Money(1250);
-print(price);
-print("total: " + price, to_string(price), sprintf("[%s]", price));
+println(price);
+println("total: " + price, to_string(price), sprintf("[%s]", price));
 ```
 ```output
 €12.50
@@ -375,7 +375,7 @@ class SalesReport extends Report {
 }
 
 Report report = new SalesReport();
-print(report->render());
+println(report->render());
 ```
 ```output
 [sales]
@@ -396,7 +396,7 @@ final class Money {
         return this->cents;
     }
 }
-print(new Money(1250)->cents());
+println(new Money(1250)->cents());
 ```
 ```output
 1250

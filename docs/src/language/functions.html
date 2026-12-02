@@ -10,10 +10,10 @@ function add(int left, int right): int {
 }
 
 function announce(string message): void {
-    print("> " + message);
+    println("> " + message);
 }
 
-print(add(5, 2));
+println(add(5, 2));
 announce("done");
 ```
 ```output
@@ -34,11 +34,11 @@ announce("done");
 
 ```qiq
 function act(): void {
-    print("acting");
+    println("acting");
 }
 result = act();
 if (result == null) {
-    print("act returned null");
+    println("act returned null");
 }
 ```
 ```output
@@ -51,7 +51,7 @@ act returned null
 
 ```qiq
 function greet(string name, string greeting = "Hello", int times = 1): void {
-    print(trim(str_repeat(greeting + ", " + name + "! ", times)));
+    println(trim(str_repeat(greeting + ", " + name + "! ", times)));
 }
 greet("Ada");
 greet("Ada", "Hi");
@@ -70,7 +70,7 @@ Hi, Ada! Hi, Ada!
 
 ```qiq
 function greet(string name, string greeting = "Hello", int times = 1): void {
-    print(trim(str_repeat(greeting + ", " + name + "! ", times)));
+    println(trim(str_repeat(greeting + ", " + name + "! ", times)));
 }
 greet("Ada", times: 2);
 greet(times: 1, greeting: "Hey", name: "Lin");
@@ -93,10 +93,10 @@ Hey, Lin!
 function join(string separator, string ...parts): string {
     return implode(separator, parts);
 }
-print(join("/", "usr", "local", "bin"));
+println(join("/", "usr", "local", "bin"));
 string[] path = ["home", "ada"];
-print(join("/", ...path));
-print(len(join("/")));
+println(join("/", ...path));
+println(len(join("/")));
 ```
 ```output
 usr/local/bin

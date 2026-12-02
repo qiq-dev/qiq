@@ -6,7 +6,7 @@ import http_get from "std/net/http";
 import hrtime, usleep from "std/time";
 int t = hrtime();
 string one = http_get("http://first.test:8080/")->text();
-print(one, "alone:", (hrtime() - t) / 1000000, "ms");
+println(one, "alone:", (hrtime() - t) / 1000000, "ms");
 t = hrtime();
 int ticks = 0;
 bool waiting = true;
@@ -15,6 +15,6 @@ Task<string>[] requests = [];
 foreach (["a.test", "b.test", "c.test"] as host) {
     array_push(requests, spawn(fn() => http_get("http://" + host + ":8080/")->text()));
 }
-foreach (requests as r) { print(r->await()); }
+foreach (requests as r) { println(r->await()); }
 waiting = false;
-print("three lookups at once:", (hrtime() - t) / 1000000, "ms; ticks while waiting:", ticks);
+println("three lookups at once:", (hrtime() - t) / 1000000, "ms; ticks while waiting:", ticks);

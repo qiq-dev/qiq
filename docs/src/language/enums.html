@@ -11,7 +11,7 @@ enum Suit {
 }
 
 Suit trump = Suit::Spades;
-print(trump, trump->name, trump == Suit::Spades);
+println(trump, trump->name, trump == Suit::Spades);
 ```
 ```output
 Suit::Spades Spades true
@@ -32,7 +32,7 @@ enum Direction {
     case Down;
 }
 foreach (Direction::cases() as direction) {
-    print(direction->name);
+    println(direction->name);
 }
 ```
 ```output
@@ -53,12 +53,12 @@ enum Status: string {
     case Archived = "archived";
 }
 
-print(Status::Active->value);
-print(Status::from("archived"), Status::tryFrom("deleted") == null);
+println(Status::Active->value);
+println(Status::from("archived"), Status::tryFrom("deleted") == null);
 try {
     Status::from("deleted");
 } catch (InvalidArgumentException e) {
-    print(e->getMessage());
+    println(e->getMessage());
 }
 ```
 ```output
@@ -88,7 +88,7 @@ function color(Suit suit): string {
             return "black";
     }
 }
-print(color(Suit::Diamonds));
+println(color(Suit::Diamonds));
 ```
 ```output
 red
@@ -120,7 +120,7 @@ enum Priority: int implements HasLabel {
 }
 
 HasLabel item = Priority::High;
-print(item->label(), Priority::fallback());
+println(item->label(), Priority::fallback());
 ```
 ```output
 high (10) Priority::Low

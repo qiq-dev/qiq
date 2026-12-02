@@ -11,13 +11,13 @@ string first = "cafe";
 string second = "cafe latte";
 
 if (biggest == 7) {
-    print("numeric comparison passed");
+    println("numeric comparison passed");
 } else {
-    print("numeric comparison failed");
+    println("numeric comparison failed");
 }
 
 if (first < second) {
-    print("string ordering passed");
+    println("string ordering passed");
 } else {
-    print("string ordering failed");
+    println("string ordering failed");
 }

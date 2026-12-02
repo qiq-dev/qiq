@@ -6,7 +6,7 @@ import Test from "std/testing";
 import Money, add, parse_money from "./testing/money";
 import file_exists from "std/file";
 
-print("the program's own code: never printed by qiq test");
+println("the program's own code: never printed by qiq test");
 
 function test_equal(Test t): void {
     t->equal(add(new Money(150), new Money(275))->cents, 425);
@@ -73,7 +73,7 @@ function test_skip(Test t): void {
 
 function test_uncaught(Test t): void {
     int[] empty = [];
-    print(empty[1]);
+    println(empty[1]);
 }
 
 // Test classes: a new instance per test, with setUp before and tearDown

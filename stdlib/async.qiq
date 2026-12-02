@@ -7,7 +7,7 @@
 //
 //   Task<int> a = spawn(fn() => slowSquare(3));
 //   Task<int> b = spawn(fn() => slowSquare(4));
-//   print(a->await() + b->await());   // both ran at once
+//   println(a->await() + b->await());   // both ran at once
 //
 // spawn(f) starts a function that returns a value, as a Task<T>; launch(f)
 // starts one that returns nothing, as a Job. await (or join) waits for it to

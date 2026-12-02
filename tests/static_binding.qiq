@@ -13,10 +13,10 @@ class Counter {
 }
 int first = Counter::increment();
 int second = Counter::increment();
-print(Counter::increment(), Counter::label, Counter::ratio, Counter::enabled);
+println(Counter::increment(), Counter::label, Counter::ratio, Counter::enabled);
 Counter::names = ["a", "b"];
 Counter::names[1] = "z";
-print(Counter::names);
+println(Counter::names);
 
 // Subclasses share a parent's static property unless they redeclare it.
 class Base {
@@ -27,7 +27,7 @@ class Child extends Base {
     public static int own = 20;
 }
 Child::shared = 5;
-print(Base::shared, Child::shared, Base::own, Child::own);
+println(Base::shared, Child::shared, Base::own, Child::own);
 
 // Late static binding: static:: is the class the call was made on.
 class Model {
@@ -53,11 +53,11 @@ class User extends Model {
         return "hello from a user";
     }
 }
-print(Model::tableName(), User::tableName());
+println(Model::tableName(), User::tableName());
 User user = User::create();
-print(user->greet(), user->describe());
+println(user->greet(), user->describe());
 Model plain = Model::create();
-print(plain->describe());
+println(plain->describe());
 
 // self:: and parent:: pass the called class along (forwarding).
 class Base2 {
@@ -79,7 +79,7 @@ class Derived2 extends Base2 {
         return parent::name();
     }
 }
-print(Base2::name(), Derived2::name(), Derived2::viaSelf(), Derived2::viaParent());
+println(Base2::name(), Derived2::name(), Derived2::viaSelf(), Derived2::viaParent());
 
 // parent::method() calls the parent's version of an overridden method.
 class Shape {
@@ -101,7 +101,7 @@ class Square extends Shape {
         return parent::describe() + " with side " + to_string(this->side);
     }
 }
-print(new Square(3)->describe());
+println(new Square(3)->describe());
 
 // new static on an abstract called class throws.
 abstract class Template {
@@ -110,9 +110,9 @@ abstract class Template {
     }
 }
 class Concrete extends Template {}
-print(Concrete::make());
+println(Concrete::make());
 try {
     Template t = Template::make();
 } catch (RuntimeException e) {
-    print("RuntimeException: " + e->getMessage());
+    println("RuntimeException: " + e->getMessage());
 }

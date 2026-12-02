@@ -1670,10 +1670,8 @@ enum StatementKind {
     AssignMember(Expr, String, Expr),
     /// `Class::name = value;` (any StaticTarget).
     AssignStatic(StaticTarget, String, Expr),
-    /// `print(a, b, ...)`: the values separated by spaces, then a newline.
-    /// `print(values)`, or with true, `println(values)`: the same except that
-    /// println writes each value on its own line instead of separating them
-    /// with spaces.
+    /// `print(a, b, ...)`: the values separated by spaces, and nothing after
+    /// them. With true, `println(a, b, ...)`: the same, then a newline.
     Print(Vec<Expr>, bool),
     Expression(Expr),
     Return(Option<Expr>),
@@ -5647,12 +5645,14 @@ impl Emitter {
         let exception_symbol = self.classes[self.exception_class()? as usize].symbol.clone();
 
         let mut ir = String::from(
-            "@.fmt.int = private unnamed_addr constant [6 x i8] c\"%lld\\0A\\00\", align 1\n\
-             @.fmt.bool = private unnamed_addr constant [4 x i8] c\"%s\\0A\\00\", align 1\n\
+            "@.fmt.int = private unnamed_addr constant [5 x i8] c\"%lld\\00\", align 1\n\
+             @.fmt.int.line = private unnamed_addr constant [6 x i8] c\"%lld\\0A\\00\", align 1\n\
              @.str.true = private unnamed_addr constant [5 x i8] c\"true\\00\", align 1\n\
              @.str.false = private unnamed_addr constant [6 x i8] c\"false\\00\", align 1\n\
-             @.fmt.double = private unnamed_addr constant [4 x i8] c\"%g\\0A\\00\", align 1\n\
-             @.fmt.string = private unnamed_addr constant [4 x i8] c\"%s\\0A\\00\", align 1\n\
+             @.fmt.double = private unnamed_addr constant [3 x i8] c\"%g\\00\", align 1\n\
+             @.fmt.double.line = private unnamed_addr constant [4 x i8] c\"%g\\0A\\00\", align 1\n\
+             @.fmt.string = private unnamed_addr constant [3 x i8] c\"%s\\00\", align 1\n\
+             @.fmt.string.line = private unnamed_addr constant [4 x i8] c\"%s\\0A\\00\", align 1\n\
              @.str.null = private unnamed_addr constant [5 x i8] c\"null\\00\", align 1\n",
         );
         for global in &self.string_globals {
@@ -6271,8 +6271,8 @@ impl Emitter {
                     };
                     if let [value] = values.as_slice() {
                         if scalar(value) {
-                            // One scalar: a single printf, as before.
-                            self.emit_print_scalar(value, &mut body);
+                            // One scalar: a single printf.
+                            self.emit_print_scalar(value, *lines, &mut body);
                             continue;
                         }
                     }
@@ -6280,8 +6280,7 @@ impl Emitter {
                     // runtime from a type descriptor, separated by spaces.
                     for (index, value) in values.iter().enumerate() {
                         if index > 0 {
-                            // println puts each value on its own line.
-                            body.push_str(if *lines { "  call void @qiq_print_newline()\n" } else { "  call void @qiq_print_space()\n" });
+                            body.push_str("  call void @qiq_print_space()\n");
                         }
                         let descriptor = self.type_descriptor(value.value_type);
                         let descriptor = self.emit_expression(&Expr::Text(descriptor), &variables, &mut body)?;
@@ -6295,7 +6294,10 @@ impl Emitter {
                             descriptor.operand
                         ));
                     }
-                    body.push_str("  call void @qiq_print_newline()\n");
+                    // println ends the line; print leaves it open.
+                    if *lines {
+                        body.push_str("  call void @qiq_print_newline()\n");
+                    }
                 }
                 StatementKind::Expression(expression) => {
                     // A call can stand alone; any result it returns is discarded
@@ -12659,28 +12661,30 @@ impl Emitter {
         })
     }
 
-    /// Prints one scalar or null with a single printf and a newline.
-    fn emit_print_scalar(&mut self, value: &Value, body: &mut String) {
+    /// Prints one scalar or null with a single printf, followed by a newline
+    /// for println.
+    fn emit_print_scalar(&mut self, value: &Value, line: bool, body: &mut String) {
+        let line = if line { ".line" } else { "" };
         match value.value_type {
             ValueType::Int => body.push_str(&format!(
-                "  call i32 (ptr, ...) @printf(ptr @.fmt.int, i64 {})\n",
+                "  call i32 (ptr, ...) @printf(ptr @.fmt.int{line}, i64 {})\n",
                 value.operand
             )),
             ValueType::Double => body.push_str(&format!(
-                "  call i32 (ptr, ...) @printf(ptr @.fmt.double, double {})\n",
+                "  call i32 (ptr, ...) @printf(ptr @.fmt.double{line}, double {})\n",
                 value.operand
             )),
             ValueType::Bool => {
                 let register = self.new_register();
                 body.push_str(&format!(
-                    "  {register} = select i1 {}, ptr @.str.true, ptr @.str.false\n  call i32 (ptr, ...) @printf(ptr @.fmt.bool, ptr {register})\n",
+                    "  {register} = select i1 {}, ptr @.str.true, ptr @.str.false\n  call i32 (ptr, ...) @printf(ptr @.fmt.string{line}, ptr {register})\n",
                     value.operand
                 ));
             }
             ValueType::Byte => {
                 let register = self.new_register();
                 body.push_str(&format!(
-                    "  {register} = zext i8 {} to i64\n  call i32 (ptr, ...) @printf(ptr @.fmt.int, i64 {register})\n",
+                    "  {register} = zext i8 {} to i64\n  call i32 (ptr, ...) @printf(ptr @.fmt.int{line}, i64 {register})\n",
                     value.operand
                 ));
             }
@@ -12690,13 +12694,13 @@ impl Emitter {
                 let null = self.new_register();
                 let text = self.new_register();
                 body.push_str(&format!(
-                    "  {null} = icmp eq ptr {operand}, null\n  {text} = select i1 {null}, ptr @.str.null, ptr {operand}\n  call i32 (ptr, ...) @printf(ptr @.fmt.string, ptr {text})\n",
+                    "  {null} = icmp eq ptr {operand}, null\n  {text} = select i1 {null}, ptr @.str.null, ptr {operand}\n  call i32 (ptr, ...) @printf(ptr @.fmt.string{line}, ptr {text})\n",
                     operand = value.operand
                 ));
             }
-            ValueType::Null => body.push_str(
-                "  call i32 (ptr, ...) @printf(ptr @.fmt.string, ptr @.str.null)\n",
-            ),
+            ValueType::Null => body.push_str(&format!(
+                "  call i32 (ptr, ...) @printf(ptr @.fmt.string{line}, ptr @.str.null)\n",
+            )),
             ValueType::Void | ValueType::Array(_) | ValueType::Map(_) | ValueType::Class(_) | ValueType::Function(_) | ValueType::Nullable(_) | ValueType::TypeParam(_) | ValueType::Applied(_) => {
                 unreachable!("only scalars and null take the printf path")
             }
@@ -18006,13 +18010,20 @@ mod tests {
     }
 
     #[test]
-    fn println_is_print_with_lines() {
-        let ir = compile_source("println(1, \"a\"); print(1, \"a\"); println(\"one\");").unwrap();
-        let main = ir.split("define i32 @main").nth(1).unwrap();
-        // Between println's values a newline; between print's a space.
-        let first = main.find("@qiq_print_newline()").unwrap();
-        let space = main.find("@qiq_print_space()").unwrap();
-        assert!(first < space, "{main}");
+    fn println_is_print_with_a_newline() {
+        // Both separate values with spaces; only println ends the line.
+        let print = compile_source("print(1, \"a\");").unwrap();
+        let main = main_ir(&print);
+        assert!(main.contains("@qiq_print_space()"), "{main}");
+        assert!(!main.contains("@qiq_print_newline()"), "{main}");
+        let println = compile_source("println(1, \"a\");").unwrap();
+        let main = main_ir(&println);
+        assert!(main.find("@qiq_print_space()").unwrap() < main.find("@qiq_print_newline()").unwrap(), "{main}");
+        // One scalar: a single printf, with the newline in its format for println.
+        assert!(main_ir(&compile_source("print(7);").unwrap()).contains("@printf(ptr @.fmt.int, i64 7)"));
+        assert!(main_ir(&compile_source("println(7);").unwrap()).contains("@printf(ptr @.fmt.int.line, i64 7)"));
+        assert!(!main_ir(&compile_source("print();").unwrap()).contains("@qiq_print"));
+        assert!(main_ir(&compile_source("println();").unwrap()).contains("call void @qiq_print_newline()"));
         assert_eq!(compile_source("println(1)").unwrap_err(), "1:11: expected ';' after println statement");
         assert_eq!(compile_source("println 1;").unwrap_err(), "1:9: expected '(' after 'println'");
         // Whatever print accepts, println accepts (even a void call, as print does).
@@ -20887,9 +20898,9 @@ mod tests {
         assert!(ir.contains("c\"msab\\00\""));
         assert!(ir.contains("c\"o\\00\""));
         assert!(main.contains("call void @qiq_print_value(ptr getelementptr"), "{main}");
-        // Several values: separated by spaces, one newline at the end.
+        // Several values: separated by spaces, and print adds no newline.
         assert!(main.contains("call void @qiq_print_space()"));
-        assert_eq!(main.matches("call void @qiq_print_newline()").count(), 4, "{main}");
+        assert_eq!(main.matches("call void @qiq_print_newline()").count(), 0, "{main}");
         // The class name table is visible to the runtime.
         assert!(ir.contains("@qiq_class_names = unnamed_addr constant ["));
     }
@@ -20900,7 +20911,7 @@ mod tests {
         let main = main_ir(&ir);
         assert!(main.contains("call i32 (ptr, ...) @printf(ptr @.fmt.int, i64 7)"));
         assert!(!main.contains("@qiq_print_value"), "{main}");
-        assert!(compile_source("print();").unwrap().contains("call void @qiq_print_newline()"));
+        assert!(compile_source("println();").unwrap().contains("call void @qiq_print_newline()"));
         assert!(compile_source("function f(): void {} print(f());").is_ok());
     }
 

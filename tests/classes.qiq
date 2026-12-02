@@ -11,4 +11,4 @@ class Person {
 }
 
 Person person = new Person("Alias");
-print(person->getName());
+println(person->getName());

@@ -70,7 +70,7 @@ STRINGS = {
             "examples": [
                 {
                     "title": "Positive and negative positions",
-                    "code": 'string text = "héllo wörld";\nprint(substr(text, 6));\nprint(substr(text, 1, 4));\nprint(substr(text, -5, 3));\nprint(substr(text, 0, -6));',
+                    "code": 'string text = "héllo wörld";\nprintln(substr(text, 6));\nprintln(substr(text, 1, 4));\nprintln(substr(text, -5, 3));\nprintln(substr(text, 0, -6));',
                     "output": "wörld\néllo\nwör\nhéllo",
                 }
             ],
@@ -94,7 +94,7 @@ STRINGS = {
             "examples": [
                 {
                     "title": "Searching with and without an offset",
-                    "code": 'print(strpos("héllo wörld", "wörld"));\nprint(strpos("ab-ab", "ab", 1));\nif (strpos("hello", "z") == -1) {\n    print("not found");\n}',
+                    "code": 'println(strpos("héllo wörld", "wörld"));\nprintln(strpos("ab-ab", "ab", 1));\nif (strpos("hello", "z") == -1) {\n    println("not found");\n}',
                     "output": "6\n3\nnot found",
                 }
             ],
@@ -112,7 +112,7 @@ STRINGS = {
             "examples": [
                 {
                     "title": "Basic use",
-                    "code": 'string text = "héllo wörld";\nif (str_contains(text, "wö")) {\n    print("found");\n}\nprint(str_contains(text, "W"));',
+                    "code": 'string text = "héllo wörld";\nif (str_contains(text, "wö")) {\n    println("found");\n}\nprintln(str_contains(text, "W"));',
                     "output": "found\nfalse",
                 }
             ],
@@ -129,7 +129,7 @@ STRINGS = {
             "examples": [
                 {
                     "title": "Sorting by name",
-                    "code": 'class City {\n    function __construct(public string name, public int people) {}\n}\nCity[] cities = [new City("Lagos", 15), new City("Berlin", 4), new City("Delhi", 33)];\nforeach (usort(cities, fn(a, b) => strcmp(a->name, b->name)) as city) {\n    print(city->name);\n}\nprint(strcmp("a", "b"), strcmp("b", "b"), strcmp("b", "a"));',
+                    "code": 'class City {\n    function __construct(public string name, public int people) {}\n}\nCity[] cities = [new City("Lagos", 15), new City("Berlin", 4), new City("Delhi", 33)];\nforeach (usort(cities, fn(a, b) => strcmp(a->name, b->name)) as city) {\n    println(city->name);\n}\nprintln(strcmp("a", "b"), strcmp("b", "b"), strcmp("b", "a"));',
                     "output": "Berlin\nDelhi\nLagos\n-1 0 1",
                 }
             ],
@@ -146,7 +146,7 @@ STRINGS = {
             "examples": [
                 {
                     "title": "Checking a prefix",
-                    "code": 'string url = "https://example.com";\nif (str_starts_with(url, "https://")) {\n    print("secure");\n}\nprint(str_starts_with(url, "http:"));',
+                    "code": 'string url = "https://example.com";\nif (str_starts_with(url, "https://")) {\n    println("secure");\n}\nprintln(str_starts_with(url, "http:"));',
                     "output": "secure\nfalse",
                 }
             ],
@@ -164,7 +164,7 @@ STRINGS = {
             "examples": [
                 {
                     "title": "Checking a file extension",
-                    "code": 'string name = "report.qiq";\nif (str_ends_with(name, ".qiq")) {\n    print("a qiq source file");\n}',
+                    "code": 'string name = "report.qiq";\nif (str_ends_with(name, ".qiq")) {\n    println("a qiq source file");\n}',
                     "output": "a qiq source file",
                 }
             ],
@@ -185,7 +185,7 @@ STRINGS = {
             "examples": [
                 {
                     "title": "Replacing text",
-                    "code": 'print(str_replace("ö", "oe", "héllo wörld"));\nprint(str_replace("a", "", "banana"));',
+                    "code": 'println(str_replace("ö", "oe", "héllo wörld"));\nprintln(str_replace("a", "", "banana"));',
                     "output": "héllo woerld\nbnn",
                 }
             ],
@@ -199,7 +199,7 @@ STRINGS = {
             "description": "Replaces <code>&amp;</code>, <code>&lt;</code>, <code>&gt;</code>, <code>&quot;</code>, and <code>'</code> with HTML entities, as PHP's <code>htmlspecialchars</code> does by default, so text from users can be put in an HTML page or attribute without being read as markup.",
             "return_description": "The escaped text.",
             "errors": [],
-            "examples": [{"title": "Escaping user input", "code": 'string name = "<b>Tom</b> & \'Jerry\'";\nprint("<p>Hello, " + htmlspecialchars(name) + "</p>");', "output": "<p>Hello, &lt;b&gt;Tom&lt;/b&gt; &amp; &#039;Jerry&#039;</p>"}],
+            "examples": [{"title": "Escaping user input", "code": 'string name = "<b>Tom</b> & \'Jerry\'";\nprintln("<p>Hello, " + htmlspecialchars(name) + "</p>");', "output": "<p>Hello, &lt;b&gt;Tom&lt;/b&gt; &amp; &#039;Jerry&#039;</p>"}],
             "see_also": ["str_replace", "rawurlencode"],
         },
         {
@@ -246,17 +246,17 @@ STRINGS = {
             "examples": [
                 {
                     "title": "Padding and precision",
-                    "code": 'print(sprintf("%-8s|%6.2f|%05d|%+d", "price", 3.14159, 42, 7));\nprint(sprintf("%x %X %o %b", 255, 255, 8, 5));\nprint(sprintf("%\'*10s|%-10s|", "right", "left"));',
+                    "code": 'println(sprintf("%-8s|%6.2f|%05d|%+d", "price", 3.14159, 42, 7));\nprintln(sprintf("%x %X %o %b", 255, 255, 8, 5));\nprintln(sprintf("%\'*10s|%-10s|", "right", "left"));',
                     "output": "price   |  3.14|00042|+7\nff FF 10 101\n*****right|left      |",
                 },
                 {
                     "title": "A table of rows",
-                    "code": 'string[] items = ["Coffee", "Croissant"];\ndouble[] prices = [3.5, 2.25];\nint i = 0;\nwhile (i < len(items)) {\n    print(sprintf("%-10s %6.2f", items[i], prices[i]));\n    i = i + 1;\n}',
+                    "code": 'string[] items = ["Coffee", "Croissant"];\ndouble[] prices = [3.5, 2.25];\nint i = 0;\nwhile (i < len(items)) {\n    println(sprintf("%-10s %6.2f", items[i], prices[i]));\n    i = i + 1;\n}',
                     "output": "Coffee       3.50\nCroissant    2.25",
                 },
                 {
                     "title": "Characters, not bytes",
-                    "code": 'print(sprintf("[%-7s] [%.2s] [%2$s again]", "héllo", "日本語"));',
+                    "code": 'println(sprintf("[%-7s] [%.2s] [%2$s again]", "héllo", "日本語"));',
                     "output": "[héllo  ] [日本] [日本語 again]",
                 },
             ],
@@ -277,7 +277,7 @@ STRINGS = {
             "examples": [
                 {
                     "title": "Drawing a line",
-                    "code": 'print(str_repeat("=-", 5));\nprint(str_repeat("ab", 0) == "");',
+                    "code": 'println(str_repeat("=-", 5));\nprintln(str_repeat("ab", 0) == "");',
                     "output": "=-=-=-=-=-\ntrue",
                 }
             ],
@@ -294,7 +294,7 @@ STRINGS = {
             "examples": [
                 {
                     "title": "Several scripts",
-                    "code": 'print(strtoupper("héllo wörld"));\nprint(strtoupper("αβγ абв"));',
+                    "code": 'println(strtoupper("héllo wörld"));\nprintln(strtoupper("αβγ абв"));',
                     "output": "HÉLLO WÖRLD\nΑΒΓ АБВ",
                 }
             ],
@@ -312,7 +312,7 @@ STRINGS = {
             "examples": [
                 {
                     "title": "Basic use",
-                    "code": 'print(strtolower("ÀÉÎÕÜ ΑΒΓ АБВ"));',
+                    "code": 'println(strtolower("ÀÉÎÕÜ ΑΒΓ АБВ"));',
                     "output": "àéîõü αβγ абв",
                 }
             ],
@@ -326,7 +326,7 @@ STRINGS = {
             "description": "Returns <code>text</code> with its first character converted to uppercase, using the same rules as <code>strtoupper</code>.",
             "return_description": "The resulting string.",
             "errors": [NULL_STRING],
-            "examples": [{"title": "Basic use", "code": 'print(ucfirst("élan"));\nprint(ucfirst("hello world"));', "output": "Élan\nHello world"}],
+            "examples": [{"title": "Basic use", "code": 'println(ucfirst("élan"));\nprintln(ucfirst("hello world"));', "output": "Élan\nHello world"}],
             "see_also": ["strtoupper", "strtolower"],
         },
         {
@@ -337,7 +337,7 @@ STRINGS = {
             "description": "Returns the characters of <code>text</code> in reverse order. Unlike PHP's byte-wise <code>strrev</code>, multi-byte UTF-8 characters stay intact.",
             "return_description": "The reversed string.",
             "errors": [NULL_STRING],
-            "examples": [{"title": "Basic use", "code": 'print(strrev("añb界"));', "output": "界bña"}],
+            "examples": [{"title": "Basic use", "code": 'println(strrev("añb界"));', "output": "界bña"}],
             "see_also": ["substr"],
         },
         {
@@ -354,7 +354,7 @@ STRINGS = {
             "examples": [
                 {
                     "title": "Whitespace and other characters",
-                    "code": 'print("[" + trim("  padded \\n") + "]");\nprint(trim("--==héllo==--", "-="));',
+                    "code": 'println("[" + trim("  padded \\n") + "]");\nprintln(trim("--==héllo==--", "-="));',
                     "output": "[padded]\nhéllo",
                 }
             ],
@@ -376,7 +376,7 @@ STRINGS = {
             "examples": [
                 {
                     "title": "Splitting and limiting",
-                    "code": 'print(explode(",", "a,b,c,d"));\nprint(explode(",", "a,b,c,d", 2));\nprint(explode(",", "a,b,c,d", -1));\nprint(explode(",", "no separator"));',
+                    "code": 'println(explode(",", "a,b,c,d"));\nprintln(explode(",", "a,b,c,d", 2));\nprintln(explode(",", "a,b,c,d", -1));\nprintln(explode(",", "no separator"));',
                     "output": '["a", "b", "c", "d"]\n["a", "b,c,d"]\n["a", "b", "c"]\n["no separator"]',
                 }
             ],
@@ -395,7 +395,7 @@ STRINGS = {
             "examples": [
                 {
                     "title": "Joining words",
-                    "code": 'string[] words = ["red", "green", "blue"];\nprint(implode(", ", words));\nprint(implode("-", explode(" ", "a b c")));',
+                    "code": 'string[] words = ["red", "green", "blue"];\nprintln(implode(", ", words));\nprintln(implode("-", explode(" ", "a b c")));',
                     "output": "red, green, blue\na-b-c",
                 }
             ],
@@ -410,7 +410,7 @@ STRINGS = {
             "description": "Returns the UTF-8 encoding of <code>text</code>, one element per byte.",
             "return_description": "The bytes. A character outside ASCII takes two to four bytes.",
             "errors": [NULL_STRING],
-            "examples": [{"title": "Encoding a string", "code": 'print(string_to_bytes("héllo"));', "output": "[104, 195, 169, 108, 108, 111]"}],
+            "examples": [{"title": "Encoding a string", "code": 'println(string_to_bytes("héllo"));', "output": "[104, 195, 169, 108, 108, 111]"}],
             "see_also": ["bytes_to_string", "file_put_bytes"],
         },
         {
@@ -427,7 +427,7 @@ STRINGS = {
             "examples": [
                 {
                     "title": "Decoding, and rejecting invalid UTF-8",
-                    "code": 'print(bytes_to_string([104, 195, 169]));\ntry {\n    print(bytes_to_string([104, 255]));\n} catch (InvalidUtf8Exception e) {\n    print("not text: " + e->getMessage());\n}',
+                    "code": 'println(bytes_to_string([104, 195, 169]));\ntry {\n    println(bytes_to_string([104, 255]));\n} catch (InvalidUtf8Exception e) {\n    println("not text: " + e->getMessage());\n}',
                     "output": "hé\nnot text: invalid UTF-8 string",
                 }
             ],
@@ -457,9 +457,9 @@ FILES = {
 ```qiq
 try {
     string config = file_get_contents("config.txt");
-    print(config);
+    println(config);
 } catch (FileNotFoundException e) {
-    print("no config file, using defaults");
+    println("no config file, using defaults");
 }
 ```
 ```output
@@ -477,7 +477,7 @@ no config file, using defaults
             "examples": [
                 {
                     "title": "Writing and reading back",
-                    "code": 'int written = file_put_contents("notes.txt", "first line\\nsecond line");\nstring text = file_get_contents("notes.txt");\nprint(len(text));\nprint(text);',
+                    "code": 'int written = file_put_contents("notes.txt", "first line\\nsecond line");\nstring text = file_get_contents("notes.txt");\nprintln(len(text));\nprintln(text);',
                     "output": "22\nfirst line\nsecond line",
                 }
             ],
@@ -498,7 +498,7 @@ no config file, using defaults
             "examples": [
                 {
                     "title": "Replacing and appending",
-                    "code": 'int a = file_put_contents("log.txt", "started\\n");\nint b = file_put_contents("log.txt", "héllo\\n", append: true);\nprint(a, b);\nprint(file("log.txt"));',
+                    "code": 'int a = file_put_contents("log.txt", "started\\n");\nint b = file_put_contents("log.txt", "héllo\\n", append: true);\nprintln(a, b);\nprintln(file("log.txt"));',
                     "output": '8 7\n["started", "héllo"]',
                 }
             ],
@@ -515,7 +515,7 @@ no config file, using defaults
             "examples": [
                 {
                     "title": "Processing a CSV file line by line",
-                    "code": 'int written = file_put_contents("people.csv", "name,age\\nada,36\\nlin,29\\n");\nforeach (file("people.csv") as number => line) {\n    string[] fields = explode(",", line);\n    print(number, fields[0], fields[1]);\n}',
+                    "code": 'int written = file_put_contents("people.csv", "name,age\\nada,36\\nlin,29\\n");\nforeach (file("people.csv") as number => line) {\n    string[] fields = explode(",", line);\n    println(number, fields[0], fields[1]);\n}',
                     "output": "0 name age\n1 ada 36\n2 lin 29",
                 }
             ],
@@ -533,7 +533,7 @@ no config file, using defaults
             "examples": [
                 {
                     "title": "Guarding a read",
-                    "code": 'if (file_exists("settings.txt")) {\n    print(file_get_contents("settings.txt"));\n} else {\n    print("no settings");\n}',
+                    "code": 'if (file_exists("settings.txt")) {\n    println(file_get_contents("settings.txt"));\n} else {\n    println("no settings");\n}',
                     "output": "no settings",
                 }
             ],
@@ -550,7 +550,7 @@ no config file, using defaults
             "examples": [
                 {
                     "title": "Files and directories",
-                    "code": 'int written = file_put_contents("data.txt", "x");\nprint(is_file("data.txt"), is_file("."), is_file("missing.txt"));',
+                    "code": 'int written = file_put_contents("data.txt", "x");\nprintln(is_file("data.txt"), is_file("."), is_file("missing.txt"));',
                     "output": "true false false",
                 }
             ],
@@ -564,7 +564,7 @@ no config file, using defaults
             "description": "Checks whether <code>path</code> exists and is a directory.",
             "return_description": "<code>true</code> for a directory; <code>false</code> for a file or a missing path.",
             "errors": ["<code>RuntimeException</code> if <code>path</code> is <code>null</code>."],
-            "examples": [{"title": "Basic use", "code": 'print(is_dir("."), is_dir("missing"));', "output": "true false"}],
+            "examples": [{"title": "Basic use", "code": 'println(is_dir("."), is_dir("missing"));', "output": "true false"}],
             "see_also": ["is_file", "scandir"],
         },
         {
@@ -578,7 +578,7 @@ no config file, using defaults
             "examples": [
                 {
                     "title": "Listing a directory",
-                    "code": 'int a = file_put_contents("b.txt", "");\nint b = file_put_contents("a.txt", "");\nforeach (scandir(".") as name) {\n    if (str_ends_with(name, ".txt")) {\n        print(name);\n    }\n}',
+                    "code": 'int a = file_put_contents("b.txt", "");\nint b = file_put_contents("a.txt", "");\nforeach (scandir(".") as name) {\n    if (str_ends_with(name, ".txt")) {\n        println(name);\n    }\n}',
                     "output": "a.txt\nb.txt",
                 }
             ],
@@ -596,7 +596,7 @@ no config file, using defaults
             "examples": [
                 {
                     "title": "Checking a file signature",
-                    "code": 'int written = file_put_bytes("image.png", [137, 80, 78, 71, 13, 10, 26, 10]);\nbyte[] data = file_get_bytes("image.png");\nif (data[0] == 137 && data[1] == 80) {\n    print("looks like a PNG");\n}',
+                    "code": 'int written = file_put_bytes("image.png", [137, 80, 78, 71, 13, 10, 26, 10]);\nbyte[] data = file_get_bytes("image.png");\nif (data[0] == 137 && data[1] == 80) {\n    println("looks like a PNG");\n}',
                     "output": "looks like a PNG",
                 }
             ],
@@ -617,7 +617,7 @@ no config file, using defaults
             "examples": [
                 {
                     "title": "Copying a file byte for byte",
-                    "code": 'int a = file_put_bytes("original.bin", [0, 255, 7]);\nint b = file_put_bytes("copy.bin", file_get_bytes("original.bin"));\nprint(b, file_get_bytes("copy.bin"));',
+                    "code": 'int a = file_put_bytes("original.bin", [0, 255, 7]);\nint b = file_put_bytes("copy.bin", file_get_bytes("original.bin"));\nprintln(b, file_get_bytes("copy.bin"));',
                     "output": "3 [0, 255, 7]",
                 }
             ],
@@ -631,7 +631,7 @@ no config file, using defaults
             "description": "Gives the name at the end of <code>path</code>, ignoring trailing slashes. It works on the text alone and doesn't look at the disk.",
             "return_description": "The last part: <code>c</code> for <code>/a/b/c/</code>. <code>/</code> for <code>/</code>, and <code>.</code> for an empty path.",
             "errors": ["<code>RuntimeException</code> if <code>path</code> is <code>null</code>."],
-            "examples": [{"title": "Basic use", "code": 'print(basename("/home/ada/notes.txt"), basename("src/"), basename("/"));', "output": "notes.txt src /"}],
+            "examples": [{"title": "Basic use", "code": 'println(basename("/home/ada/notes.txt"), basename("src/"), basename("/"));', "output": "notes.txt src /"}],
             "notes": ["Unlike PHP's <code>basename</code>, there's no suffix parameter; take the extension off with <code>path_ext</code>."],
             "see_also": ["dirname", "path_ext", "path_join"],
         },
@@ -643,7 +643,7 @@ no config file, using defaults
             "description": "Gives the directory part of <code>path</code>: everything before the last part, ignoring trailing slashes, cleaned as <code>path_clean</code> does. It works on the text alone.",
             "return_description": "The directory: <code>/a/b</code> for <code>/a/b/c/</code>, <code>/</code> for <code>/a</code>, and <code>.</code> for a path with one part. <code>path_join(dirname(p), basename(p))</code> is <code>path_clean(p)</code>.",
             "errors": ["<code>RuntimeException</code> if <code>path</code> is <code>null</code>."],
-            "examples": [{"title": "Basic use", "code": 'print(dirname("/home/ada/notes.txt"), dirname("src/main.qiq"), dirname("main.qiq"));', "output": "/home/ada src ."}],
+            "examples": [{"title": "Basic use", "code": 'println(dirname("/home/ada/notes.txt"), dirname("src/main.qiq"), dirname("main.qiq"));', "output": "/home/ada src ."}],
             "see_also": ["basename", "path_join", "path_clean"],
         },
         {
@@ -657,12 +657,12 @@ no config file, using defaults
             "examples": [
                 {
                     "title": "Basic use",
-                    "code": 'print(path_ext("photo.JPG"), path_ext("backup.tar.gz"));\nprint(len(path_ext("README")), len(path_ext(".bashrc")));',
+                    "code": 'println(path_ext("photo.JPG"), path_ext("backup.tar.gz"));\nprintln(len(path_ext("README")), len(path_ext(".bashrc")));',
                     "output": ".JPG .gz\n0 0",
                 },
                 {
                     "title": "The name without its extension",
-                    "code": 'string name = basename("docs/report.pdf");\nprint(substr(name, 0, len(name) - len(path_ext(name))));',
+                    "code": 'string name = basename("docs/report.pdf");\nprintln(substr(name, 0, len(name) - len(path_ext(name))));',
                     "output": "report",
                 },
             ],
@@ -679,7 +679,7 @@ no config file, using defaults
             "examples": [
                 {
                     "title": "Basic use",
-                    "code": 'print(path_join("/var/www/", "assets", "logo.png"));\nprint(path_join("a/b", "../c"));\nstring[] parts = ["local", "bin"];\nprint(path_join("/usr", ...parts));',
+                    "code": 'println(path_join("/var/www/", "assets", "logo.png"));\nprintln(path_join("a/b", "../c"));\nstring[] parts = ["local", "bin"];\nprintln(path_join("/usr", ...parts));',
                     "output": "/var/www/assets/logo.png\na/c\n/usr/local/bin",
                 }
             ],
@@ -694,7 +694,7 @@ no config file, using defaults
             "description": "Gives the shortest path to the same place, by the text alone: one <code>/</code> between parts, no <code>.</code> parts, no trailing slash, and each <code>..</code> removed along with the part before it. At the root, <code>..</code> stays at the root; a relative path keeps the <code>..</code> parts it can't remove.",
             "return_description": "The cleaned path; <code>.</code> for an empty one.",
             "errors": ["<code>RuntimeException</code> if <code>path</code> is <code>null</code>."],
-            "examples": [{"title": "Basic use", "code": 'print(path_clean("a//b/./../c/"), path_clean("/../x"), path_clean("../../a"), path_clean(""));', "output": "a/c /x ../../a ."}],
+            "examples": [{"title": "Basic use", "code": 'println(path_clean("a//b/./../c/"), path_clean("/../x"), path_clean("../../a"), path_clean(""));', "output": "a/c /x ../../a ."}],
             "notes": ["The text alone decides, so <code>a/..</code> becomes <code>.</code> even when <code>a</code> is a symbolic link elsewhere. To resolve links, use <code>realpath</code>."],
             "see_also": ["path_join", "realpath", "path_rel"],
         },
@@ -706,7 +706,7 @@ no config file, using defaults
             "description": "Checks whether <code>path</code> starts with <code>/</code>.",
             "return_description": "<code>true</code> for an absolute path; <code>false</code> for a relative one, which starts from the current directory.",
             "errors": ["<code>RuntimeException</code> if <code>path</code> is <code>null</code>."],
-            "examples": [{"title": "Basic use", "code": 'print(path_is_absolute("/etc/hosts"), path_is_absolute("notes.txt"));', "output": "true false"}],
+            "examples": [{"title": "Basic use", "code": 'println(path_is_absolute("/etc/hosts"), path_is_absolute("notes.txt"));', "output": "true false"}],
             "see_also": ["realpath", "getcwd"],
         },
         {
@@ -720,7 +720,7 @@ no config file, using defaults
                 "<code>InvalidArgumentException</code> if one path is absolute and the other relative, or if <code>base</code> climbs above where it starts (as <code>..</code> does), so no relative path leads from it.",
                 "<code>RuntimeException</code> if a path is <code>null</code>.",
             ],
-            "examples": [{"title": "Basic use", "code": 'print(path_rel("/srv/app", "/srv/app/static/site.css"));\nprint(path_rel("/srv/app/static", "/srv/data"));', "output": "static/site.css\n../../data"}],
+            "examples": [{"title": "Basic use", "code": 'println(path_rel("/srv/app", "/srv/app/static/site.css"));\nprintln(path_rel("/srv/app/static", "/srv/data"));', "output": "static/site.css\n../../data"}],
             "see_also": ["path_join", "realpath"],
         },
         {
@@ -731,7 +731,7 @@ no config file, using defaults
             "description": "Resolves <code>path</code> on the disk: makes it absolute from the current directory, and resolves <code>.</code>, <code>..</code>, and symbolic links.",
             "return_description": "The absolute path.",
             "errors": FILE_ERRORS + ["<code>InvalidUtf8Exception</code> if the path isn't valid UTF-8."],
-            "examples": [{"title": "Basic use", "code": 'mkdir("site");\nprint(realpath("site/..") == getcwd(), path_is_absolute(realpath("site")));', "output": "true true"}],
+            "examples": [{"title": "Basic use", "code": 'mkdir("site");\nprintln(realpath("site/..") == getcwd(), path_is_absolute(realpath("site")));', "output": "true true"}],
             "see_also": ["path_clean", "getcwd"],
         },
         {
@@ -745,7 +745,7 @@ no config file, using defaults
             "description": "Creates the directory <code>path</code>, which anyone can read and enter (as the system's umask allows).",
             "return_description": "Nothing.",
             "errors": FILE_ERRORS + ["<code>IOException</code> if the path already exists (without <code>recursive</code>), or exists as a file."],
-            "examples": [{"title": "Creating nested directories", "code": 'mkdir("build/assets/img", recursive: true);\nmkdir("build/assets/img", recursive: true);\nprint(is_dir("build/assets/img"));', "output": "true"}],
+            "examples": [{"title": "Creating nested directories", "code": 'mkdir("build/assets/img", recursive: true);\nmkdir("build/assets/img", recursive: true);\nprintln(is_dir("build/assets/img"));', "output": "true"}],
             "see_also": ["rmdir", "is_dir", "temp_dir"],
         },
         {
@@ -759,7 +759,7 @@ no config file, using defaults
             "description": "Removes the directory <code>path</code>. Without <code>recursive</code> it must be empty. With it, the files and directories inside are removed too; symbolic links inside are removed, not followed.",
             "return_description": "Nothing.",
             "errors": FILE_ERRORS + ["<code>IOException</code> if the directory isn't empty (without <code>recursive</code>), or <code>path</code> isn't a directory."],
-            "examples": [{"title": "Removing a directory tree", "code": 'mkdir("out/logs", recursive: true);\nint n = file_put_contents("out/logs/today.log", "ok");\nrmdir("out", recursive: true);\nprint(file_exists("out"));', "output": "false"}],
+            "examples": [{"title": "Removing a directory tree", "code": 'mkdir("out/logs", recursive: true);\nint n = file_put_contents("out/logs/today.log", "ok");\nrmdir("out", recursive: true);\nprintln(file_exists("out"));', "output": "false"}],
             "notes": ["<code>recursive</code> deletes without asking; check the path you pass it."],
             "see_also": ["mkdir", "unlink"],
         },
@@ -771,7 +771,7 @@ no config file, using defaults
             "description": "Deletes the file (or symbolic link) at <code>path</code>. A program that still has the file open can go on using it.",
             "return_description": "Nothing.",
             "errors": FILE_ERRORS + ["<code>IOException</code> if <code>path</code> is a directory; remove those with <code>rmdir</code>."],
-            "examples": [{"title": "Basic use", "code": 'int n = file_put_contents("old.txt", "x");\nunlink("old.txt");\nprint(file_exists("old.txt"));', "output": "false"}],
+            "examples": [{"title": "Basic use", "code": 'int n = file_put_contents("old.txt", "x");\nunlink("old.txt");\nprintln(file_exists("old.txt"));', "output": "false"}],
             "see_also": ["rmdir", "rename"],
         },
         {
@@ -782,7 +782,7 @@ no config file, using defaults
             "description": "Moves <code>from</code> to <code>to</code> in one step, replacing a file already at <code>to</code>. Writing a new file and renaming it over the old one replaces a file so that readers never see it half written.",
             "return_description": "Nothing.",
             "errors": FILE_ERRORS + ["<code>IOException</code> if the two paths are on different file systems; <code>copy</code> then <code>unlink</code> instead."],
-            "examples": [{"title": "Replacing a file safely", "code": 'int n = file_put_contents("config.json.new", "{}");\nrename("config.json.new", "config.json");\nprint(file_get_contents("config.json"), file_exists("config.json.new"));', "output": "{} false"}],
+            "examples": [{"title": "Replacing a file safely", "code": 'int n = file_put_contents("config.json.new", "{}");\nrename("config.json.new", "config.json");\nprintln(file_get_contents("config.json"), file_exists("config.json.new"));', "output": "{} false"}],
             "see_also": ["copy", "unlink"],
         },
         {
@@ -793,7 +793,7 @@ no config file, using defaults
             "description": "Copies the contents and permissions of the file <code>from</code> to <code>to</code>, replacing a file already there.",
             "return_description": "Nothing.",
             "errors": FILE_ERRORS + ["<code>IOException</code> if <code>from</code> is a directory, or <code>from</code> and <code>to</code> are the same file."],
-            "examples": [{"title": "Basic use", "code": 'int n = file_put_contents("a.txt", "hello");\ncopy("a.txt", "b.txt");\nprint(file_get_contents("b.txt"));', "output": "hello"}],
+            "examples": [{"title": "Basic use", "code": 'int n = file_put_contents("a.txt", "hello");\ncopy("a.txt", "b.txt");\nprintln(file_get_contents("b.txt"));', "output": "hello"}],
             "see_also": ["rename", "file_get_bytes"],
         },
         {
@@ -804,7 +804,7 @@ no config file, using defaults
             "description": "Gives the size of the file at <code>path</code>.",
             "return_description": "The size in bytes.",
             "errors": FILE_ERRORS,
-            "examples": [{"title": "Basic use", "code": 'int n = file_put_contents("hi.txt", "héllo");\nprint(filesize("hi.txt"));', "output": "6"}],
+            "examples": [{"title": "Basic use", "code": 'int n = file_put_contents("hi.txt", "héllo");\nprintln(filesize("hi.txt"));', "output": "6"}],
             "see_also": ["filemtime", "file_exists"],
         },
         {
@@ -815,7 +815,7 @@ no config file, using defaults
             "description": "Gives the time the contents of <code>path</code> last changed.",
             "return_description": "A timestamp: seconds since 1970-01-01 00:00:00 UTC, as <code>time()</code> gives and <code>DateTime::fromTimestamp</code> takes (both in <code>std/time</code>).",
             "errors": FILE_ERRORS,
-            "examples": [{"title": "Basic use", "code": 'int n = file_put_contents("log.txt", "x");\nprint(time() - filemtime("log.txt") < 60);', "output": "true"}],
+            "examples": [{"title": "Basic use", "code": 'int n = file_put_contents("log.txt", "x");\nprintln(time() - filemtime("log.txt") < 60);', "output": "true"}],
             "see_also": ["filesize"],
         },
         {
@@ -826,7 +826,7 @@ no config file, using defaults
             "description": "Gives the directory the program is running in. Relative paths start from it.",
             "return_description": "The absolute path of the current directory.",
             "errors": ["<code>IOException</code> if the current directory has been removed or can't be read."],
-            "examples": [{"title": "Basic use", "code": 'print(path_is_absolute(getcwd()));', "output": "true"}],
+            "examples": [{"title": "Basic use", "code": 'println(path_is_absolute(getcwd()));', "output": "true"}],
             "see_also": ["chdir", "realpath"],
         },
         {
@@ -837,7 +837,7 @@ no config file, using defaults
             "description": "Makes <code>path</code> the directory the program runs in, so relative paths start from there. It also changes the directory of programs started afterwards with <code>exec</code> and <code>shell</code> (unless they're given a <code>cwd</code>).",
             "return_description": "Nothing.",
             "errors": FILE_ERRORS + ["<code>IOException</code> if <code>path</code> isn't a directory."],
-            "examples": [{"title": "Basic use", "code": 'mkdir("data");\nint n = file_put_contents("data/a.txt", "inside");\nchdir("data");\nprint(file_get_contents("a.txt"));', "output": "inside"}],
+            "examples": [{"title": "Basic use", "code": 'mkdir("data");\nint n = file_put_contents("data/a.txt", "inside");\nchdir("data");\nprintln(file_get_contents("a.txt"));', "output": "inside"}],
             "see_also": ["getcwd"],
         },
         {
@@ -848,7 +848,7 @@ no config file, using defaults
             "description": "Gives the directory for temporary files: the <code>TMPDIR</code> environment variable, or <code>/tmp</code> when it isn't set.",
             "return_description": "The directory's path. It isn't checked to exist.",
             "errors": ["<code>InvalidUtf8Exception</code> if <code>TMPDIR</code> isn't valid UTF-8."],
-            "examples": [{"title": "A scratch directory", "code": 'string work = path_join(temp_dir(), "qiq-example-" + to_string(getpid()));\nmkdir(work, recursive: true);\nprint(is_dir(work));\nrmdir(work, recursive: true);', "output": "true"}],
+            "examples": [{"title": "A scratch directory", "code": 'string work = path_join(temp_dir(), "qiq-example-" + to_string(getpid()));\nmkdir(work, recursive: true);\nprintln(is_dir(work));\nrmdir(work, recursive: true);', "output": "true"}],
             "see_also": ["temp_file", "mkdir"],
         },
         {
@@ -859,7 +859,7 @@ no config file, using defaults
             "description": "Creates a new, empty file in <code>temp_dir()</code>, named <code>prefix</code> followed by six random characters, that only the user running the program can read and write. The name is chosen so that it can't clash with an existing file.",
             "return_description": "The new file's path. Delete it with <code>unlink</code> when you're done.",
             "errors": FILE_ERRORS + ["<code>InvalidArgumentException</code> if <code>prefix</code> contains <code>/</code>."],
-            "examples": [{"title": "Basic use", "code": 'string path = temp_file("report-");\nint n = file_put_contents(path, "draft");\nprint(str_starts_with(basename(path), "report-"), file_get_contents(path));\nunlink(path);', "output": "true draft"}],
+            "examples": [{"title": "Basic use", "code": 'string path = temp_file("report-");\nint n = file_put_contents(path, "draft");\nprintln(str_starts_with(basename(path), "report-"), file_get_contents(path));\nunlink(path);', "output": "true draft"}],
             "see_also": ["temp_dir", "unlink"],
         },
         {
@@ -870,7 +870,7 @@ no config file, using defaults
             "description": "Finds the files and directories that match <code>pattern</code>: <code>*</code> matches any run of characters within one part of a path, <code>?</code> one character, and <code>[abc]</code> one of the characters listed (<code>[a-z]</code> one in a range). A name starting with <code>.</code> matches only a pattern part that starts with <code>.</code>.",
             "return_description": "The matching paths, sorted, written as the pattern writes them; <code>[]</code> when nothing matches.",
             "errors": ["<code>IOException</code> if a directory can't be read.", "<code>InvalidUtf8Exception</code> if a matching name isn't valid UTF-8."],
-            "examples": [{"title": "Basic use", "code": 'mkdir("logs");\nforeach (["b.log", "a.log", "notes.txt", ".hidden.log"] as name) {\n    int n = file_put_contents(path_join("logs", name), "");\n}\nprint(glob("logs/*.log"));\nprint(glob("logs/*.csv"));', "output": "[\"logs/a.log\", \"logs/b.log\"]\n[]"}],
+            "examples": [{"title": "Basic use", "code": 'mkdir("logs");\nforeach (["b.log", "a.log", "notes.txt", ".hidden.log"] as name) {\n    int n = file_put_contents(path_join("logs", name), "");\n}\nprintln(glob("logs/*.log"));\nprintln(glob("logs/*.csv"));', "output": "[\"logs/a.log\", \"logs/b.log\"]\n[]"}],
             "notes": ["<code>*</code> doesn't cross a <code>/</code>, so <code>logs/*.log</code> doesn't look in directories inside <code>logs</code>."],
             "see_also": ["scandir", "is_dir"],
         },
@@ -901,7 +901,7 @@ CONVERSIONS = {
             "examples": [
                 {
                     "title": "Each source type",
-                    "code": 'byte b = 200;\nprint(to_int(b) + 1, to_int(true), to_int(-2.9), to_int("8080"));\ntry {\n    print(to_int("12a"));\n} catch (InvalidArgumentException e) {\n    print(e->getMessage());\n}',
+                    "code": 'byte b = 200;\nprintln(to_int(b) + 1, to_int(true), to_int(-2.9), to_int("8080"));\ntry {\n    println(to_int("12a"));\n} catch (InvalidArgumentException e) {\n    println(e->getMessage());\n}',
                     "output": '201 1 -2 8080\n"12a" is not an int',
                 }
             ],
@@ -918,7 +918,7 @@ CONVERSIONS = {
             "examples": [
                 {
                     "title": "Mixing ints and doubles",
-                    "code": 'int count = 7;\nprint(to_double(count) / 2.0);\nprint(to_double("2.5") * 2.0);',
+                    "code": 'int count = 7;\nprintln(to_double(count) / 2.0);\nprintln(to_double("2.5") * 2.0);',
                     "output": "3.5\n5",
                 }
             ],
@@ -935,7 +935,7 @@ CONVERSIONS = {
             "examples": [
                 {
                     "title": "Doing arithmetic on bytes",
-                    "code": 'byte[] data = [10, 20];\nbyte sum = to_byte(to_int(data[0]) + to_int(data[1]));\nprint(sum);',
+                    "code": 'byte[] data = [10, 20];\nbyte sum = to_byte(to_int(data[0]) + to_int(data[1]));\nprintln(sum);',
                     "output": "30",
                 }
             ],
@@ -953,7 +953,7 @@ CONVERSIONS = {
             "examples": [
                 {
                     "title": "Building a message",
-                    "code": 'print("count: " + to_string(42) + ", ratio: " + to_string(0.5) + ", ok: " + to_string(true));',
+                    "code": 'println("count: " + to_string(42) + ", ratio: " + to_string(0.5) + ", ok: " + to_string(true));',
                     "output": "count: 42, ratio: 0.5, ok: true",
                 }
             ],
@@ -973,34 +973,35 @@ OUTPUT = {
             "purpose": "Write values to standard output",
             "params": [param("values", "any...", "Zero or more values of any type except <code>void</code>.")],
             "returns": "void",
-            "description": "Writes its arguments on one line, separated by single spaces, followed by a newline. <code>print</code> is a statement built into the language, so it can't be passed around or redeclared.",
+            "description": "Writes its arguments separated by single spaces, and nothing after them: the line stays open, so the next <code>print</code> continues it. Use <a href=\"function.println.html\">println</a> to end the line, or put <code>\"\\n\"</code> in the text. <code>print</code> is a statement built into the language, so it can't be passed around or redeclared.",
             "return_description": "Nothing; <code>print</code> is a statement.",
             "errors": [],
             "examples": [
                 {
-                    "title": "Scalars, containers, and objects",
-                    "code": 'class Square {}\nprint("age:", 36, 2.5, true);\nprint([1, 2, 3], ["a", "b,c"]);\nprint({"ada" => [true, false]});\nprint(new Square());\nprint();\nprint("done");',
-                    "output": "age: 36 2.5 true\n[1, 2, 3] [\"a\", \"b,c\"]\n{\"ada\" => [true, false]}\nSquare\n\ndone",
+                    "title": "Building a line in pieces",
+                    "code": 'int[] scores = [3, 1, 4];\nprint("scores:");\nforeach (scores as score) {\n    print(f" {score}");\n}\nprint("\\n");\nprint("age:", 36, 2.5, true);\nprint("\\n");',
+                    "output": "scores: 3 1 4\nage: 36 2.5 true",
                 }
             ],
             "notes": [
                 "Booleans print as <code>true</code> and <code>false</code>. Inside arrays and maps, strings and chars are quoted, so the output reads like a qiq literal.",
+                "Before a program reads standard input, what it has printed is written out, so a prompt such as <code>print(\"Name: \")</code> shows before the program waits.",
             ],
             "see_also": ["println", "to_string"],
         },
         {
             "name": "println",
-            "purpose": "Write values to standard output, one per line",
+            "purpose": "Write values to standard output, then end the line",
             "params": [param("values", "any...", "Zero or more values of any type except <code>void</code>.")],
             "returns": "void",
-            "description": "Writes each of its arguments as <a href=\"function.print.html\">print</a> writes it, each on its own line. With one value or none, it's the same as <code>print</code>. Like <code>print</code>, it's a statement built into the language.",
+            "description": "Writes its arguments as <a href=\"function.print.html\">print</a> does, separated by single spaces, then a newline. With no arguments it writes an empty line. Like <code>print</code>, it's a statement built into the language.",
             "return_description": "Nothing; <code>println</code> is a statement.",
             "errors": [],
             "examples": [
                 {
-                    "title": "One value per line",
-                    "code": 'string name = "Ada";\nint age = 36;\nprintln(name, age, [1, 2], true);\nprint(name, age);',
-                    "output": "Ada\n36\n[1, 2]\ntrue\nAda 36",
+                    "title": "Scalars, containers, and objects",
+                    "code": 'class Square {}\nprintln("age:", 36, 2.5, true);\nprintln([1, 2, 3], ["a", "b,c"]);\nprintln({"ada" => [true, false]});\nprintln(new Square());\nprintln();\nprintln("done");',
+                    "output": "age: 36 2.5 true\n[1, 2, 3] [\"a\", \"b,c\"]\n{\"ada\" => [true, false]}\nSquare\n\ndone",
                 }
             ],
             "see_also": ["print"],
@@ -1024,12 +1025,12 @@ GENERAL = {
             "examples": [
                 {
                     "title": "Strings, arrays, and maps",
-                    "code": 'print(len("héllo"), len([10, 20, 30]), len({"ada" => 36, "lin" => 29}));\nint[][] grid = [[1, 2, 3], [4]];\nprint(len(grid), len(grid[0]));\nprint(len(string_to_bytes("héllo")));',
+                    "code": 'println(len("héllo"), len([10, 20, 30]), len({"ada" => 36, "lin" => 29}));\nint[][] grid = [[1, 2, 3], [4]];\nprintln(len(grid), len(grid[0]));\nprintln(len(string_to_bytes("héllo")));',
                     "output": "5 3 2\n2 3\n6",
                 },
                 {
                     "title": "Looping by index",
-                    "code": 'string[] names = ["Ada", "Lin", "Grace"];\nint i = 0;\nwhile (i < len(names)) {\n    print(to_string(i + 1) + ". " + names[i]);\n    i = i + 1;\n}',
+                    "code": 'string[] names = ["Ada", "Lin", "Grace"];\nint i = 0;\nwhile (i < len(names)) {\n    println(to_string(i + 1) + ". " + names[i]);\n    i = i + 1;\n}',
                     "output": "1. Ada\n2. Lin\n3. Grace",
                 },
             ],
@@ -1047,7 +1048,7 @@ GENERAL = {
             "examples": [
                 {
                     "title": "Freeing a cycle",
-                    "code": 'class Node {\n    public Node next;\n}\n\nfunction makeRing(): void {\n    Node a = new Node();\n    Node b = new Node();\n    a->next = b;\n    b->next = a;\n}\n\nmakeRing();\nprint(gc_collect_cycles());\nprint(gc_collect_cycles());',
+                    "code": 'class Node {\n    public Node next;\n}\n\nfunction makeRing(): void {\n    Node a = new Node();\n    Node b = new Node();\n    a->next = b;\n    b->next = a;\n}\n\nmakeRing();\nprintln(gc_collect_cycles());\nprintln(gc_collect_cycles());',
                     "output": "2\n0",
                 }
             ],
@@ -1147,7 +1148,7 @@ DATES = {
             "examples": [
                 {
                     "title": "A deadline one week from now",
-                    "code": 'int now = time();\nint deadline = now + 7 * 24 * 60 * 60;\nprint(deadline - now);',
+                    "code": 'int now = time();\nint deadline = now + 7 * 24 * 60 * 60;\nprintln(deadline - now);',
                     "output": "604800",
                 }
             ],
@@ -1164,7 +1165,7 @@ DATES = {
             "examples": [
                 {
                     "title": "Comparing with time",
-                    "code": 'double now = microtime();\nprint(to_int(now) >= time() - 1);',
+                    "code": 'double now = microtime();\nprintln(to_int(now) >= time() - 1);',
                     "output": "true",
                 }
             ],
@@ -1182,7 +1183,7 @@ DATES = {
             "examples": [
                 {
                     "title": "Timing code",
-                    "code": 'int start = hrtime();\nusleep(20000);\nint elapsed = hrtime() - start;\nprint(elapsed >= 20000000);',
+                    "code": 'int start = hrtime();\nusleep(20000);\nint elapsed = hrtime() - start;\nprintln(elapsed >= 20000000);',
                     "output": "true",
                 }
             ],
@@ -1203,12 +1204,12 @@ DATES = {
             "examples": [
                 {
                     "title": "Common formats",
-                    "code": 'date_default_timezone_set("Europe/Paris");\nint t = 1795098600;\nprint(date("Y-m-d H:i:s", t));\nprint(date("l, F jS Y", t));\nprint(date("c", t));\nprint(date("D, d M Y H:i:s O", t));',
+                    "code": 'date_default_timezone_set("Europe/Paris");\nint t = 1795098600;\nprintln(date("Y-m-d H:i:s", t));\nprintln(date("l, F jS Y", t));\nprintln(date("c", t));\nprintln(date("D, d M Y H:i:s O", t));',
                     "output": "2026-11-19 15:30:00\nThursday, November 19th 2026\n2026-11-19T15:30:00+01:00\nThu, 19 Nov 2026 15:30:00 +0100",
                 },
                 {
                     "title": "Escaping letters",
-                    "code": 'print(gmdate("\\\\D\\\\a\\\\y z \\\\o\\\\f Y", 1795098600));',
+                    "code": 'println(gmdate("\\\\D\\\\a\\\\y z \\\\o\\\\f Y", 1795098600));',
                     "output": "Day 322 of 2026",
                 },
             ],
@@ -1228,7 +1229,7 @@ DATES = {
             "examples": [
                 {
                     "title": "Timestamps before and after 1970",
-                    "code": 'print(gmdate("Y-m-d H:i:s", 0));\nprint(gmdate("Y-m-d H:i:s", -14182940));\nprint(gmdate("c", 1795098600));',
+                    "code": 'println(gmdate("Y-m-d H:i:s", 0));\nprintln(gmdate("Y-m-d H:i:s", -14182940));\nprintln(gmdate("c", 1795098600));',
                     "output": "1970-01-01 00:00:00\n1969-07-20 20:17:40\n2026-11-19T14:30:00+00:00",
                 }
             ],
@@ -1245,7 +1246,7 @@ DATES = {
             "examples": [
                 {
                     "title": "Building dates",
-                    "code": 'date_default_timezone_set("America/New_York");\nint t = mktime(9, 30, year: 2026, month: 11, day: 19);\nprint(date("Y-m-d H:i T", t));\nint lastOfFebruary = mktime(0, month: 3, day: 0, year: 2028);\nprint(date("D j M Y", lastOfFebruary));',
+                    "code": 'date_default_timezone_set("America/New_York");\nint t = mktime(9, 30, year: 2026, month: 11, day: 19);\nprintln(date("Y-m-d H:i T", t));\nint lastOfFebruary = mktime(0, month: 3, day: 0, year: 2028);\nprintln(date("D j M Y", lastOfFebruary));',
                     "output": "2026-11-19 09:30 EST\nTue 29 Feb 2028",
                 }
             ],
@@ -1266,7 +1267,7 @@ DATES = {
             "examples": [
                 {
                     "title": "Date arithmetic",
-                    "code": 'int start = gmmktime(0, year: 2026, month: 1, day: 31);\nint nextMonth = gmmktime(0, year: 2026, month: 2, day: 31);\nprint(gmdate("Y-m-d", start), gmdate("Y-m-d", nextMonth));\nprint((gmmktime(0, year: 2027) - gmmktime(0, year: 2026)) / 86400);',
+                    "code": 'int start = gmmktime(0, year: 2026, month: 1, day: 31);\nint nextMonth = gmmktime(0, year: 2026, month: 2, day: 31);\nprintln(gmdate("Y-m-d", start), gmdate("Y-m-d", nextMonth));\nprintln((gmmktime(0, year: 2027) - gmmktime(0, year: 2026)) / 86400);',
                     "output": "2026-01-31 2026-03-03\n365",
                 }
             ],
@@ -1287,7 +1288,7 @@ DATES = {
             "examples": [
                 {
                     "title": "Leap years",
-                    "code": 'print(checkdate(2, 29, 2028), checkdate(2, 29, 2026), checkdate(2, 29, 2100), checkdate(4, 31, 2026));',
+                    "code": 'println(checkdate(2, 29, 2028), checkdate(2, 29, 2026), checkdate(2, 29, 2100), checkdate(4, 31, 2026));',
                     "output": "true false false false",
                 }
             ],
@@ -1310,7 +1311,7 @@ DATES = {
             "examples": [
                 {
                     "title": "Dates with and without offsets",
-                    "code": 'date_default_timezone_set("UTC");\nprint(strtotime("2026-11-19T14:30:00Z"));\nprint(strtotime("2026-11-19T16:30:00+02:00"));\nprint(gmdate("c", strtotime("2026-11-19 09:30-05:00")));\ntry {\n    int t = strtotime("next monday");\n} catch (InvalidArgumentException e) {\n    print(e->getMessage());\n}',
+                    "code": 'date_default_timezone_set("UTC");\nprintln(strtotime("2026-11-19T14:30:00Z"));\nprintln(strtotime("2026-11-19T16:30:00+02:00"));\nprintln(gmdate("c", strtotime("2026-11-19 09:30-05:00")));\ntry {\n    int t = strtotime("next monday");\n} catch (InvalidArgumentException e) {\n    println(e->getMessage());\n}',
                     "output": '1795098600\n1795098600\n2026-11-19T14:30:00+00:00\n"next monday" is not an ISO 8601 date',
                 }
             ],
@@ -1328,7 +1329,7 @@ DATES = {
             "examples": [
                 {
                     "title": "The same moment in three zones",
-                    "code": 'int t = 1795098600;\nstring[] zones = ["UTC", "Asia/Tokyo", "America/Los_Angeles"];\nforeach (zones as zone) {\n    date_default_timezone_set(zone);\n    print(date("H:i T", t), date_default_timezone_get());\n}\ntry {\n    date_default_timezone_set("Mars/Olympus");\n} catch (InvalidArgumentException e) {\n    print(e->getMessage());\n}',
+                    "code": 'int t = 1795098600;\nstring[] zones = ["UTC", "Asia/Tokyo", "America/Los_Angeles"];\nforeach (zones as zone) {\n    date_default_timezone_set(zone);\n    println(date("H:i T", t), date_default_timezone_get());\n}\ntry {\n    date_default_timezone_set("Mars/Olympus");\n} catch (InvalidArgumentException e) {\n    println(e->getMessage());\n}',
                     "output": '14:30 UTC UTC\n23:30 JST Asia/Tokyo\n06:30 PST America/Los_Angeles\nunknown timezone "Mars/Olympus"',
                 }
             ],
@@ -1346,7 +1347,7 @@ DATES = {
             "examples": [
                 {
                     "title": "Reading the zone back",
-                    "code": 'date_default_timezone_set("Australia/Sydney");\nprint(date_default_timezone_get());',
+                    "code": 'date_default_timezone_set("Australia/Sydney");\nprintln(date_default_timezone_get());',
                     "output": "Australia/Sydney",
                 }
             ],
@@ -1363,7 +1364,7 @@ DATES = {
             "examples": [
                 {
                     "title": "Retrying after a pause",
-                    "code": 'int attempt = 1;\nwhile (attempt <= 2) {\n    print("attempt", attempt);\n    sleep(0);\n    attempt = attempt + 1;\n}',
+                    "code": 'int attempt = 1;\nwhile (attempt <= 2) {\n    println("attempt", attempt);\n    sleep(0);\n    attempt = attempt + 1;\n}',
                     "output": "attempt 1\nattempt 2",
                 }
             ],
@@ -1380,7 +1381,7 @@ DATES = {
             "examples": [
                 {
                     "title": "A short pause",
-                    "code": 'int start = hrtime();\nusleep(50000);\nprint((hrtime() - start) / 1000000 >= 50);',
+                    "code": 'int start = hrtime();\nusleep(50000);\nprintln((hrtime() - start) / 1000000 >= 50);',
                     "output": "true",
                 }
             ],
@@ -1427,12 +1428,12 @@ JSON = {
             "examples": [
                 {
                     "title": "Values and objects",
-                    "code": 'class Point {\n    public int x;\n    public int y;\n    private string label;\n}\n\nPoint p = new Point();\np->x = 3;\np->y = 4;\nprint(json_encode(p));\nprint(json_encode([1.5, 0.1]), json_encode("say \\"hi\\""), json_encode({"b" => true, "a" => false}));',
+                    "code": 'class Point {\n    public int x;\n    public int y;\n    private string label;\n}\n\nPoint p = new Point();\np->x = 3;\np->y = 4;\nprintln(json_encode(p));\nprintln(json_encode([1.5, 0.1]), json_encode("say \\"hi\\""), json_encode({"b" => true, "a" => false}));',
                     "output": '{"x":3,"y":4}\n[1.5,0.1] "say \\"hi\\"" {"b":true,"a":false}',
                 },
                 {
                     "title": "Pretty printing",
-                    "code": 'map[string, int[]] data = {"primes" => [2, 3], "empty" => []};\nprint(json_encode(data, true));',
+                    "code": 'map[string, int[]] data = {"primes" => [2, 3], "empty" => []};\nprintln(json_encode(data, true));',
                     "output": '{\n    "primes": [\n        2,\n        3\n    ],\n    "empty": []\n}',
                 },
             ],
@@ -1459,17 +1460,17 @@ JSON = {
             "examples": [
                 {
                     "title": "Into a class",
-                    "code": 'class Address {\n    public string city;\n}\nclass User {\n    public string name;\n    public string[] tags;\n    public Address address;\n}\n\nUser user = json_decode("{\\"name\\": \\"Ada\\", \\"tags\\": [\\"math\\"], \\"address\\": {\\"city\\": \\"London\\"}, \\"extra\\": 1}");\nprint(user->name, user->tags, user->address->city);',
+                    "code": 'class Address {\n    public string city;\n}\nclass User {\n    public string name;\n    public string[] tags;\n    public Address address;\n}\n\nUser user = json_decode("{\\"name\\": \\"Ada\\", \\"tags\\": [\\"math\\"], \\"address\\": {\\"city\\": \\"London\\"}, \\"extra\\": 1}");\nprintln(user->name, user->tags, user->address->city);',
                     "output": 'Ada ["math"] London',
                 },
                 {
                     "title": "Into arrays and maps",
-                    "code": 'int[] ids = json_decode("[3, 1, 2]");\nmap[string, double[]] series = json_decode("{\\"a\\": [1, 2.5], \\"b\\": []}");\nprint(ids, series["a"], len(series["b"]));',
+                    "code": 'int[] ids = json_decode("[3, 1, 2]");\nmap[string, double[]] series = json_decode("{\\"a\\": [1, 2.5], \\"b\\": []}");\nprintln(ids, series["a"], len(series["b"]));',
                     "output": "[3, 1, 2] [1, 2.5] 0",
                 },
                 {
                     "title": "Handling bad input",
-                    "code": 'class Order {\n    public int quantity;\n}\n\nstring[] inputs = ["{\\"quantity\\": 2}", "{\\"quantity\\": \\"two\\"}", "{\\"quantity\\": 2"];\nforeach (inputs as input) {\n    try {\n        Order order = json_decode(input);\n        print("ok:", order->quantity);\n    } catch (JsonException e) {\n        print("rejected:", e->getMessage());\n    }\n}',
+                    "code": 'class Order {\n    public int quantity;\n}\n\nstring[] inputs = ["{\\"quantity\\": 2}", "{\\"quantity\\": \\"two\\"}", "{\\"quantity\\": 2"];\nforeach (inputs as input) {\n    try {\n        Order order = json_decode(input);\n        println("ok:", order->quantity);\n    } catch (JsonException e) {\n        println("rejected:", e->getMessage());\n    }\n}',
                     "output": "ok: 2\nrejected: $.quantity: expected int, found a string\nrejected: syntax error at line 1, column 15: unexpected end of JSON, expected ',' or '}'",
                 },
             ],
@@ -1504,7 +1505,7 @@ MAPS = {
             "examples": [
                 {
                     "title": "Before reading a key",
-                    "code": 'map[string, int] ages = {"ada" => 36};\nif (map_key_exists("ada", ages)) {\n    print(ages["ada"]);\n}\nprint(map_key_exists("bob", ages));',
+                    "code": 'map[string, int] ages = {"ada" => 36};\nif (map_key_exists("ada", ages)) {\n    println(ages["ada"]);\n}\nprintln(map_key_exists("bob", ages));',
                     "output": "36\nfalse",
                 }
             ],
@@ -1522,7 +1523,7 @@ MAPS = {
             "examples": [
                 {
                     "title": "Keys in insertion order",
-                    "code": 'map[string, int] stock = {"pears" => 2, "apples" => 5};\nstock["kiwis"] = 1;\nprint(map_keys(stock));',
+                    "code": 'map[string, int] stock = {"pears" => 2, "apples" => 5};\nstock["kiwis"] = 1;\nprintln(map_keys(stock));',
                     "output": '["pears", "apples", "kiwis"]',
                 }
             ],
@@ -1539,7 +1540,7 @@ MAPS = {
             "examples": [
                 {
                     "title": "Summing values",
-                    "code": 'map[string, int] stock = {"pears" => 2, "apples" => 5};\nint total = 0;\nforeach (map_values(stock) as count) {\n    total = total + count;\n}\nprint(map_values(stock), total);',
+                    "code": 'map[string, int] stock = {"pears" => 2, "apples" => 5};\nint total = 0;\nforeach (map_values(stock) as count) {\n    total = total + count;\n}\nprintln(map_values(stock), total);',
                     "output": "[2, 5] 7",
                 }
             ],
@@ -1556,7 +1557,7 @@ MAPS = {
             "examples": [
                 {
                     "title": "Looking for a value",
-                    "code": 'map[string, string] capitals = {"France" => "Paris", "Japan" => "Tokyo"};\nprint(in_map("Tokyo", capitals), in_map("Rome", capitals));',
+                    "code": 'map[string, string] capitals = {"France" => "Paris", "Japan" => "Tokyo"};\nprintln(in_map("Tokyo", capitals), in_map("Rome", capitals));',
                     "output": "true false",
                 }
             ],
@@ -1571,7 +1572,7 @@ MAPS = {
             "description": "Returns a new map with every entry of every map. For a key in more than one, the value from the last map wins, in the place the key first appeared, as with PHP's <code>array_merge</code> for string keys (and unlike it for int keys, which keep their values rather than being renumbered). The maps aren't changed.",
             "return_description": "The combined map.",
             "errors": ["<code>RuntimeException</code> if a map is <code>null</code>. Maps of different types are a compile error."],
-            "examples": [{"title": "Settings over defaults", "code": 'map[string, int] defaults = {"port" => 80, "workers" => 4};\nmap[string, int] config = map_merge(defaults, {"port" => 8080});\nprint(config, defaults);',
+            "examples": [{"title": "Settings over defaults", "code": 'map[string, int] defaults = {"port" => 80, "workers" => 4};\nmap[string, int] config = map_merge(defaults, {"port" => 8080});\nprintln(config, defaults);',
                           "output": '{"port" => 8080, "workers" => 4} {"port" => 80, "workers" => 4}'}],
             "see_also": ["map_diff", "map_intersect_keys"],
         },
@@ -1583,7 +1584,7 @@ MAPS = {
             "description": "Returns a new map with the entries of <code>map</code> whose key isn't in <code>other</code>, in <code>map</code>'s order, like PHP's <code>array_diff_key</code>. Only keys are compared, so the two maps need the same key type but not the same value type.",
             "return_description": "The entries left.",
             "errors": ["<code>RuntimeException</code> if a map is <code>null</code>. Maps with different key types are a compile error."],
-            "examples": [{"title": "Removing fields", "code": 'map[string, string] user = {"name" => "Ada", "password" => "secret", "email" => "ada@example.com"};\nmap[string, bool] hidden = {"password" => true};\nprint(map_diff_keys(user, hidden));',
+            "examples": [{"title": "Removing fields", "code": 'map[string, string] user = {"name" => "Ada", "password" => "secret", "email" => "ada@example.com"};\nmap[string, bool] hidden = {"password" => true};\nprintln(map_diff_keys(user, hidden));',
                           "output": '{"name" => "Ada", "email" => "ada@example.com"}'}],
             "see_also": ["map_intersect_keys", "map_diff"],
         },
@@ -1595,7 +1596,7 @@ MAPS = {
             "description": "Returns a new map with the entries of <code>map</code> whose key is also in <code>other</code>, in <code>map</code>'s order, with <code>map</code>'s values, like PHP's <code>array_intersect_key</code>. Only keys are compared, so the two maps need the same key type but not the same value type.",
             "return_description": "The entries kept.",
             "errors": ["<code>RuntimeException</code> if a map is <code>null</code>. Maps with different key types are a compile error."],
-            "examples": [{"title": "Only the fields allowed", "code": 'map[string, string] form = {"name" => "Ada", "email" => "ada@example.com", "admin" => "1"};\nmap[string, bool] allowed = {"name" => true, "email" => true};\nprint(map_intersect_keys(form, allowed));',
+            "examples": [{"title": "Only the fields allowed", "code": 'map[string, string] form = {"name" => "Ada", "email" => "ada@example.com", "admin" => "1"};\nmap[string, bool] allowed = {"name" => true, "email" => true};\nprintln(map_intersect_keys(form, allowed));',
                           "output": '{"name" => "Ada", "email" => "ada@example.com"}'}],
             "see_also": ["map_diff_keys", "map_intersect"],
         },
@@ -1607,7 +1608,7 @@ MAPS = {
             "description": "Returns a new map with the entries of <code>map</code> that <code>other</code> doesn't have: whose key isn't in <code>other</code>, or is with a different value. Like PHP's <code>array_diff_assoc</code>. Values compare as <code>==</code> compares them, as in <a href=\"function.in-map.html\">in_map</a>.",
             "return_description": "The entries that differ.",
             "errors": ["<code>RuntimeException</code> if a map is <code>null</code>. Maps of different types are a compile error."],
-            "examples": [{"title": "What changed", "code": 'map[string, int] before = {"tea" => 3, "cake" => 1, "jam" => 2};\nmap[string, int] after = {"tea" => 3, "cake" => 5, "bread" => 1};\nprint(map_diff(after, before));',
+            "examples": [{"title": "What changed", "code": 'map[string, int] before = {"tea" => 3, "cake" => 1, "jam" => 2};\nmap[string, int] after = {"tea" => 3, "cake" => 5, "bread" => 1};\nprintln(map_diff(after, before));',
                           "output": '{"cake" => 5, "bread" => 1}'}],
             "see_also": ["map_intersect", "map_diff_keys"],
         },
@@ -1619,7 +1620,7 @@ MAPS = {
             "description": "Returns a new map with the entries of <code>map</code> that <code>other</code> also has, with the same key and an equal value. Like PHP's <code>array_intersect_assoc</code>. Values compare as <code>==</code> compares them.",
             "return_description": "The entries in both.",
             "errors": ["<code>RuntimeException</code> if a map is <code>null</code>. Maps of different types are a compile error."],
-            "examples": [{"title": "What stayed the same", "code": 'map[string, int] before = {"tea" => 3, "cake" => 1};\nmap[string, int] after = {"tea" => 3, "cake" => 5};\nprint(map_intersect(before, after));',
+            "examples": [{"title": "What stayed the same", "code": 'map[string, int] before = {"tea" => 3, "cake" => 1};\nmap[string, int] after = {"tea" => 3, "cake" => 5};\nprintln(map_intersect(before, after));',
                           "output": '{"tea" => 3}'}],
             "see_also": ["map_diff", "map_intersect_keys"],
         },
@@ -1631,7 +1632,7 @@ MAPS = {
             "description": "Returns a new map whose keys are <code>map</code>'s values and whose values are its keys, like PHP's <code>array_flip</code>. A value that appears more than once becomes one key, with the last key it had.",
             "return_description": "The flipped map.",
             "errors": ["<code>RuntimeException</code> if the map is <code>null</code> or has a null string value. A value type that can't be a key, such as an array, is a compile error."],
-            "examples": [{"title": "A reverse lookup", "code": 'map[string, int] statuses = {"OK" => 200, "Not Found" => 404};\nmap[int, string] names = map_flip(statuses);\nprint(names[404], map_flip({"a" => 1, "b" => 1}));',
+            "examples": [{"title": "A reverse lookup", "code": 'map[string, int] statuses = {"OK" => 200, "Not Found" => 404};\nmap[int, string] names = map_flip(statuses);\nprintln(names[404], map_flip({"a" => 1, "b" => 1}));',
                           "output": 'Not Found {1 => "b"}'}],
             "see_also": ["map_keys", "map_values"],
         },
@@ -1643,7 +1644,7 @@ MAPS = {
             "description": "Returns a new map of the entries for which <code>callback</code> returns <code>true</code>, in the map's order, like PHP's <code>array_filter</code> with <code>ARRAY_FILTER_USE_BOTH</code>. The callback can be an anonymous function, whose parameters can leave out their types (they come from the map), a named function, or a function value.",
             "return_description": "The entries kept.",
             "errors": ["Whatever <code>callback</code> throws."],
-            "examples": [{"title": "In stock", "code": 'map[string, int] stock = {"tea" => 12, "cake" => 0, "jam" => 3};\nprint(map_filter(stock, fn(item, count) => count > 0));',
+            "examples": [{"title": "In stock", "code": 'map[string, int] stock = {"tea" => 12, "cake" => 0, "jam" => 3};\nprintln(map_filter(stock, fn(item, count) => count > 0));',
                           "output": '{"tea" => 12, "jam" => 3}'}],
             "see_also": ["map_map", "map_intersect_keys", "array_filter"],
         },
@@ -1655,7 +1656,7 @@ MAPS = {
             "description": "Returns a new map with the same keys, in the same order, and what <code>callback</code> returns for each value, like PHP's <code>array_map</code> on an associative array. The new values' type is the callback's return type. The callback can be an anonymous function, whose parameters can leave out their types (they come from the map), a named function, or a function value.",
             "return_description": "The map with its new values.",
             "errors": ["Whatever <code>callback</code> throws. A callback that returns nothing is a compile error."],
-            "examples": [{"title": "Prices with tax", "code": 'map[string, double] prices = {"tea" => 3.5, "cake" => 12.0};\nmap[string, string] shown = map_map(prices, fn(p) => number_format(p * 1.2, 2));\nprint(shown);',
+            "examples": [{"title": "Prices with tax", "code": 'map[string, double] prices = {"tea" => 3.5, "cake" => 12.0};\nmap[string, string] shown = map_map(prices, fn(p) => number_format(p * 1.2, 2));\nprintln(shown);',
                           "output": '{"tea" => "4.20", "cake" => "14.40"}'}],
             "see_also": ["map_filter", "array_map"],
         },
@@ -1670,12 +1671,12 @@ MAPS = {
             "examples": [
                 {
                     "title": "Removing entries",
-                    "code": 'map[string, int] ages = {"ada" => 36, "lin" => 29, "bob" => 50};\nunset(ages["lin"]);\nunset(ages["nobody"]);\nprint(ages, len(ages));',
+                    "code": 'map[string, int] ages = {"ada" => 36, "lin" => 29, "bob" => 50};\nunset(ages["lin"]);\nunset(ages["nobody"]);\nprintln(ages, len(ages));',
                     "output": '{"ada" => 36, "bob" => 50} 2',
                 },
                 {
                     "title": "While iterating",
-                    "code": 'map[string, int] scores = {"ada" => 90, "lin" => 40, "bob" => 75};\nforeach (scores as name => score) {\n    if (score < 50) {\n        unset(scores[name]);\n    }\n}\nprint(scores);',
+                    "code": 'map[string, int] scores = {"ada" => 90, "lin" => 40, "bob" => 75};\nforeach (scores as name => score) {\n    if (score < 50) {\n        unset(scores[name]);\n    }\n}\nprintln(scores);',
                     "output": '{"ada" => 90, "bob" => 75}',
                 },
             ],
@@ -1723,17 +1724,17 @@ ARRAYS = {
             "examples": [
                 {
                     "title": "Counting from 0",
-                    "code": 'string[] queue = ["build", "test"];\nforeach (range(len(queue)) as i) {\n    print(i, queue[i]);\n}\nstring[] empty = [];\nprint(range(3), range(len(empty)));',
+                    "code": 'string[] queue = ["build", "test"];\nforeach (range(len(queue)) as i) {\n    println(i, queue[i]);\n}\nstring[] empty = [];\nprintln(range(3), range(len(empty)));',
                     "output": "0 build\n1 test\n[0, 1, 2] []",
                 },
                 {
                     "title": "Ints, doubles, and chars",
-                    "code": "print(range(1, 5), range(10, 0, 4));\nprint(range(0, 1, 0.25), range('a', 'e', 2));",
+                    "code": "println(range(1, 5), range(10, 0, 4));\nprintln(range(0, 1, 0.25), range('a', 'e', 2));",
                     "output": "[1, 2, 3, 4, 5] [10, 6, 2]\n[0, 0.25, 0.5, 0.75, 1] ['a', 'c', 'e']",
                 },
                 {
                     "title": "Counting in a loop",
-                    "code": 'int total = 0;\nforeach (range(1, 100) as n) {\n    total = total + n;\n}\nprint(total);',
+                    "code": 'int total = 0;\nforeach (range(1, 100) as n) {\n    total = total + n;\n}\nprintln(total);',
                     "output": "5050",
                 },
             ],
@@ -1751,7 +1752,7 @@ ARRAYS = {
             "examples": [
                 {
                     "title": "Building a list",
-                    "code": 'string[] names;\narray_push(names, "Ada");\narray_push(names, "Lin", "Grace");\nprint(names, len(names));',
+                    "code": 'string[] names;\narray_push(names, "Ada");\narray_push(names, "Lin", "Grace");\nprintln(names, len(names));',
                     "output": '["Ada", "Lin", "Grace"] 3',
                 }
             ],
@@ -1768,7 +1769,7 @@ ARRAYS = {
             "examples": [
                 {
                     "title": "A stack",
-                    "code": 'int[] stack = [1, 2];\narray_push(stack, 3);\nprint(array_pop(stack), array_pop(stack), stack);',
+                    "code": 'int[] stack = [1, 2];\narray_push(stack, 3);\nprintln(array_pop(stack), array_pop(stack), stack);',
                     "output": "3 2 [1]",
                 }
             ],
@@ -1786,7 +1787,7 @@ ARRAYS = {
             "examples": [
                 {
                     "title": "A queue",
-                    "code": 'string[] queue = ["first", "second", "third"];\nwhile (len(queue) > 0) {\n    print(array_shift(queue), len(queue));\n}',
+                    "code": 'string[] queue = ["first", "second", "third"];\nwhile (len(queue) > 0) {\n    println(array_shift(queue), len(queue));\n}',
                     "output": "first 2\nsecond 1\nthird 0",
                 }
             ],
@@ -1803,7 +1804,7 @@ ARRAYS = {
             "examples": [
                 {
                     "title": "Adding to the front",
-                    "code": 'int[] numbers = [3, 4];\narray_unshift(numbers, 1, 2);\nprint(numbers);',
+                    "code": 'int[] numbers = [3, 4];\narray_unshift(numbers, 1, 2);\nprintln(numbers);',
                     "output": "[1, 2, 3, 4]",
                 }
             ],
@@ -1825,12 +1826,12 @@ ARRAYS = {
             "examples": [
                 {
                     "title": "Removing, replacing, and inserting",
-                    "code": 'int[] a = [1, 2, 3, 4, 5];\nprint(array_splice(a, 1, 2), a);\nprint(array_splice(a, -1, 1, [8, 9]), a);\nint[] none = array_splice(a, 1, 0, [7]);\nprint(a);',
+                    "code": 'int[] a = [1, 2, 3, 4, 5];\nprintln(array_splice(a, 1, 2), a);\nprintln(array_splice(a, -1, 1, [8, 9]), a);\nint[] none = array_splice(a, 1, 0, [7]);\nprintln(a);',
                     "output": "[2, 3] [1, 4, 5]\n[5] [1, 4, 8, 9]\n[1, 7, 4, 8, 9]",
                 },
                 {
                     "title": "Removing by index",
-                    "code": 'string[] names = ["Ada", "Lin", "Grace"];\narray_splice(names, 1, 1);\nprint(names, names[1]);',
+                    "code": 'string[] names = ["Ada", "Lin", "Grace"];\narray_splice(names, 1, 1);\nprintln(names, names[1]);',
                     "output": '["Ada", "Grace"] Grace',
                 },
             ],
@@ -1844,7 +1845,7 @@ ARRAYS = {
             "description": "Returns a new array with the elements in ascending order: numbers by value, strings and chars by their characters' Unicode code points (as PHP compares them, so <code>\"Z\"</code> comes before <code>\"a\"</code>, and accented letters after both), and <code>false</code> before <code>true</code>. In an array of <a href=\"types.html#nullable\">nullable scalars</a> such as <code>?int[]</code>, nulls come first. Unlike PHP's <code>sort</code>, the array itself isn't changed. To sort anything else, or in another order, use <a href=\"function.usort.html\">usort</a>.",
             "return_description": "The sorted elements.",
             "errors": ["An array of other elements, such as objects, is a compile error."],
-            "examples": [{"title": "Numbers and strings", "code": 'int[] numbers = [5, -2, 8, 0];\nprint(sort(numbers), numbers);\nprint(sort(["pear", "Apple", "fig", "apple"]));',
+            "examples": [{"title": "Numbers and strings", "code": 'int[] numbers = [5, -2, 8, 0];\nprintln(sort(numbers), numbers);\nprintln(sort(["pear", "Apple", "fig", "apple"]));',
                           "output": '[-2, 0, 5, 8] [5, -2, 8, 0]\n["Apple", "apple", "fig", "pear"]'}],
             "see_also": ["rsort", "usort"],
         },
@@ -1856,7 +1857,7 @@ ARRAYS = {
             "description": "Like <a href=\"function.sort.html\">sort</a>, with the largest first.",
             "return_description": "The sorted elements.",
             "errors": ["An array of other elements is a compile error."],
-            "examples": [{"title": "Highest first", "code": 'print(rsort([3.5, 9.0, 1.25]));', "output": "[9, 3.5, 1.25]"}],
+            "examples": [{"title": "Highest first", "code": 'println(rsort([3.5, 9.0, 1.25]));', "output": "[9, 3.5, 1.25]"}],
             "see_also": ["sort", "array_reverse"],
         },
         {
@@ -1867,7 +1868,7 @@ ARRAYS = {
             "description": "Returns a new array with the elements in the order <code>compare</code> gives. The sort is stable: elements that compare equal keep their order, as in PHP 8. The comparison's parameters can leave out their types, which are the array's element type. Unlike PHP's <code>usort</code>, the array itself isn't changed.",
             "return_description": "The sorted elements.",
             "errors": ["Whatever <code>compare</code> throws, which stops the sort."],
-            "examples": [{"title": "By a property, then another", "code": 'class Person {\n    function __construct(public string name, public int age) {}\n}\nPerson[] people = [new Person("Ada", 36), new Person("Lin", 29), new Person("Alan", 29)];\nforeach (usort(people, fn(a, b) => a->age - b->age) as p) {\n    print(p->name, p->age);\n}',
+            "examples": [{"title": "By a property, then another", "code": 'class Person {\n    function __construct(public string name, public int age) {}\n}\nPerson[] people = [new Person("Ada", 36), new Person("Lin", 29), new Person("Alan", 29)];\nforeach (usort(people, fn(a, b) => a->age - b->age) as p) {\n    println(p->name, p->age);\n}',
                           "output": "Lin 29\nAlan 29\nAda 36"}],
             "notes": ["To sort by a string, compare with <a href=\"function.strcmp.html\">strcmp</a>: <code>usort(people, fn(a, b) =&gt; strcmp(a-&gt;name, b-&gt;name))</code>. For descending order, swap the arguments: <code>fn(a, b) =&gt; b-&gt;age - a-&gt;age</code>."],
             "see_also": ["sort", "array_reverse"],
@@ -1880,7 +1881,7 @@ ARRAYS = {
             "description": "Returns whether any element equals <code>value</code>, as <code>==</code> compares them: numbers and strings by value, arrays and maps by their contents, and objects by identity. A value of another type is a compile error, so <code>in_array(\"1\", [1, 2])</code> can't quietly match, as PHP's non-strict mode would.",
             "return_description": "<code>true</code> if it's there.",
             "errors": ["<code>RuntimeException</code> if the array is <code>null</code>."],
-            "examples": [{"title": "Looking for a value", "code": 'string[] allowed = ["png", "jpg", "gif"];\nprint(in_array("jpg", allowed), in_array("exe", allowed));',
+            "examples": [{"title": "Looking for a value", "code": 'string[] allowed = ["png", "jpg", "gif"];\nprintln(in_array("jpg", allowed), in_array("exe", allowed));',
                           "output": "true false"}],
             "see_also": ["array_search", "array_any", "in_map"],
         },
@@ -1892,7 +1893,7 @@ ARRAYS = {
             "description": "Returns the index of the first element equal to <code>value</code>, as <code>==</code> compares them, or -1 if there is none. PHP's <code>array_search</code> returns <code>false</code> instead, which is easy to mistake for index 0.",
             "return_description": "The index, or -1.",
             "errors": ["<code>RuntimeException</code> if the array is <code>null</code>."],
-            "examples": [{"title": "Where it is", "code": 'string[] steps = ["cart", "address", "payment"];\nprint(array_search("payment", steps), array_search("done", steps));',
+            "examples": [{"title": "Where it is", "code": 'string[] steps = ["cart", "address", "payment"];\nprintln(array_search("payment", steps), array_search("done", steps));',
                           "output": "2 -1"}],
             "see_also": ["in_array", "array_find_index"],
         },
@@ -1905,7 +1906,7 @@ ARRAYS = {
             "description": "Returns a new array of the elements from <code>offset</code>, as PHP's <code>array_slice</code>. Offsets and lengths beyond the array are clamped to it, so the result can be empty but there's no error.",
             "return_description": "The elements taken.",
             "errors": ["<code>RuntimeException</code> if the array is <code>null</code>."],
-            "examples": [{"title": "Pages and ends", "code": 'int[] numbers = [10, 20, 30, 40, 50];\nprint(array_slice(numbers, 1, 2), array_slice(numbers, -2), array_slice(numbers, 1, -1), array_slice(numbers, 9));',
+            "examples": [{"title": "Pages and ends", "code": 'int[] numbers = [10, 20, 30, 40, 50];\nprintln(array_slice(numbers, 1, 2), array_slice(numbers, -2), array_slice(numbers, 1, -1), array_slice(numbers, 9));',
                           "output": "[20, 30] [40, 50] [20, 30, 40] []"}],
             "see_also": ["array_splice", "array_reverse"],
         },
@@ -1917,7 +1918,7 @@ ARRAYS = {
             "description": "Returns a new array with the elements in the opposite order.",
             "return_description": "The elements, last first.",
             "errors": ["<code>RuntimeException</code> if the array is <code>null</code>."],
-            "examples": [{"title": "Newest first", "code": 'print(array_reverse(["mon", "tue", "wed"]));', "output": '["wed", "tue", "mon"]'}],
+            "examples": [{"title": "Newest first", "code": 'println(array_reverse(["mon", "tue", "wed"]));', "output": '["wed", "tue", "mon"]'}],
             "see_also": ["rsort"],
         },
         {
@@ -1928,7 +1929,7 @@ ARRAYS = {
             "description": "Returns a new array with each value once, where it first appears, comparing as <code>==</code> does. Unlike PHP's <code>array_unique</code>, the result's indexes are 0, 1, 2, ..., as an array's always are.",
             "return_description": "The distinct values, in order.",
             "errors": ["<code>RuntimeException</code> if the array is <code>null</code>."],
-            "examples": [{"title": "Distinct tags", "code": 'print(array_unique(["php", "qiq", "php", "go", "qiq"]));', "output": '["php", "qiq", "go"]'}],
+            "examples": [{"title": "Distinct tags", "code": 'println(array_unique(["php", "qiq", "php", "go", "qiq"]));', "output": '["php", "qiq", "go"]'}],
             "see_also": ["map_flip"],
         },
         {
@@ -1939,7 +1940,7 @@ ARRAYS = {
             "description": "Returns the sum of the elements, an int for an <code>int[]</code> (which wraps on overflow, as <code>+</code> does) and a double for a <code>double[]</code>. Nulls in a <code>?int[]</code> or <code>?double[]</code> count as nothing. For an empty array, it's 0.",
             "return_description": "The sum.",
             "errors": ["An array of anything but ints or doubles is a compile error."],
-            "examples": [{"title": "A total", "code": 'print(array_sum([5, 10, 15]), array_sum([0.5, 0.25]));', "output": "30 0.75"}],
+            "examples": [{"title": "A total", "code": 'println(array_sum([5, 10, 15]), array_sum([0.5, 0.25]));', "output": "30 0.75"}],
             "see_also": ["array_reduce"],
         },
         {
@@ -1950,7 +1951,7 @@ ARRAYS = {
             "description": "Returns a new array of the elements for which <code>callback</code> returns <code>true</code>, in order. Unlike PHP's <code>array_filter</code>, the result's indexes are 0, 1, 2, ..., as an array's always are. The callback can be an anonymous function, whose parameters can leave out their types (they come from the array's elements), a named function, or a function value.",
             "return_description": "The elements kept.",
             "errors": ["Whatever <code>callback</code> throws. A callback of the wrong type is a compile error."],
-            "examples": [{"title": "Keeping some", "code": 'class Product {\n    function __construct(public string name, public int stock) {}\n}\nProduct[] products = [new Product("Tea", 12), new Product("Cake", 0), new Product("Jam", 3)];\nProduct[] inStock = array_filter(products, fn(p) => p->stock > 0);\nprint(len(inStock), array_filter([5, -2, 8, -7], fn(n) => n > 0));',
+            "examples": [{"title": "Keeping some", "code": 'class Product {\n    function __construct(public string name, public int stock) {}\n}\nProduct[] products = [new Product("Tea", 12), new Product("Cake", 0), new Product("Jam", 3)];\nProduct[] inStock = array_filter(products, fn(p) => p->stock > 0);\nprintln(len(inStock), array_filter([5, -2, 8, -7], fn(n) => n > 0));',
                           "output": "2 [5, 8]"}],
             "see_also": ["array_map", "array_find", "map_filter"],
         },
@@ -1962,9 +1963,9 @@ ARRAYS = {
             "description": "Returns a new array of what <code>callback</code> returns for each element, in order. The result's element type is the callback's return type, so it can differ from the array's. The callback can be an anonymous function, whose parameters can leave out their types (they come from the array's elements), a named function, or a function value.",
             "return_description": "The new elements.",
             "errors": ["Whatever <code>callback</code> throws. A callback that returns nothing is a compile error."],
-            "examples": [{"title": "Changing the type", "code": 'string[] labels = array_map([1, 2, 3], fn(n) => f"#{n}");\nint[] squares = array_map([1, 2, 3], fn(n) => n * n);\nprint(labels, squares);',
+            "examples": [{"title": "Changing the type", "code": 'string[] labels = array_map([1, 2, 3], fn(n) => f"#{n}");\nint[] squares = array_map([1, 2, 3], fn(n) => n * n);\nprintln(labels, squares);',
                           "output": '["#1", "#2", "#3"] [1, 4, 9]'},
-                         {"title": "Giving the types", "code": 'print(len(array_map<int, string>([], fn(n) => to_string(n))));',
+                         {"title": "Giving the types", "code": 'println(len(array_map<int, string>([], fn(n) => to_string(n))));',
                           "output": "0"}],
             "see_also": ["array_filter", "array_reduce", "map_map"],
         },
@@ -1977,7 +1978,7 @@ ARRAYS = {
             "description": "Calls <code>callback</code> with <code>initial</code> and the first element, then with its result and the second element, and so on, and returns the last result. The result's type is <code>initial</code>'s; an empty <code>[]</code> or <code>{}</code> takes the type the result is used as.",
             "return_description": "The combined value.",
             "errors": ["Whatever <code>callback</code> throws. An initial value of <code>null</code>, whose type can't be told, is a compile error."],
-            "examples": [{"title": "Totals and counts", "code": 'print(array_reduce([5, -2, 8], fn(total, n) => total + n, 0));\nmap[string, int] counts = array_reduce(["a", "b", "a"], fn(seen, word) => map_merge(seen, {word => (seen[word] ?? 0) + 1}), {});\nprint(counts);',
+            "examples": [{"title": "Totals and counts", "code": 'println(array_reduce([5, -2, 8], fn(total, n) => total + n, 0));\nmap[string, int] counts = array_reduce(["a", "b", "a"], fn(seen, word) => map_merge(seen, {word => (seen[word] ?? 0) + 1}), {});\nprintln(counts);',
                           "output": '11\n{"a" => 2, "b" => 1}'}],
             "see_also": ["array_map", "array_filter"],
         },
@@ -1989,7 +1990,7 @@ ARRAYS = {
             "description": "Returns the first element for which <code>callback</code> returns <code>true</code>, or <code>null</code> if there is none, like PHP 8.4's <code>array_find</code>. The rest of the elements aren't looked at. Ints, doubles, bools, bytes, and chars can't be <code>null</code>, so for arrays of them, use <a href=\"function.array-find-index.html\">array_find_index</a>.",
             "return_description": "The element, or <code>null</code>.",
             "errors": ["Whatever <code>callback</code> throws. An array of ints or other values that can't be <code>null</code> is a compile error."],
-            "examples": [{"title": "The first match", "code": 'string[] words = ["tea", "jam", "cake"];\nprint(array_find(words, fn(w) => len(w) > 3), array_find(words, fn(w) => len(w) > 9) ?? "none");',
+            "examples": [{"title": "The first match", "code": 'string[] words = ["tea", "jam", "cake"];\nprintln(array_find(words, fn(w) => len(w) > 3), array_find(words, fn(w) => len(w) > 9) ?? "none");',
                           "output": "cake none"}],
             "see_also": ["array_find_index", "array_any"],
         },
@@ -2001,7 +2002,7 @@ ARRAYS = {
             "description": "Returns the index of the first element for which <code>callback</code> returns <code>true</code>, or -1 if there is none, like PHP 8.4's <code>array_find_key</code>. It works for arrays of any type.",
             "return_description": "The index, or -1.",
             "errors": ["Whatever <code>callback</code> throws."],
-            "examples": [{"title": "Where it is", "code": 'int[] readings = [3, 8, -1, 4];\nprint(array_find_index(readings, fn(r) => r < 0), array_find_index(readings, fn(r) => r > 100));',
+            "examples": [{"title": "Where it is", "code": 'int[] readings = [3, 8, -1, 4];\nprintln(array_find_index(readings, fn(r) => r < 0), array_find_index(readings, fn(r) => r > 100));',
                           "output": "2 -1"}],
             "see_also": ["array_find"],
         },
@@ -2013,7 +2014,7 @@ ARRAYS = {
             "description": "Returns whether <code>callback</code> returns <code>true</code> for at least one element, like PHP 8.4's <code>array_any</code>, stopping at the first. For an empty array, it's <code>false</code>.",
             "return_description": "Whether any element matched.",
             "errors": ["Whatever <code>callback</code> throws."],
-            "examples": [{"title": "Any negative?", "code": 'print(array_any([3, -1, 4], fn(n) => n < 0), array_any([3, 4], fn(n) => n < 0));',
+            "examples": [{"title": "Any negative?", "code": 'println(array_any([3, -1, 4], fn(n) => n < 0), array_any([3, 4], fn(n) => n < 0));',
                           "output": "true false"}],
             "see_also": ["array_all", "array_find"],
         },
@@ -2025,7 +2026,7 @@ ARRAYS = {
             "description": "Returns whether <code>callback</code> returns <code>true</code> for every element, like PHP 8.4's <code>array_all</code>, stopping at the first that fails. For an empty array, it's <code>true</code>.",
             "return_description": "Whether every element matched.",
             "errors": ["Whatever <code>callback</code> throws."],
-            "examples": [{"title": "All valid?", "code": 'string[] emails = ["ada@example.com", "lin@example.com"];\nprint(array_all(emails, fn(e) => str_contains(e, "@")), array_all(["x"], fn(e) => str_contains(e, "@")));',
+            "examples": [{"title": "All valid?", "code": 'string[] emails = ["ada@example.com", "lin@example.com"];\nprintln(array_all(emails, fn(e) => str_contains(e, "@")), array_all(["x"], fn(e) => str_contains(e, "@")));',
                           "output": "true false"}],
             "see_also": ["array_any"],
         },
@@ -2061,7 +2062,7 @@ hello, Ada</pre>""",
             "examples": [
                 {
                     "title": "Counting the arguments",
-                    "code": 'string[] args = argv();\nprint("arguments:", len(args) - 1);\nforeach (args as index => arg) {\n    if (index > 0) {\n        print(index, arg);\n    }\n}',
+                    "code": 'string[] args = argv();\nprintln("arguments:", len(args) - 1);\nforeach (args as index => arg) {\n    if (index > 0) {\n        println(index, arg);\n    }\n}',
                     "output": "arguments: 0",
                 }
             ],
@@ -2079,7 +2080,7 @@ hello, Ada</pre>""",
             "examples": [
                 {
                     "title": "Stopping early",
-                    "code": 'print("checking input");\nstring[] args = argv();\nif (len(args) < 2) {\n    print("no input given");\n    exit(1);\n}\nprint("never printed without an argument");',
+                    "code": 'println("checking input");\nstring[] args = argv();\nif (len(args) < 2) {\n    println("no input given");\n    exit(1);\n}\nprintln("never printed without an argument");',
                     "output": "checking input\nno input given",
                 }
             ],
@@ -2097,7 +2098,7 @@ hello, Ada</pre>""",
             "examples": [
                 {
                     "title": "With a default",
-                    "code": 'string level = getenv("QIQ_EXAMPLE_LOG_LEVEL") ?? "info";\nbool hasPath = getenv("PATH") != null;\nprint(level, hasPath);',
+                    "code": 'string level = getenv("QIQ_EXAMPLE_LOG_LEVEL") ?? "info";\nbool hasPath = getenv("PATH") != null;\nprintln(level, hasPath);',
                     "output": "info true",
                 }
             ],
@@ -2118,7 +2119,7 @@ hello, Ada</pre>""",
             "examples": [
                 {
                     "title": "Setting and removing a variable",
-                    "code": 'setenv("QIQ_EXAMPLE_MODE", "test");\nprint(getenv("QIQ_EXAMPLE_MODE"));\nunsetenv("QIQ_EXAMPLE_MODE");\nprint(getenv("QIQ_EXAMPLE_MODE") ?? "unset");',
+                    "code": 'setenv("QIQ_EXAMPLE_MODE", "test");\nprintln(getenv("QIQ_EXAMPLE_MODE"));\nunsetenv("QIQ_EXAMPLE_MODE");\nprintln(getenv("QIQ_EXAMPLE_MODE") ?? "unset");',
                     "output": "test\nunset",
                 }
             ],
@@ -2136,7 +2137,7 @@ hello, Ada</pre>""",
             "examples": [
                 {
                     "title": "Basic use",
-                    "code": 'setenv("QIQ_EXAMPLE_TOKEN", "secret");\nunsetenv("QIQ_EXAMPLE_TOKEN");\nprint(getenv("QIQ_EXAMPLE_TOKEN") == null);',
+                    "code": 'setenv("QIQ_EXAMPLE_TOKEN", "secret");\nunsetenv("QIQ_EXAMPLE_TOKEN");\nprintln(getenv("QIQ_EXAMPLE_TOKEN") == null);',
                     "output": "true",
                 }
             ],
@@ -2153,7 +2154,7 @@ hello, Ada</pre>""",
             "examples": [
                 {
                     "title": "In a file name",
-                    "code": 'string path = "/tmp/report-" + to_string(getpid()) + ".txt";\nprint(getpid() > 0, str_starts_with(path, "/tmp/report-"));',
+                    "code": 'string path = "/tmp/report-" + to_string(getpid()) + ".txt";\nprintln(getpid() > 0, str_starts_with(path, "/tmp/report-"));',
                     "output": "true true",
                 }
             ],
@@ -2180,22 +2181,22 @@ hello, Ada</pre>""",
             "examples": [
                 {
                     "title": "Reading a command's output",
-                    "code": 'ProcessResult result = exec(["echo", "hello", "world"]);\nprint(result->exitCode, trim(result->stdout));',
+                    "code": 'ProcessResult result = exec(["echo", "hello", "world"]);\nprintln(result->exitCode, trim(result->stdout));',
                     "output": "0 hello world",
                 },
                 {
                     "title": "Arguments are passed as they are",
-                    "code": 'string name = "it\'s; rm -rf ~";\nprint(exec(["printf", "[%s]", name])->stdout);',
+                    "code": 'string name = "it\'s; rm -rf ~";\nprintln(exec(["printf", "[%s]", name])->stdout);',
                     "output": "[it's; rm -rf ~]",
                 },
                 {
                     "title": "Input, a directory, and a variable",
-                    "code": 'print(trim(exec(["tr", "a-z", "A-Z"], input: "quiet")->stdout));\nprint(trim(exec(["pwd"], cwd: "/")->stdout));\nprint(trim(exec(["printenv", "GREETING"], env: {"GREETING" => "hi"})->stdout));',
+                    "code": 'println(trim(exec(["tr", "a-z", "A-Z"], input: "quiet")->stdout));\nprintln(trim(exec(["pwd"], cwd: "/")->stdout));\nprintln(trim(exec(["printenv", "GREETING"], env: {"GREETING" => "hi"})->stdout));',
                     "output": "QUIET\n/\nhi",
                 },
                 {
                     "title": "Failure",
-                    "code": 'ProcessResult result = exec(["ls", "/no/such/dir"]);\nprint(result->ok(), result->exitCode > 0);\ntry {\n    exec(["no-such-program"]);\n} catch (ProcessException e) {\n    print(e->getMessage());\n}',
+                    "code": 'ProcessResult result = exec(["ls", "/no/such/dir"]);\nprintln(result->ok(), result->exitCode > 0);\ntry {\n    exec(["no-such-program"]);\n} catch (ProcessException e) {\n    println(e->getMessage());\n}',
                     "output": "false true\ncommand not found: no-such-program",
                 },
             ],
@@ -2223,12 +2224,12 @@ hello, Ada</pre>""",
             "examples": [
                 {
                     "title": "A pipeline",
-                    "code": 'print(trim(shell("printf \'pear\\napple\\nfig\\n\' | sort | head -n 2")->stdout));',
+                    "code": 'println(trim(shell("printf \'pear\\napple\\nfig\\n\' | sort | head -n 2")->stdout));',
                     "output": "apple\nfig",
                 },
                 {
                     "title": "Must succeed",
-                    "code": 'try {\n    shell("echo starting; echo disk full >&2; exit 1")->check();\n} catch (ProcessException e) {\n    print(e->getMessage(), e->getCode());\n}',
+                    "code": 'try {\n    shell("echo starting; echo disk full >&2; exit 1")->check();\n} catch (ProcessException e) {\n    println(e->getMessage(), e->getCode());\n}',
                     "output": "command failed with exit status 1: disk full 1",
                 },
             ],
@@ -2291,7 +2292,7 @@ r-&gt;<span class="fn">raiseForStatus</span>();
             "examples": [
                 {
                     "title": "Updating a resource",
-                    "code": 'Response r = http_request("PUT", "https://api.example.com/items/7",\n                          json_encode({"name" => "Lamp"}),\n                          {"Content-Type" => "application/json", "Authorization" => "Bearer " + token});\nif (!r->ok()) {\n    print("failed:", r->status, r->text());\n}',
+                    "code": 'Response r = http_request("PUT", "https://api.example.com/items/7",\n                          json_encode({"name" => "Lamp"}),\n                          {"Content-Type" => "application/json", "Authorization" => "Bearer " + token});\nif (!r->ok()) {\n    println("failed:", r->status, r->text());\n}',
                 }
             ],
             "see_also": ["http_get", "http_post"],
@@ -2311,7 +2312,7 @@ r-&gt;<span class="fn">raiseForStatus</span>();
             "examples": [
                 {
                     "title": "A query string",
-                    "code": 'Response r = http_get("https://api.example.com/search?" + http_build_query({"q" => "qiq lang", "page" => "2"}));\nprint(r->status, r->header("content-type"));',
+                    "code": 'Response r = http_get("https://api.example.com/search?" + http_build_query({"q" => "qiq lang", "page" => "2"}));\nprintln(r->status, r->header("content-type"));',
                 },
                 {
                     "title": "Downloading a file",
@@ -2353,7 +2354,7 @@ r-&gt;<span class="fn">raiseForStatus</span>();
             "description": "Encodes the text's UTF-8 bytes as <code>%XX</code>, except letters, digits, and <code>-_.</code>, and writes spaces as <code>+</code>, as PHP's <code>urlencode</code> does. Use it for query strings and form bodies; for path segments, use <a href=\"function.rawurlencode.html\">rawurlencode</a>.",
             "return_description": "The encoded text.",
             "errors": [],
-            "examples": [{"title": "Encoding a query value", "code": 'print(urlencode("fish & chips/é"));', "output": "fish+%26+chips%2F%C3%A9"}],
+            "examples": [{"title": "Encoding a query value", "code": 'println(urlencode("fish & chips/é"));', "output": "fish+%26+chips%2F%C3%A9"}],
             "see_also": ["rawurlencode", "urldecode", "http_build_query"],
         },
         {
@@ -2364,7 +2365,7 @@ r-&gt;<span class="fn">raiseForStatus</span>();
             "description": "Encodes the text's UTF-8 bytes as <code>%XX</code>, except letters, digits, and <code>-_.~</code> (RFC 3986), as PHP's <code>rawurlencode</code> does. Spaces become <code>%20</code>.",
             "return_description": "The encoded text.",
             "errors": [],
-            "examples": [{"title": "A path segment", "code": 'print("/files/" + rawurlencode("my report~v2.pdf"));', "output": "/files/my%20report~v2.pdf"}],
+            "examples": [{"title": "A path segment", "code": 'println("/files/" + rawurlencode("my report~v2.pdf"));', "output": "/files/my%20report~v2.pdf"}],
             "see_also": ["urlencode"],
         },
         {
@@ -2375,7 +2376,7 @@ r-&gt;<span class="fn">raiseForStatus</span>();
             "description": "Decodes <code>%XX</code> sequences, and <code>+</code> as a space, as PHP's <code>urldecode</code> does. A <code>%</code> that isn't followed by two hex digits is kept as is.",
             "return_description": "The decoded text.",
             "errors": ["<code>InvalidUtf8Exception</code> if the decoded bytes aren't valid UTF-8."],
-            "examples": [{"title": "Round trip", "code": 'string encoded = urlencode("a b&c=é");\nprint(encoded, urldecode(encoded));', "output": "a+b%26c%3D%C3%A9 a b&c=é"}],
+            "examples": [{"title": "Round trip", "code": 'string encoded = urlencode("a b&c=é");\nprintln(encoded, urldecode(encoded));', "output": "a+b%26c%3D%C3%A9 a b&c=é"}],
             "see_also": ["urlencode", "rawurlencode", "rawurldecode"],
         },
         {
@@ -2386,7 +2387,7 @@ r-&gt;<span class="fn">raiseForStatus</span>();
             "description": "Decodes <code>%XX</code> sequences like <a href=\"function.urldecode.html\">urldecode</a>, but leaves <code>+</code> as is, as PHP's <code>rawurldecode</code> does. Use it for URL paths, where <code>+</code> is an ordinary character.",
             "return_description": "The decoded text.",
             "errors": ["<code>InvalidUtf8Exception</code> if the decoded bytes aren't valid UTF-8."],
-            "examples": [{"title": "Paths keep their plus signs", "code": 'print(rawurldecode("/files/C%2B%2B+notes.txt"));\nprint(urldecode("/files/C%2B%2B+notes.txt"));', "output": "/files/C+++notes.txt\n/files/C++ notes.txt"}],
+            "examples": [{"title": "Paths keep their plus signs", "code": 'println(rawurldecode("/files/C%2B%2B+notes.txt"));\nprintln(urldecode("/files/C%2B%2B+notes.txt"));', "output": "/files/C+++notes.txt\n/files/C++ notes.txt"}],
             "see_also": ["rawurlencode", "urldecode"],
         },
         {
@@ -2397,7 +2398,7 @@ r-&gt;<span class="fn">raiseForStatus</span>();
             "description": "Returns <code>name=value</code> pairs joined with <code>&amp;</code>, with names and values encoded by <a href=\"function.urlencode.html\">urlencode</a>, in the map's order, as PHP's <code>http_build_query</code> does for a flat array.",
             "return_description": "The query string, without a leading <code>?</code>.",
             "errors": [],
-            "examples": [{"title": "Query parameters", "code": 'print(http_build_query({"q" => "qiq lang", "page" => "2", "tag" => "a&b"}));', "output": "q=qiq+lang&page=2&tag=a%26b"}],
+            "examples": [{"title": "Query parameters", "code": 'println(http_build_query({"q" => "qiq lang", "page" => "2", "tag" => "a&b"}));', "output": "q=qiq+lang&page=2&tag=a%26b"}],
             "see_also": ["urlencode", "http_get"],
         },
     ],
@@ -2505,7 +2506,7 @@ Serving public at http://127.0.0.1:8080/ (press Ctrl-C to stop)
             "examples": [
                 {"title": "Hello, world", "code": 'http_serve(":8080", fn(Request r, ResponseWriter w) => w->write("Hello, world!\\n"));'},
                 {"title": "Behind nginx, on a Unix socket", "code": 'http_serve("unix:/run/app/app.sock", http_log(router->handler()), trustProxy: true);'},
-                {"title": "Two workers on localhost", "code": 'Router router = new Router();\nrouter->handle("GET /time", fn(Request r, ResponseWriter w) => w->write(date("H:i:s") + "\\n"));\nhttp_serve("127.0.0.1:3000", http_log(router->handler()), workers: 2);\nprint("stopped");'},
+                {"title": "Two workers on localhost", "code": 'Router router = new Router();\nrouter->handle("GET /time", fn(Request r, ResponseWriter w) => w->write(date("H:i:s") + "\\n"));\nhttp_serve("127.0.0.1:3000", http_log(router->handler()), workers: 2);\nprintln("stopped");'},
                 {"title": "Handlers that wait on other services", "code": 'Router router = new Router();\nrouter->handle("GET /weather", fn(Request r, ResponseWriter w) => w->write(http_get("https://api.example.com/weather")->text()));\n// Each worker serves up to 100 requests at once while they wait.\nhttp_serve("127.0.0.1:3000", router->handler(), concurrency: 100);'},
             ],
             "see_also": ["http_file_server", "http_log"],
@@ -2560,7 +2561,7 @@ Serving public at http://127.0.0.1:8080/ (press Ctrl-C to stop)
             "description": "Looks up the file's extension, in any case, among common web types: HTML, CSS, JavaScript, JSON, text, images, fonts, audio, video, PDF, archives, and WebAssembly. Text types include <code>; charset=utf-8</code>.",
             "return_description": "The type, or <code>application/octet-stream</code> for an unknown or missing extension.",
             "errors": [],
-            "examples": [{"title": "Types by extension", "code": 'print(http_content_type("index.HTML"));\nprint(http_content_type("photos/cat.jpg"));\nprint(http_content_type("README"));', "output": "text/html; charset=utf-8\nimage/jpeg\napplication/octet-stream"}],
+            "examples": [{"title": "Types by extension", "code": 'println(http_content_type("index.HTML"));\nprintln(http_content_type("photos/cat.jpg"));\nprintln(http_content_type("README"));', "output": "text/html; charset=utf-8\nimage/jpeg\napplication/octet-stream"}],
             "see_also": ["http_file_server"],
         },
     ],
@@ -2647,7 +2648,7 @@ REQUEST_CLASS = '<h1>The Request class</h1>\n<p>A request received by the <a hre
 
 RESPONSEWRITER_CLASS = '<h1>The ResponseWriter class</h1>\n<p>Builds the response to a request, like Go\'s <code>http.ResponseWriter</code>. The server creates one for each request and sends the response when the handler returns, so the status and headers can be changed at any point until then.</p>\n<h2>Class synopsis</h2>\n<div class="synopsis"><code><span class="kw">final class</span> <span class="cls">ResponseWriter</span> {<br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">status</span>(<span class="type">int</span> code): <span class="type">void</span><br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">statusCode</span>(): <span class="type">int</span><br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">header</span>(<span class="type">string</span> name, <span class="type">string</span> value): <span class="type">void</span><br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">getHeader</span>(<span class="type">string</span> name): <span class="type">string</span><br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">write</span>(<span class="type">string</span> text): <span class="type">void</span><br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">writeBytes</span>(<span class="type">byte[]</span> data): <span class="type">void</span><br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">redirect</span>(<span class="type">string</span> url, <span class="type">int</span> code = <span class="default">302</span>): <span class="type">void</span><br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">error</span>(<span class="type">int</span> code, <span class="type">string</span> message = <span class="default">null</span>): <span class="type">void</span><br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">bytes</span>(): <span class="type">byte[]</span><br>\n}</code></div>\n<table>\n<thead><tr><th>Method</th><th>Description</th></tr></thead>\n<tbody>\n<tr><td><code>status(code)</code></td><td>Sets the status code; 200 by default. Throws <code>InvalidArgumentException</code> for a code outside 100–999.</td></tr>\n<tr><td><code>statusCode()</code></td><td>The status code set so far</td></tr>\n<tr><td><code>header(name, value)</code></td><td>Sets a header, replacing one with the same name in any case. <code>Content-Length</code>, <code>Connection</code>, and <code>Transfer-Encoding</code> are set by the server. Throws <code>InvalidArgumentException</code> if the name or value contains a line break.</td></tr>\n<tr><td><code>getHeader(name)</code></td><td>A header set so far, or <code>null</code></td></tr>\n<tr><td><code>write(text)</code>, <code>writeBytes(data)</code></td><td>Appends to the body</td></tr>\n<tr><td><code>redirect(url, code)</code></td><td>Replies with a redirect: sets the status (302 Found by default; 301, 303, 307, and 308 are the others), the <code>Location</code> header, and a short HTML body</td></tr>\n<tr><td><code>error(code, message)</code></td><td>Replaces the body with a plain-text error, by default the status and its reason (<code>404 Not Found</code>), like Go\'s <code>http.Error</code></td></tr>\n<tr><td><code>bytes()</code></td><td>The body written so far, for middleware and tests</td></tr>\n</tbody>\n</table>\n<p>Unless the handler sets a <code>Content-Type</code>, the response is sent as <code>text/plain; charset=utf-8</code>.</p>\n<h2>Example</h2>\n<pre class="code">router-&gt;handle("GET /items/{id}", function(Request r, ResponseWriter w): void {\n    Item item = find_item(r-&gt;pathValue("id"));\n    if (item == null) {\n        w-&gt;error(404);\n        return;\n    }\n    w-&gt;header("Content-Type", "application/json");\n    w-&gt;write(json_encode(item));\n});</pre>\n'
 
-ROUTER_CLASS = '<h1>The Router class</h1>\n<p>Sends each request to a handler chosen by its method and path, like Go\'s <code>http.ServeMux</code> (with the patterns of Go 1.22).</p>\n<h2>Class synopsis</h2>\n<div class="synopsis"><code><span class="kw">final class</span> <span class="cls">Router</span> {<br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">handle</span>(<span class="type">string</span> pattern, <span class="kw">function</span>(<span class="cls">Request</span>, <span class="cls">ResponseWriter</span>): <span class="type">void</span> handler): <span class="type">void</span><br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">notFound</span>(<span class="kw">function</span>(<span class="cls">Request</span>, <span class="cls">ResponseWriter</span>): <span class="type">void</span> handler): <span class="type">void</span><br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">serve</span>(<span class="cls">Request</span> r, <span class="cls">ResponseWriter</span> w): <span class="type">void</span><br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">handler</span>(): <span class="kw">function</span>(<span class="cls">Request</span>, <span class="cls">ResponseWriter</span>): <span class="type">void</span><br>\n}</code></div>\n<h2>Patterns</h2>\n<p>A pattern is an optional method and a path: <code>[METHOD ]/path</code>.</p>\n<table>\n<thead><tr><th>Pattern</th><th>Matches</th></tr></thead>\n<tbody>\n<tr><td><code>/about</code></td><td>Only <code>/about</code>, with any method</td></tr>\n<tr><td><code>GET /about</code></td><td>Only <code>/about</code>, with <code>GET</code> or <code>HEAD</code></td></tr>\n<tr><td><code>/static/</code></td><td><code>/static/</code> and every path below it; <code>/static</code> is redirected to <code>/static/</code></td></tr>\n<tr><td><code>/</code></td><td>Every path: what no other pattern matches</td></tr>\n<tr><td><code>/{$}</code></td><td>Only <code>/</code> itself</td></tr>\n<tr><td><code>/items/{id}</code></td><td><code>/items/7</code>, with <code>r-&gt;pathValue("id")</code> = <code>7</code>; a wildcard matches one non-empty segment, decoded</td></tr>\n<tr><td><code>/files/{path...}</code></td><td><code>/files/a/b.txt</code>, with <code>path</code> = <code>a/b.txt</code>; only as the last segment</td></tr>\n</tbody>\n</table>\n<p>When several patterns match, the most specific wins: at the first segment where they differ, a fixed name beats <code>{name}</code>, which beats <code>{name...}</code> or a trailing <code>/</code>; then the longer pattern wins, then the one with a method. So <code>/items/new</code> beats <code>/items/{id}</code>, whatever the order they were added in. A path that only matches patterns for other methods gets <code>405 Method Not Allowed</code> with an <code>Allow</code> header; one that matches nothing gets <code>404 Not Found</code>, or the <code>notFound</code> handler.</p>\n<p><code>handle</code> throws <code>InvalidArgumentException</code> for a malformed pattern or one that duplicates an earlier pattern.</p>\n<table>\n<thead><tr><th>Method</th><th>Description</th></tr></thead>\n<tbody>\n<tr><td><code>handle(pattern, handler)</code></td><td>Adds a route</td></tr>\n<tr><td><code>notFound(handler)</code></td><td>Sets the handler for requests that match no pattern</td></tr>\n<tr><td><code>serve(r, w)</code></td><td>Handles a request: finds the route, sets <code>r-&gt;params</code>, and calls its handler. Useful in tests, with a <code>Request</code> built by hand.</td></tr>\n<tr><td><code>handler()</code></td><td>The router as a handler, for <a href="function.http-serve.html">http_serve</a> and middleware such as <a href="function.http-log.html">http_log</a></td></tr>\n</tbody>\n</table>\n<h2>Example</h2>\n<pre class="code">Router router = new Router();\nrouter-&gt;handle("GET /{$}", fn(Request r, ResponseWriter w) =&gt; w-&gt;write("home\\n"));\nrouter-&gt;handle("GET /items/{id}", fn(Request r, ResponseWriter w) =&gt; w-&gt;write("item " + r-&gt;pathValue("id") + "\\n"));\nrouter-&gt;handle("GET /items/new", fn(Request r, ResponseWriter w) =&gt; w-&gt;write("new item form\\n"));\nrouter-&gt;handle("DELETE /items/{id}", function(Request r, ResponseWriter w): void {\n    w-&gt;status(204);\n});\n\n// Without a server: build a request and call serve().\nRequest request = new Request("GET", "/items/42", "", "HTTP/1.1", {"host" =&gt; "example.com"}, [], "127.0.0.1:5000");\nResponseWriter writer = new ResponseWriter();\nrouter-&gt;serve(request, writer);\nprint(writer-&gt;statusCode(), bytes_to_string(writer-&gt;bytes()));   // 200 item 42\n\nhttp_serve(":8080", router-&gt;handler());</pre>\n'
+ROUTER_CLASS = '<h1>The Router class</h1>\n<p>Sends each request to a handler chosen by its method and path, like Go\'s <code>http.ServeMux</code> (with the patterns of Go 1.22).</p>\n<h2>Class synopsis</h2>\n<div class="synopsis"><code><span class="kw">final class</span> <span class="cls">Router</span> {<br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">handle</span>(<span class="type">string</span> pattern, <span class="kw">function</span>(<span class="cls">Request</span>, <span class="cls">ResponseWriter</span>): <span class="type">void</span> handler): <span class="type">void</span><br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">notFound</span>(<span class="kw">function</span>(<span class="cls">Request</span>, <span class="cls">ResponseWriter</span>): <span class="type">void</span> handler): <span class="type">void</span><br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">serve</span>(<span class="cls">Request</span> r, <span class="cls">ResponseWriter</span> w): <span class="type">void</span><br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">handler</span>(): <span class="kw">function</span>(<span class="cls">Request</span>, <span class="cls">ResponseWriter</span>): <span class="type">void</span><br>\n}</code></div>\n<h2>Patterns</h2>\n<p>A pattern is an optional method and a path: <code>[METHOD ]/path</code>.</p>\n<table>\n<thead><tr><th>Pattern</th><th>Matches</th></tr></thead>\n<tbody>\n<tr><td><code>/about</code></td><td>Only <code>/about</code>, with any method</td></tr>\n<tr><td><code>GET /about</code></td><td>Only <code>/about</code>, with <code>GET</code> or <code>HEAD</code></td></tr>\n<tr><td><code>/static/</code></td><td><code>/static/</code> and every path below it; <code>/static</code> is redirected to <code>/static/</code></td></tr>\n<tr><td><code>/</code></td><td>Every path: what no other pattern matches</td></tr>\n<tr><td><code>/{$}</code></td><td>Only <code>/</code> itself</td></tr>\n<tr><td><code>/items/{id}</code></td><td><code>/items/7</code>, with <code>r-&gt;pathValue("id")</code> = <code>7</code>; a wildcard matches one non-empty segment, decoded</td></tr>\n<tr><td><code>/files/{path...}</code></td><td><code>/files/a/b.txt</code>, with <code>path</code> = <code>a/b.txt</code>; only as the last segment</td></tr>\n</tbody>\n</table>\n<p>When several patterns match, the most specific wins: at the first segment where they differ, a fixed name beats <code>{name}</code>, which beats <code>{name...}</code> or a trailing <code>/</code>; then the longer pattern wins, then the one with a method. So <code>/items/new</code> beats <code>/items/{id}</code>, whatever the order they were added in. A path that only matches patterns for other methods gets <code>405 Method Not Allowed</code> with an <code>Allow</code> header; one that matches nothing gets <code>404 Not Found</code>, or the <code>notFound</code> handler.</p>\n<p><code>handle</code> throws <code>InvalidArgumentException</code> for a malformed pattern or one that duplicates an earlier pattern.</p>\n<table>\n<thead><tr><th>Method</th><th>Description</th></tr></thead>\n<tbody>\n<tr><td><code>handle(pattern, handler)</code></td><td>Adds a route</td></tr>\n<tr><td><code>notFound(handler)</code></td><td>Sets the handler for requests that match no pattern</td></tr>\n<tr><td><code>serve(r, w)</code></td><td>Handles a request: finds the route, sets <code>r-&gt;params</code>, and calls its handler. Useful in tests, with a <code>Request</code> built by hand.</td></tr>\n<tr><td><code>handler()</code></td><td>The router as a handler, for <a href="function.http-serve.html">http_serve</a> and middleware such as <a href="function.http-log.html">http_log</a></td></tr>\n</tbody>\n</table>\n<h2>Example</h2>\n<pre class="code">Router router = new Router();\nrouter-&gt;handle("GET /{$}", fn(Request r, ResponseWriter w) =&gt; w-&gt;write("home\\n"));\nrouter-&gt;handle("GET /items/{id}", fn(Request r, ResponseWriter w) =&gt; w-&gt;write("item " + r-&gt;pathValue("id") + "\\n"));\nrouter-&gt;handle("GET /items/new", fn(Request r, ResponseWriter w) =&gt; w-&gt;write("new item form\\n"));\nrouter-&gt;handle("DELETE /items/{id}", function(Request r, ResponseWriter w): void {\n    w-&gt;status(204);\n});\n\n// Without a server: build a request and call serve().\nRequest request = new Request("GET", "/items/42", "", "HTTP/1.1", {"host" =&gt; "example.com"}, [], "127.0.0.1:5000");\nResponseWriter writer = new ResponseWriter();\nrouter-&gt;serve(request, writer);\nprintln(writer-&gt;statusCode(), bytes_to_string(writer-&gt;bytes()));   // 200 item 42\n\nhttp_serve(":8080", router-&gt;handler());</pre>\n'
 
 ALGORITHMS = "<code>\"md5\"</code>, <code>\"sha1\"</code>, <code>\"sha224\"</code>, <code>\"sha256\"</code>, <code>\"sha384\"</code>, or <code>\"sha512\"</code>, in any case"
 UNKNOWN_ALGORITHM = "<code>InvalidArgumentException</code> for an unknown algorithm."
@@ -2682,7 +2683,7 @@ CRYPTO = {
             "description": "Returns the MD5 digest of <code>text</code> as 32 lowercase hex digits, like PHP's <code>md5</code>. The same as <code>hash(\"md5\", text)</code>.",
             "return_description": "The digest, in hex.",
             "errors": [NULL_STRING],
-            "examples": [{"title": "Basic use", "code": 'print(md5("abc"));', "output": "900150983cd24fb0d6963f7d28e17f72"}],
+            "examples": [{"title": "Basic use", "code": 'println(md5("abc"));', "output": "900150983cd24fb0d6963f7d28e17f72"}],
             "notes": ["MD5 isn't safe where someone could try to make two inputs with the same digest; use <code>hash(\"sha256\", text)</code> there."],
             "see_also": ["sha1", "hash", "hash_bytes"],
         },
@@ -2694,7 +2695,7 @@ CRYPTO = {
             "description": "Returns the SHA-1 digest of <code>text</code> as 40 lowercase hex digits, like PHP's <code>sha1</code>. The same as <code>hash(\"sha1\", text)</code>.",
             "return_description": "The digest, in hex.",
             "errors": [NULL_STRING],
-            "examples": [{"title": "Basic use", "code": 'print(sha1("abc"));', "output": "a9993e364706816aba3e25717850c26c9cd0d89d"}],
+            "examples": [{"title": "Basic use", "code": 'println(sha1("abc"));', "output": "a9993e364706816aba3e25717850c26c9cd0d89d"}],
             "notes": ["Like MD5, SHA-1 is broken for security uses; prefer SHA-256 for anything new."],
             "see_also": ["md5", "hash", "hash_hmac"],
         },
@@ -2712,7 +2713,7 @@ CRYPTO = {
             "examples": [
                 {
                     "title": "SHA-256",
-                    "code": 'print(hash("sha256", "abc"));\nprint(len(hash("sha512", "abc")));',
+                    "code": 'println(hash("sha256", "abc"));\nprintln(len(hash("sha512", "abc")));',
                     "output": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\n128",
                 }
             ],
@@ -2734,7 +2735,7 @@ CRYPTO = {
             "examples": [
                 {
                     "title": "Signing a message",
-                    "code": 'print(hash_hmac("sha256", "what do ya want for nothing?", "Jefe"));',
+                    "code": 'println(hash_hmac("sha256", "what do ya want for nothing?", "Jefe"));',
                     "output": "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843",
                 }
             ],
@@ -2755,7 +2756,7 @@ CRYPTO = {
             "examples": [
                 {
                     "title": "Hashing bytes",
-                    "code": 'byte[] digest = hash_bytes("md5", string_to_bytes("abc"));\nprint(len(digest), bin2hex(digest));',
+                    "code": 'byte[] digest = hash_bytes("md5", string_to_bytes("abc"));\nprintln(len(digest), bin2hex(digest));',
                     "output": "16 900150983cd24fb0d6963f7d28e17f72",
                 }
             ],
@@ -2770,7 +2771,7 @@ CRYPTO = {
             "description": "Returns <code>data</code> as lowercase hex, two digits per byte, like PHP's <code>bin2hex</code>.",
             "return_description": "The hex text; <code>\"\"</code> for no bytes.",
             "errors": ["<code>RuntimeException</code> if <code>data</code> is <code>null</code>."],
-            "examples": [{"title": "Basic use", "code": 'print(bin2hex([1, 171, 255]));', "output": "01abff"}],
+            "examples": [{"title": "Basic use", "code": 'println(bin2hex([1, 171, 255]));', "output": "01abff"}],
             "see_also": ["hash_bytes", "string_to_bytes", "base64_encode_bytes"],
         },
         {
@@ -2781,7 +2782,7 @@ CRYPTO = {
             "description": "Returns <code>text</code> in base64 (RFC 4648), with the standard alphabet and <code>=</code> padding, like PHP's <code>base64_encode</code>.",
             "return_description": "The base64 text: 4 characters for every 3 bytes, rounded up.",
             "errors": [NULL_STRING],
-            "examples": [{"title": "Basic use", "code": 'print(base64_encode("user:secret"));\nprint(base64_encode("héllo"));', "output": "dXNlcjpzZWNyZXQ=\naMOpbGxv"}],
+            "examples": [{"title": "Basic use", "code": 'println(base64_encode("user:secret"));\nprintln(base64_encode("héllo"));', "output": "dXNlcjpzZWNyZXQ=\naMOpbGxv"}],
             "notes": ["For an HTTP Basic <code>Authorization</code> header: <code>\"Basic \" + base64_encode(user + \":\" + password)</code>."],
             "see_also": ["base64_decode", "base64_encode_bytes"],
         },
@@ -2793,7 +2794,7 @@ CRYPTO = {
             "description": "Returns <code>data</code> in base64, as <code>base64_encode</code> does for text. Use it for binary data such as images, keys, and digests.",
             "return_description": "The base64 text.",
             "errors": ["<code>RuntimeException</code> if <code>data</code> is <code>null</code>."],
-            "examples": [{"title": "Encoding bytes", "code": 'print(base64_encode_bytes([0, 255, 16]));\nprint(base64_encode_bytes(hash_bytes("md5", string_to_bytes("abc"))));', "output": "AP8Q\nkAFQmDzST7DWlj99KOF/cg=="}],
+            "examples": [{"title": "Encoding bytes", "code": 'println(base64_encode_bytes([0, 255, 16]));\nprintln(base64_encode_bytes(hash_bytes("md5", string_to_bytes("abc"))));', "output": "AP8Q\nkAFQmDzST7DWlj99KOF/cg=="}],
             "see_also": ["base64_decode_bytes", "base64_encode", "hash_bytes"],
         },
         {
@@ -2811,7 +2812,7 @@ CRYPTO = {
             "examples": [
                 {
                     "title": "Decoding, and rejecting what isn't base64",
-                    "code": 'print(base64_decode("dXNlcjpzZWNyZXQ="), base64_decode("aGk"));\ntry {\n    print(base64_decode("aGk!"));\n} catch (InvalidArgumentException e) {\n    print(e->getMessage());\n}',
+                    "code": 'println(base64_decode("dXNlcjpzZWNyZXQ="), base64_decode("aGk"));\ntry {\n    println(base64_decode("aGk!"));\n} catch (InvalidArgumentException e) {\n    println(e->getMessage());\n}',
                     "output": "user:secret hi\nbase64_decode: a character that isn't base64 at position 3",
                 }
             ],
@@ -2826,7 +2827,7 @@ CRYPTO = {
             "description": "Returns the bytes that <code>text</code> encodes, accepting what <code>base64_decode</code> accepts. Use it for binary data, and for the parts of a JWT, which use the URL-safe alphabet without padding.",
             "return_description": "The decoded bytes.",
             "errors": ["<code>InvalidArgumentException</code> as for <code>base64_decode</code>.", NULL_STRING],
-            "examples": [{"title": "Decoding bytes", "code": 'print(base64_decode_bytes("AP8Q"), base64_decode_bytes("-_8"));', "output": "[0, 255, 16] [251, 255]"}],
+            "examples": [{"title": "Decoding bytes", "code": 'println(base64_decode_bytes("AP8Q"), base64_decode_bytes("-_8"));', "output": "[0, 255, 16] [251, 255]"}],
             "see_also": ["base64_encode_bytes", "base64_decode", "bin2hex"],
         },
         {
@@ -2846,7 +2847,7 @@ CRYPTO = {
             "examples": [
                 {
                     "title": "Storing and checking a password",
-                    "code": 'string stored = bcrypt_hash("correct horse battery staple");\nprint(len(stored), substr(stored, 0, 7));\nprint(bcrypt_verify("correct horse battery staple", stored), bcrypt_verify("Correct horse battery staple", stored));',
+                    "code": 'string stored = bcrypt_hash("correct horse battery staple");\nprintln(len(stored), substr(stored, 0, 7));\nprintln(bcrypt_verify("correct horse battery staple", stored), bcrypt_verify("Correct horse battery staple", stored));',
                     "output": "60 $2y$12$\ntrue false",
                 }
             ],
@@ -2871,7 +2872,7 @@ CRYPTO = {
             "examples": [
                 {
                     "title": "Checking a hash made by PHP",
-                    "code": 'string hash = "$2y$05$maMq.WEGV.pFV8IwOFggee/pF6YMCR8YqltautITTO9oL9/6v3xhu";\nprint(bcrypt_verify("password", hash), bcrypt_verify("passw0rd", hash), bcrypt_verify("password", "not a hash"));',
+                    "code": 'string hash = "$2y$05$maMq.WEGV.pFV8IwOFggee/pF6YMCR8YqltautITTO9oL9/6v3xhu";\nprintln(bcrypt_verify("password", hash), bcrypt_verify("passw0rd", hash), bcrypt_verify("password", "not a hash"));',
                     "output": "true false false",
                 }
             ],
@@ -2942,21 +2943,21 @@ REGEX = {
                     "title": "Groups",
                     "code": r"""RegexMatch m = preg_match(`/(\d{4})-(\d{2})-(\d{2})/`, "Released on 2026-11-23.");
 if (m != null) {
-    print(m->text, m->group(1), m->group(2), m->start);
+    println(m->text, m->group(1), m->group(2), m->start);
 }""",
                     "output": "2026-11-23 2026 11 12",
                 },
                 {
                     "title": "Named groups",
                     "code": r"""RegexMatch m = preg_match(`/(?<user>[\w.]+)@(?<host>[\w.]+)/`, "mail ada@example.com");
-print(m->named("user"), m->named("host"));
-print(m->namedGroups());""",
+println(m->named("user"), m->named("host"));
+println(m->namedGroups());""",
                     "output": "ada example.com\n{\"user\" => \"ada\", \"host\" => \"example.com\"}",
                 },
                 {
                     "title": "No match",
                     "code": r"""string version = preg_match(`/v(\d+)/`, "no version here")?->group(1) ?? "unknown";
-print(version);""",
+println(version);""",
                     "output": "unknown",
                 },
             ],
@@ -2978,13 +2979,13 @@ print(version);""",
                 {
                     "title": "Every match",
                     "code": r"""foreach (preg_match_all(`/#(\w+)/`, "Tagged #qiq and #regex.") as tag) {
-    print(tag->group(1), tag->start);
+    println(tag->group(1), tag->start);
 }""",
                     "output": "qiq 7\nregex 16",
                 },
                 {
                     "title": "Counting",
-                    "code": r"""print(len(preg_match_all(`/\b\w+\b/`, "one two three")));""",
+                    "code": r"""println(len(preg_match_all(`/\b\w+\b/`, "one two three")));""",
                     "output": "3",
                 },
             ],
@@ -3002,7 +3003,7 @@ print(version);""",
                 {
                     "title": "Validating input",
                     "code": r"""foreach (["ada_99", "no spaces!", "ok"] as name) {
-    print(name, preg_test(`/^\w{3,16}$/`, name));
+    println(name, preg_test(`/^\w{3,16}$/`, name));
 }""",
                     "output": "ada_99 true\nno spaces! false\nok false",
                 }
@@ -3025,18 +3026,18 @@ print(version);""",
             "examples": [
                 {
                     "title": "Collapsing whitespace",
-                    "code": r"""print(preg_replace(`/\s+/`, " ", "too    many\n\nspaces"));""",
+                    "code": r"""println(preg_replace(`/\s+/`, " ", "too    many\n\nspaces"));""",
                     "output": "too many spaces",
                 },
                 {
                     "title": "Rearranging with groups",
-                    "code": r"""print(preg_replace(`/(\d{4})-(\d{2})-(\d{2})/`, "$3/$2/$1", "Due 2026-11-23."));
-print(preg_replace(`/(?<first>\w+) (?<last>\w+)/`, "${last}, ${first}", "Ada Lovelace"));""",
+                    "code": r"""println(preg_replace(`/(\d{4})-(\d{2})-(\d{2})/`, "$3/$2/$1", "Due 2026-11-23."));
+println(preg_replace(`/(?<first>\w+) (?<last>\w+)/`, "${last}, ${first}", "Ada Lovelace"));""",
                     "output": "Due 23/11/2026.\nLovelace, Ada",
                 },
                 {
                     "title": "Only the first",
-                    "code": r"""print(preg_replace(`/o/`, "0", "foo boo", 1));""",
+                    "code": r"""println(preg_replace(`/o/`, "0", "foo boo", 1));""",
                     "output": "f0o boo",
                 },
             ],
@@ -3059,8 +3060,8 @@ print(preg_replace(`/(?<first>\w+) (?<last>\w+)/`, "${last}, ${first}", "Ada Lov
             "examples": [
                 {
                     "title": "Computed replacements",
-                    "code": r"""print(preg_replace_callback(`/\d+/`, fn(RegexMatch m) => to_string(to_int(m->text) * 2), "3 apples and 10 pears"));
-print(preg_replace_callback(`/\b\w/`, fn(RegexMatch m) => strtoupper(m->text), "the quick brown fox"));""",
+                    "code": r"""println(preg_replace_callback(`/\d+/`, fn(RegexMatch m) => to_string(to_int(m->text) * 2), "3 apples and 10 pears"));
+println(preg_replace_callback(`/\b\w/`, fn(RegexMatch m) => strtoupper(m->text), "the quick brown fox"));""",
                     "output": "6 apples and 20 pears\nThe Quick Brown Fox",
                 }
             ],
@@ -3082,9 +3083,9 @@ print(preg_replace_callback(`/\b\w/`, fn(RegexMatch m) => strtoupper(m->text), "
             "examples": [
                 {
                     "title": "Several separators",
-                    "code": r"""print(preg_split(`/[\s,;]+/`, "red, green;blue  yellow"));
-print(preg_split(`/,/`, "a,,b,", skipEmpty: true));
-print(preg_split(`/=/`, "key=value=more", 2));""",
+                    "code": r"""println(preg_split(`/[\s,;]+/`, "red, green;blue  yellow"));
+println(preg_split(`/,/`, "a,,b,", skipEmpty: true));
+println(preg_split(`/=/`, "key=value=more", 2));""",
                     "output": "[\"red\", \"green\", \"blue\", \"yellow\"]\n[\"a\", \"b\"]\n[\"key\", \"value=more\"]",
                 }
             ],
@@ -3105,8 +3106,8 @@ print(preg_split(`/=/`, "key=value=more", 2));""",
                 {
                     "title": "Searching for user input",
                     "code": r"""string search = "$9.99 (sale)";
-print(preg_quote(search));
-print(preg_test("/" + preg_quote(search, "/") + "/i", "Now $9.99 (SALE)!"));""",
+println(preg_quote(search));
+println(preg_test("/" + preg_quote(search, "/") + "/i", "Now $9.99 (SALE)!"));""",
                     "output": "\\$9\\.99 \\(sale\\)\ntrue",
                 }
             ],
@@ -3144,7 +3145,7 @@ REGEXMATCH_CLASS = r"""<h1>The RegexMatch class</h1>
 <p>Positions count characters, not bytes, as everywhere in qiq.</p>
 <h2>Example</h2>
 <pre class="code">RegexMatch m = preg_match(`/(\w+)=(\d+)?/`, "width= height=40");
-print(m-&gt;text, m-&gt;group(1), m-&gt;group(2) ?? "none", m-&gt;start, m-&gt;end);   // width= width none 0 6</pre>
+println(m-&gt;text, m-&gt;group(1), m-&gt;group(2) ?? "none", m-&gt;start, m-&gt;end);   // width= width none 0 6</pre>
 """
 
 def _simple(name, purpose, params, returns, description, code, output, see_also, errors=None, notes=None):
@@ -3175,7 +3176,7 @@ MATH = {
             "description": "Returns <code>x</code> without its sign. " + _GENERIC,
             "return_description": "The value, never negative (except for the smallest int, which has no positive counterpart and stays as it is, as <code>-</code> wraps).",
             "errors": [],
-            "examples": [{"title": "Ints and doubles", "code": "print(abs(-7), abs(2.5), abs(-0.25));", "output": "7 2.5 0.25"}],
+            "examples": [{"title": "Ints and doubles", "code": "println(abs(-7), abs(2.5), abs(-0.25));", "output": "7 2.5 0.25"}],
             "see_also": ["min", "max"],
         },
         {
@@ -3185,7 +3186,7 @@ MATH = {
             "description": "Returns the smallest of its arguments, or of the elements of an array. " + _GENERIC,
             "return_description": "The smallest value.",
             "errors": ["<code>InvalidArgumentException</code> for an empty array."],
-            "examples": [{"title": "Values and arrays", "code": "int[] scores = [72, 95, 64];\nprint(min(3, 1, 2), min(2.5, -1.5), min(scores));", "output": "1 -1.5 64"}],
+            "examples": [{"title": "Values and arrays", "code": "int[] scores = [72, 95, 64];\nprintln(min(3, 1, 2), min(2.5, -1.5), min(scores));", "output": "1 -1.5 64"}],
             "see_also": ["max", "clamp"],
         },
         {
@@ -3195,7 +3196,7 @@ MATH = {
             "description": "Returns the largest of its arguments, or of the elements of an array. " + _GENERIC,
             "return_description": "The largest value.",
             "errors": ["<code>InvalidArgumentException</code> for an empty array."],
-            "examples": [{"title": "Values and arrays", "code": "double[] prices = [4.5, 12.0, 7.25];\nprint(max(3, 1, 2), max(prices));", "output": "3 12"}],
+            "examples": [{"title": "Values and arrays", "code": "double[] prices = [4.5, 12.0, 7.25];\nprintln(max(3, 1, 2), max(prices));", "output": "3 12"}],
             "see_also": ["min", "clamp"],
         },
         {
@@ -3205,11 +3206,11 @@ MATH = {
             "description": "Returns <code>x</code>, or <code>low</code> if <code>x</code> is below it, or <code>high</code> if it's above: <code>max(low, min(x, high))</code> in one call. " + _GENERIC + " PHP has no <code>clamp</code>.",
             "return_description": "A value from <code>low</code> to <code>high</code>.",
             "errors": ["<code>InvalidArgumentException</code> if <code>low</code> is greater than <code>high</code>."],
-            "examples": [{"title": "Keeping a value in range", "code": "print(clamp(15, 0, 10), clamp(-3, 0, 10), clamp(0.5, 0.0, 1.0));", "output": "10 0 0.5"}],
+            "examples": [{"title": "Keeping a value in range", "code": "println(clamp(15, 0, 10), clamp(-3, 0, 10), clamp(0.5, 0.0, 1.0));", "output": "10 0 0.5"}],
             "see_also": ["min", "max"],
         },
-        _simple("floor", "Round down", _X, "double", "Returns the largest whole number not above <code>x</code>, as a double.", "print(floor(2.7), floor(-2.7), to_int(floor(9.99)));", "2 -3 9", ["ceil", "round"]),
-        _simple("ceil", "Round up", _X, "double", "Returns the smallest whole number not below <code>x</code>, as a double.", "int items = 23;\nint perPage = 10;\nprint(ceil(2.1), ceil(-2.1), to_int(ceil(to_double(items) / to_double(perPage))));", "3 -2 3", ["floor", "round"]),
+        _simple("floor", "Round down", _X, "double", "Returns the largest whole number not above <code>x</code>, as a double.", "println(floor(2.7), floor(-2.7), to_int(floor(9.99)));", "2 -3 9", ["ceil", "round"]),
+        _simple("ceil", "Round up", _X, "double", "Returns the smallest whole number not below <code>x</code>, as a double.", "int items = 23;\nint perPage = 10;\nprintln(ceil(2.1), ceil(-2.1), to_int(ceil(to_double(items) / to_double(perPage))));", "3 -2 3", ["floor", "round"]),
         {
             "name": "round", "purpose": "Round to a number of decimal places",
             "params": [param("x", "double", "The value."), param("precision", "int", "Decimal places; negative rounds to tens, hundreds, and so on.", "0")],
@@ -3217,7 +3218,7 @@ MATH = {
             "description": "Returns <code>x</code> rounded to <code>precision</code> decimal places, with halves rounded away from zero, as PHP's <code>round</code> (see <a href=\"#rounding-as-in-php\">above</a>).",
             "return_description": "The rounded value, as a double.",
             "errors": [],
-            "examples": [{"title": "Places and halves", "code": "print(round(2.5), round(-2.5), round(3.14159, 2), round(1.005, 2), round(1234.5, -2));", "output": "3 -3 3.14 1.01 1200"}],
+            "examples": [{"title": "Places and halves", "code": "println(round(2.5), round(-2.5), round(3.14159, 2), round(1.005, 2), round(1234.5, -2));", "output": "3 -3 3.14 1.01 1200"}],
             "notes": ["To print a rounded value with a fixed number of decimals, such as <code>3.10</code>, use <a href=\"function.number-format.html\">number_format</a> or an f-string spec like <code>{x:.2f}</code>."],
             "see_also": ["floor", "ceil", "number_format"],
         },
@@ -3229,11 +3230,11 @@ MATH = {
             "description": "Returns <code>x</code> as text, rounded to <code>decimals</code> places as <code>round</code> rounds, with <code>thousands</code> between each group of three digits, as PHP's <code>number_format</code>. An int is written exactly, however large. A value that rounds to zero has no minus sign.",
             "return_description": "The formatted number.",
             "errors": [],
-            "examples": [{"title": "Prices and counts", "code": "print(number_format(1234567.891, 2));\nprint(number_format(1234567.891, 2, \",\", \".\"));\nprint(number_format(9876543), number_format(0.5), number_format(-0.4));", "output": "1,234,567.89\n1.234.567,89\n9,876,543 1 0"}],
+            "examples": [{"title": "Prices and counts", "code": "println(number_format(1234567.891, 2));\nprintln(number_format(1234567.891, 2, \",\", \".\"));\nprintln(number_format(9876543), number_format(0.5), number_format(-0.4));", "output": "1,234,567.89\n1.234.567,89\n9,876,543 1 0"}],
             "see_also": ["round", "sprintf"],
         },
-        _simple("sqrt", "Square root", _X, "double", "Returns the square root of <code>x</code>, or <code>NAN</code> for a negative number.", "print(sqrt(16.0), sqrt(2.0), is_nan(sqrt(-1.0)));", "4 1.41421 true", ["hypot"]),
-        _simple("exp", "e to a power", _X, "double", "Returns <i>e</i> raised to the power <code>x</code>.", "print(exp(0.0), exp(1.0));", "1 2.71828", ["log"]),
+        _simple("sqrt", "Square root", _X, "double", "Returns the square root of <code>x</code>, or <code>NAN</code> for a negative number.", "println(sqrt(16.0), sqrt(2.0), is_nan(sqrt(-1.0)));", "4 1.41421 true", ["hypot"]),
+        _simple("exp", "e to a power", _X, "double", "Returns <i>e</i> raised to the power <code>x</code>.", "println(exp(0.0), exp(1.0));", "1 2.71828", ["log"]),
         {
             "name": "log", "purpose": "Logarithm",
             "params": [param("x", "double", "The value."), param("base", "double", "The base; <i>e</i> (a natural logarithm) by default.", "e")],
@@ -3241,13 +3242,13 @@ MATH = {
             "description": "Returns the logarithm of <code>x</code> to <code>base</code>. For bases 10 and 2, <code>log10</code> and <code>log2</code> are exact for powers of the base.",
             "return_description": "The logarithm; <code>-INF</code> for 0 and <code>NAN</code> for a negative number.",
             "errors": ["<code>InvalidArgumentException</code> if <code>base</code> is 0 or less, or 1."],
-            "examples": [{"title": "Bases", "code": "print(log(exp(2.0)), log(8.0, 2.0), log10(1000.0), log2(1024.0));", "output": "2 3 3 10"}],
+            "examples": [{"title": "Bases", "code": "println(log(exp(2.0)), log(8.0, 2.0), log10(1000.0), log2(1024.0));", "output": "2 3 3 10"}],
             "see_also": ["exp", "log10", "log2"],
         },
-        _simple("log10", "Base-10 logarithm", _X, "double", "Returns the base-10 logarithm of <code>x</code>.", "print(log10(1000.0), log10(0.01));", "3 -2", ["log"]),
-        _simple("log2", "Base-2 logarithm", _X, "double", "Returns the base-2 logarithm of <code>x</code>.", "print(log2(8.0), log2(1.0));", "3 0", ["log"]),
+        _simple("log10", "Base-10 logarithm", _X, "double", "Returns the base-10 logarithm of <code>x</code>.", "println(log10(1000.0), log10(0.01));", "3 -2", ["log"]),
+        _simple("log2", "Base-2 logarithm", _X, "double", "Returns the base-2 logarithm of <code>x</code>.", "println(log2(8.0), log2(1.0));", "3 0", ["log"]),
         _simple("hypot", "Length of a hypotenuse", [param("x", "double", "One side."), param("y", "double", "The other side.")], "double",
-                "Returns <code>sqrt(x * x + y * y)</code>, without overflowing for large values: the distance of the point (x, y) from the origin.", "print(hypot(3.0, 4.0));", "5", ["sqrt"]),
+                "Returns <code>sqrt(x * x + y * y)</code>, without overflowing for large values: the distance of the point (x, y) from the origin.", "println(hypot(3.0, 4.0));", "5", ["sqrt"]),
         {
             "name": "dot", "purpose": "Dot product of two arrays",
             "params": [param("a", "double[]", "The first array."), param("b", "double[]", "The second array, as long as the first.")],
@@ -3255,23 +3256,23 @@ MATH = {
             "description": "Returns the sum of <code>a[i] * b[i]</code>, the dot product. It's much faster than a loop that adds into one sum, which can't use the CPU's vector instructions, because changing the order of the additions would change the result. <code>dot</code> adds in a different order, in eight sums at once, so its result can differ from such a loop's in the last bits, as numpy's <code>dot</code> can. It's the same on every computer, at every <code>--cpu</code> level.",
             "return_description": "The dot product; 0.0 for two empty arrays.",
             "errors": ["<code>InvalidArgumentException</code> if the arrays' lengths differ.", "<code>RuntimeException</code> if an array is null."],
-            "examples": [{"title": "Lengths and angles", "code": "double[] a = [1.0, 2.0, 3.0];\ndouble[] b = [4.0, 5.0, 6.0];\nprint(dot(a, b), sqrt(dot(a, a)));", "output": "32 3.74166"}],
+            "examples": [{"title": "Lengths and angles", "code": "double[] a = [1.0, 2.0, 3.0];\ndouble[] b = [4.0, 5.0, 6.0];\nprintln(dot(a, b), sqrt(dot(a, a)));", "output": "32 3.74166"}],
             "see_also": ["hypot", "array_sum"],
         },
-        _simple("sin", "Sine", [param("x", "double", "An angle in radians.")], "double", "Returns the sine of <code>x</code>. <code>cos</code> and <code>tan</code> work the same way.", "print(sin(pi() / 2.0), cos(0.0), tan(pi() / 4.0));", "1 1 1", ["cos", "tan", "deg2rad"]),
-        _simple("cos", "Cosine", [param("x", "double", "An angle in radians.")], "double", "Returns the cosine of <code>x</code>.", "print(cos(pi()));", "-1", ["sin", "tan"]),
-        _simple("tan", "Tangent", [param("x", "double", "An angle in radians.")], "double", "Returns the tangent of <code>x</code>.", "print(tan(0.0));", "0", ["sin", "cos"]),
-        _simple("asin", "Arc sine", _X, "double", "Returns the angle, in radians from -pi/2 to pi/2, whose sine is <code>x</code>; <code>NAN</code> outside -1 to 1.", "print(asin(1.0), rad2deg(asin(0.5)));", "1.5708 30", ["acos", "atan"]),
-        _simple("acos", "Arc cosine", _X, "double", "Returns the angle, in radians from 0 to pi, whose cosine is <code>x</code>; <code>NAN</code> outside -1 to 1.", "print(acos(1.0), acos(-1.0));", "0 3.14159", ["asin", "atan"]),
-        _simple("atan", "Arc tangent", _X, "double", "Returns the angle, in radians from -pi/2 to pi/2, whose tangent is <code>x</code>.", "print(atan(1.0) * 4.0);", "3.14159", ["atan2"]),
+        _simple("sin", "Sine", [param("x", "double", "An angle in radians.")], "double", "Returns the sine of <code>x</code>. <code>cos</code> and <code>tan</code> work the same way.", "println(sin(pi() / 2.0), cos(0.0), tan(pi() / 4.0));", "1 1 1", ["cos", "tan", "deg2rad"]),
+        _simple("cos", "Cosine", [param("x", "double", "An angle in radians.")], "double", "Returns the cosine of <code>x</code>.", "println(cos(pi()));", "-1", ["sin", "tan"]),
+        _simple("tan", "Tangent", [param("x", "double", "An angle in radians.")], "double", "Returns the tangent of <code>x</code>.", "println(tan(0.0));", "0", ["sin", "cos"]),
+        _simple("asin", "Arc sine", _X, "double", "Returns the angle, in radians from -pi/2 to pi/2, whose sine is <code>x</code>; <code>NAN</code> outside -1 to 1.", "println(asin(1.0), rad2deg(asin(0.5)));", "1.5708 30", ["acos", "atan"]),
+        _simple("acos", "Arc cosine", _X, "double", "Returns the angle, in radians from 0 to pi, whose cosine is <code>x</code>; <code>NAN</code> outside -1 to 1.", "println(acos(1.0), acos(-1.0));", "0 3.14159", ["asin", "atan"]),
+        _simple("atan", "Arc tangent", _X, "double", "Returns the angle, in radians from -pi/2 to pi/2, whose tangent is <code>x</code>.", "println(atan(1.0) * 4.0);", "3.14159", ["atan2"]),
         _simple("atan2", "Angle of a point", [param("y", "double", "The point's y."), param("x", "double", "The point's x.")], "double",
-                "Returns the angle of the point (x, y) from the positive x axis, in radians from -pi to pi, using the signs of both to find the quadrant.", "print(rad2deg(atan2(1.0, 1.0)), rad2deg(atan2(1.0, -1.0)));", "45 135", ["atan"]),
-        _simple("deg2rad", "Degrees to radians", [param("degrees", "double", "An angle in degrees.")], "double", "Returns the angle in radians.", "print(deg2rad(180.0));", "3.14159", ["rad2deg"]),
-        _simple("rad2deg", "Radians to degrees", [param("radians", "double", "An angle in radians.")], "double", "Returns the angle in degrees.", "print(rad2deg(pi() / 2.0));", "90", ["deg2rad"]),
-        _simple("pi", "The number pi", [], "double", "Returns pi, 3.141592653589793, like PHP's <code>pi()</code> and <code>M_PI</code>.", "print(pi(), number_format(pi(), 5));", "3.14159 3.14159", ["deg2rad"]),
-        _simple("is_nan", "Check for not-a-number", _X, "bool", "Returns whether <code>x</code> is <code>NAN</code>, the result of operations such as <code>0.0 / 0.0</code> or <code>sqrt(-1.0)</code>. <code>NAN</code> isn't equal to anything, itself included, so <code>x == x</code> can't tell.", "double nan = 0.0 / 0.0;\nprint(is_nan(nan), nan == nan, is_nan(1.0));", "true false false", ["is_finite", "is_infinite"]),
-        _simple("is_finite", "Check for an ordinary number", _X, "bool", "Returns whether <code>x</code> is neither infinite nor <code>NAN</code>.", "print(is_finite(1.5), is_finite(1.0 / 0.0));", "true false", ["is_nan", "is_infinite"]),
-        _simple("is_infinite", "Check for infinity", _X, "bool", "Returns whether <code>x</code> is <code>INF</code> or <code>-INF</code>, the result of dividing a nonzero double by zero, for example.", "print(is_infinite(-1.0 / 0.0), is_infinite(1e308));", "true false", ["is_finite"]),
+                "Returns the angle of the point (x, y) from the positive x axis, in radians from -pi to pi, using the signs of both to find the quadrant.", "println(rad2deg(atan2(1.0, 1.0)), rad2deg(atan2(1.0, -1.0)));", "45 135", ["atan"]),
+        _simple("deg2rad", "Degrees to radians", [param("degrees", "double", "An angle in degrees.")], "double", "Returns the angle in radians.", "println(deg2rad(180.0));", "3.14159", ["rad2deg"]),
+        _simple("rad2deg", "Radians to degrees", [param("radians", "double", "An angle in radians.")], "double", "Returns the angle in degrees.", "println(rad2deg(pi() / 2.0));", "90", ["deg2rad"]),
+        _simple("pi", "The number pi", [], "double", "Returns pi, 3.141592653589793, like PHP's <code>pi()</code> and <code>M_PI</code>.", "println(pi(), number_format(pi(), 5));", "3.14159 3.14159", ["deg2rad"]),
+        _simple("is_nan", "Check for not-a-number", _X, "bool", "Returns whether <code>x</code> is <code>NAN</code>, the result of operations such as <code>0.0 / 0.0</code> or <code>sqrt(-1.0)</code>. <code>NAN</code> isn't equal to anything, itself included, so <code>x == x</code> can't tell.", "double nan = 0.0 / 0.0;\nprintln(is_nan(nan), nan == nan, is_nan(1.0));", "true false false", ["is_finite", "is_infinite"]),
+        _simple("is_finite", "Check for an ordinary number", _X, "bool", "Returns whether <code>x</code> is neither infinite nor <code>NAN</code>.", "println(is_finite(1.5), is_finite(1.0 / 0.0));", "true false", ["is_nan", "is_infinite"]),
+        _simple("is_infinite", "Check for infinity", _X, "bool", "Returns whether <code>x</code> is <code>INF</code> or <code>-INF</code>, the result of dividing a nonzero double by zero, for example.", "println(is_infinite(-1.0 / 0.0), is_infinite(1e308));", "true false", ["is_finite"]),
         {
             "name": "random_int", "purpose": "A secure random int in a range",
             "params": [param("min", "int", "The smallest result."), param("max", "int", "The largest result.")],
@@ -3279,7 +3280,7 @@ MATH = {
             "description": "Returns a random int from <code>min</code> to <code>max</code>, both included, each equally likely, from the operating system's secure random source, as PHP's <code>random_int</code>. It's suitable for tokens, codes, and passwords.",
             "return_description": "The random int.",
             "errors": ["<code>InvalidArgumentException</code> if <code>min</code> is greater than <code>max</code>."],
-            "examples": [{"title": "Dice", "code": "int roll = random_int(1, 6);\nprint(roll >= 1 && roll <= 6);", "output": "true"}],
+            "examples": [{"title": "Dice", "code": "int roll = random_int(1, 6);\nprintln(roll >= 1 && roll <= 6);", "output": "true"}],
             "notes": ["Each call asks the kernel; nothing is kept between calls, so the processes of the <a href=\"function.http-serve.html\">HTTP server</a> never share numbers."],
             "see_also": ["random_double"],
         },
@@ -3289,7 +3290,7 @@ MATH = {
             "description": "Returns a random double from 0 up to, but not including, 1, from the operating system's secure random source, with every multiple of 2<sup>-53</sup> in that range equally likely.",
             "return_description": "The random double.",
             "errors": [],
-            "examples": [{"title": "A probability", "code": "bool heads = random_double() < 0.5;\nprint(heads || !heads);", "output": "true"}],
+            "examples": [{"title": "A probability", "code": "bool heads = random_double() < 0.5;\nprintln(heads || !heads);", "output": "true"}],
             "see_also": ["random_int"],
         },
     ],
@@ -3334,7 +3335,7 @@ CSV = {
             "description": "Reads every record of <code>text</code>, each as an array of its fields, like PHP's <code>str_getcsv</code> for a whole text, or Python's <code>csv.reader</code>.",
             "return_description": "The rows; an empty array for text without records.",
             "errors": [_CSV_ERROR],
-            "examples": [{"title": "Quoted fields", "code": 'string text = "name,note\\nTea,\\"strong, black\\"\\n\\"Cake \\"\\"deluxe\\"\\"\\",\\"two\\nlines\\"\\n";\nstring[][] rows = csv_parse(text);\nprint(len(rows), rows[1]);\nprint(rows[2][0], rows[2][1] == "two\\nlines");',
+            "examples": [{"title": "Quoted fields", "code": 'string text = "name,note\\nTea,\\"strong, black\\"\\n\\"Cake \\"\\"deluxe\\"\\"\\",\\"two\\nlines\\"\\n";\nstring[][] rows = csv_parse(text);\nprintln(len(rows), rows[1]);\nprintln(rows[2][0], rows[2][1] == "two\\nlines");',
                           "output": '3 ["Tea", "strong, black"]\nCake "deluxe" true'}],
             "see_also": ["csv_read", "csv_parse_maps", "csv_format"],
         },
@@ -3345,7 +3346,7 @@ CSV = {
             "description": "Reads the first record as a header of column names, and each record after it as a map from those names to its fields.",
             "return_description": "A map for each record after the header.",
             "errors": [_CSV_ERROR, "<code>CsvException</code> if a record has more or fewer fields than the header, or the header names a column twice."],
-            "examples": [{"title": "By name", "code": 'map[string, string][] people = csv_parse_maps("name,email\\nAda,ada@example.com\\nLin,lin@example.com\\n");\nforeach (people as person) {\n    print(person["name"], person["email"]);\n}',
+            "examples": [{"title": "By name", "code": 'map[string, string][] people = csv_parse_maps("name,email\\nAda,ada@example.com\\nLin,lin@example.com\\n");\nforeach (people as person) {\n    println(person["name"], person["email"]);\n}',
                           "output": "Ada ada@example.com\nLin lin@example.com"}],
             "see_also": ["csv_read_maps", "csv_decode"],
         },
@@ -3357,7 +3358,7 @@ CSV = {
             "return_description": "The objects, one for each record after the header.",
             "errors": ["<code>CsvException</code> if a column a property needs is missing, a record has more or fewer fields than the header, or a field doesn't fit its property, such as <code>abc</code> for an int; the message names the line and column.",
                        "A compile error if the result isn't used as an array of objects, or the class has a public property that isn't an int, double, bool (or their ? forms), or string."],
-            "examples": [{"title": "Typed rows", "code": 'class Product {\n    public string name;\n    public double price;\n    public int stock;\n}\n\nstring text = "name,stock,price\\nTea,12,3.50\\n\\"Cake, large\\",0,12\\n";\nProduct[] products = csv_decode(text);\nforeach (products as product) {\n    print(product->name, product->price * 2.0, product->stock + 1);\n}',
+            "examples": [{"title": "Typed rows", "code": 'class Product {\n    public string name;\n    public double price;\n    public int stock;\n}\n\nstring text = "name,stock,price\\nTea,12,3.50\\n\\"Cake, large\\",0,12\\n";\nProduct[] products = csv_decode(text);\nforeach (products as product) {\n    println(product->name, product->price * 2.0, product->stock + 1);\n}',
                           "output": "Tea 7 13\nCake, large 24 1"}],
             "see_also": ["csv_encode", "json_decode"],
         },
@@ -3368,7 +3369,7 @@ CSV = {
             "description": "Writes a header of the class's public property names, then a row for each object, with each property as <code>print</code> would write it (bools as <code>true</code> and <code>false</code>, and a null string as an empty field). What it writes, <a href=\"function.csv-decode.html\">csv_decode</a> reads back.",
             "return_description": "The CSV text.",
             "errors": ["<code>RuntimeException</code> if an element is null.", "A compile error if the class has a public property that isn't an int, double, bool, or string."],
-            "examples": [{"title": "A report", "code": 'class Line {\n    function __construct(public string item, public int quantity, public bool paid) {}\n}\n\nLine[] lines = [new Line("Tea", 2, true), new Line("Cake, large", 1, false)];\nprint(csv_encode(lines));',
+            "examples": [{"title": "A report", "code": 'class Line {\n    function __construct(public string item, public int quantity, public bool paid) {}\n}\n\nLine[] lines = [new Line("Tea", 2, true), new Line("Cake, large", 1, false)];\nprintln(csv_encode(lines));',
                           "output": 'item,quantity,paid\nTea,2,true\n"Cake, large",1,false\n'}],
             "see_also": ["csv_decode", "csv_format"],
         },
@@ -3379,7 +3380,7 @@ CSV = {
             "description": "Writes each row as a line of CSV, quoting a field only when it holds the delimiter, a quote, or a line break.",
             "return_description": "The CSV text, each row ending with <code>lineEnding</code>.",
             "errors": ["<code>InvalidArgumentException</code> for a delimiter that isn't one character, or a line ending other than <code>\"\\n\"</code> and <code>\"\\r\\n\"</code>."],
-            "examples": [{"title": "Quoting what must be", "code": 'print(csv_format([["name", "note"], ["Tea", "strong, black"], ["Cake", "say \\"hi\\""]]));\nprint(csv_format([["a", "b"]], ";"));',
+            "examples": [{"title": "Quoting what must be", "code": 'println(csv_format([["name", "note"], ["Tea", "strong, black"], ["Cake", "say \\"hi\\""]]));\nprintln(csv_format([["a", "b"]], ";"));',
                           "output": 'name,note\nTea,"strong, black"\nCake,"say ""hi"""\n\na;b\n'}],
             "see_also": ["csv_write", "csv_parse"],
         },
@@ -3390,7 +3391,7 @@ CSV = {
             "description": "Reads the whole file, as <a href=\"function.csv-parse.html\">csv_parse</a> reads text. For files too large to read at once, use <a href=\"class.csvreader.html\">CsvReader</a>.",
             "return_description": "The rows.",
             "errors": [_CSV_ERROR, "<code>FileNotFoundException</code>, <code>PermissionDeniedException</code>, or <code>IOException</code> if the file can't be read."],
-            "examples": [{"title": "Write, then read", "code": 'csv_write("cities.csv", [["id", "city"], ["1", "Berlin"], ["2", "São Paulo"]]);\nprint(csv_read("cities.csv"));',
+            "examples": [{"title": "Write, then read", "code": 'csv_write("cities.csv", [["id", "city"], ["1", "Berlin"], ["2", "São Paulo"]]);\nprintln(csv_read("cities.csv"));',
                           "output": '[["id", "city"], ["1", "Berlin"], ["2", "São Paulo"]]'}],
             "see_also": ["csv_read_maps", "csv_write", "CsvReader"],
         },
@@ -3401,7 +3402,7 @@ CSV = {
             "description": "Reads the whole file, as <a href=\"function.csv-parse-maps.html\">csv_parse_maps</a> reads text.",
             "return_description": "A map for each record after the header.",
             "errors": ["As for <a href=\"function.csv-parse-maps.html\">csv_parse_maps</a>, and the file errors of <a href=\"function.csv-read.html\">csv_read</a>."],
-            "examples": [{"title": "By name", "code": 'csv_write("stock.csv", [["item", "count"], ["tea", "12"]]);\nprint(csv_read_maps("stock.csv")[0]["count"]);',
+            "examples": [{"title": "By name", "code": 'csv_write("stock.csv", [["item", "count"], ["tea", "12"]]);\nprintln(csv_read_maps("stock.csv")[0]["count"]);',
                           "output": "12"}],
             "see_also": ["csv_read", "csv_decode"],
         },
@@ -3413,7 +3414,7 @@ CSV = {
             "description": "Writes <code>rows</code> to the file as <a href=\"function.csv-format.html\">csv_format</a> formats them, creating the file if it doesn't exist. For a row at a time, use <a href=\"class.csvwriter.html\">CsvWriter</a>.",
             "return_description": "Nothing.",
             "errors": ["As for <a href=\"function.csv-format.html\">csv_format</a>, and <code>PermissionDeniedException</code> or <code>IOException</code> if the file can't be written."],
-            "examples": [{"title": "Adding rows", "code": 'csv_write("log.csv", [["when", "what"]]);\ncsv_write("log.csv", [["today", "started, finally"]], append: true);\nprint(file_get_contents("log.csv"));',
+            "examples": [{"title": "Adding rows", "code": 'csv_write("log.csv", [["when", "what"]]);\ncsv_write("log.csv", [["today", "started, finally"]], append: true);\nprintln(file_get_contents("log.csv"));',
                           "output": 'when,what\ntoday,"started, finally"\n'}],
             "see_also": ["csv_read", "CsvWriter"],
         },
@@ -3446,7 +3447,7 @@ string[] header = reader-&gt;next();
 string[] order = reader-&gt;next();
 while (order != null) {
     if (len(order) != len(header)) {
-        print(f"line {reader-&gt;line()}: expected {len(header)} fields");
+        println(f"line {reader-&gt;line()}: expected {len(header)} fields");
     }
     order = reader-&gt;next();
 }
@@ -3494,7 +3495,7 @@ ASYNC = {
             "description": "Starts <code>body</code> as a task, running concurrently with the code that started it, and returns the <a href=\"class.task.html\">Task</a>. The task first runs when the code that started it waits, as in <code>await</code>. Its <code>await()</code> gives the result, or throws the exception the task threw.",
             "return_description": "The task.",
             "errors": ["None itself. An exception the task throws is thrown by <code>await</code>, or, if nothing awaits it, reported as uncaught when the program ends."],
-            "examples": [{"title": "Two at once", "code": 'import usleep from "std/time";\n\nTask<string> a = spawn(function(): string { usleep(20000); return "a"; });\nTask<string> b = spawn(function(): string { usleep(10000); return "b"; });\nprint(a->await() + b->await());',
+            "examples": [{"title": "Two at once", "code": 'import usleep from "std/time";\n\nTask<string> a = spawn(function(): string { usleep(20000); return "a"; });\nTask<string> b = spawn(function(): string { usleep(10000); return "b"; });\nprintln(a->await() + b->await());',
                           "output": "ab"}],
             "see_also": ["launch", "Task"],
         },
@@ -3505,7 +3506,7 @@ ASYNC = {
             "description": "Starts <code>body</code> as a task, as <a href=\"function.spawn.html\">spawn</a> does, for a function that returns nothing, and returns the <a href=\"class.task.html\">Job</a>, whose <code>join()</code> waits for it.",
             "return_description": "The job.",
             "errors": ["None itself. An exception the job throws is thrown by <code>join</code>, or, if nothing joins it, reported as uncaught when the program ends."],
-            "examples": [{"title": "A background task", "code": 'Job job = launch(function(): void { print("in the background"); });\nprint("started");\njob->join();',
+            "examples": [{"title": "A background task", "code": 'Job job = launch(function(): void { println("in the background"); });\nprintln("started");\njob->join();',
                           "output": "started\nin the background"}],
             "see_also": ["spawn", "Task"],
         },
@@ -3516,7 +3517,7 @@ ASYNC = {
             "description": "Runs <code>body</code> as a task and returns its result, cancelling it if it takes longer than <code>seconds</code>. Its exceptions come through as they are. If the code waiting here is cancelled itself, so is <code>body</code>.",
             "return_description": "What <code>body</code> returns.",
             "errors": ["<code>TimeoutException</code> (from <code>std/async</code>) if it takes longer than the limit; <code>InvalidArgumentException</code> for a negative limit."],
-            "examples": [{"title": "A limit on a slow call", "code": 'import usleep from "std/time";\n\ntry {\n    with_timeout(0.05, function(): int { usleep(1000000); return 1; });\n} catch (TimeoutException e) {\n    print(e->getMessage());\n}',
+            "examples": [{"title": "A limit on a slow call", "code": 'import usleep from "std/time";\n\ntry {\n    with_timeout(0.05, function(): int { usleep(1000000); return 1; });\n} catch (TimeoutException e) {\n    println(e->getMessage());\n}',
                           "output": "timed out after 0.05 seconds"}],
             "see_also": ["spawn", "Task"],
         },
@@ -3527,7 +3528,7 @@ ASYNC = {
             "description": "Waits until one of <code>channels</code> has a value and receives it, returning the channel's index in the array and the value, as a <a href=\"tuples.html\">tuple</a>. When several have values, the first in the array wins.",
             "return_description": "The index and the value.",
             "errors": ["<code>ChannelClosedException</code> once every channel is closed and empty; <code>InvalidArgumentException</code> for an empty array."],
-            "examples": [{"title": "The first to answer", "code": 'Channel<int> a = new Channel<int>(1);\nChannel<int> b = new Channel<int>(1);\nb->send(2);\n(int which, int value) = receive_any([a, b]);\nprint(which, value);',
+            "examples": [{"title": "The first to answer", "code": 'Channel<int> a = new Channel<int>(1);\nChannel<int> b = new Channel<int>(1);\nb->send(2);\n(int which, int value) = receive_any([a, b]);\nprintln(which, value);',
                           "output": "1 2"}],
             "see_also": ["Channel"],
         },
@@ -3538,7 +3539,7 @@ ASYNC = {
             "description": "Runs <code>body</code> in a worker process, on another processor core, and returns the <a href=\"class.task.html\">Task</a>, whose <code>await()</code> gives its result. The worker starts as a copy of the program at this moment, so <code>body</code> sees the values it captures as they are now, and what it changes stays in the worker. The result is copied back as JSON: any type <a href=\"function.json-encode.html\">json_encode</a> writes (objects bring their public properties). See <a href=\"tasks.html#parallel\">Using several processor cores</a>.",
             "return_description": "The task.",
             "errors": ["<code>WorkerException</code> (from <code>std/async</code>), thrown by <code>await</code>, if <code>body</code> throws (its message starts with the original exception's class) or the worker's process ends without a result. <code>ProcessException</code> if the process can't be started. A result type JSON can't carry, such as a function, is a compile error."],
-            "examples": [{"title": "Two halves at once", "code": 'function sumTo(int n): int {\n    int total = 0;\n    foreach (range(1, n) as i) {\n        total += i;\n    }\n    return total;\n}\n\nTask<int> a = parallel(fn() => sumTo(1000));\nTask<int> b = parallel(fn() => sumTo(2000));\nprint(a->await(), b->await());',
+            "examples": [{"title": "Two halves at once", "code": 'function sumTo(int n): int {\n    int total = 0;\n    foreach (range(1, n) as i) {\n        total += i;\n    }\n    return total;\n}\n\nTask<int> a = parallel(fn() => sumTo(1000));\nTask<int> b = parallel(fn() => sumTo(2000));\nprintln(a->await(), b->await());',
                           "output": "500500 2001000"}],
             "see_also": ["parallel_map", "spawn"],
         },
@@ -3549,7 +3550,7 @@ ASYNC = {
             "description": "Shares <code>items</code> among worker processes, each taking a run of them in order, and returns what <code>change</code> returns for each, in the items' order, like <a href=\"function.array-map.html\">array_map</a> on several cores. The results are copied back as <a href=\"function.parallel.html\">parallel</a>'s are.",
             "return_description": "The results.",
             "errors": ["As for <a href=\"function.parallel.html\">parallel</a>."],
-            "examples": [{"title": "Squares", "code": 'print(parallel_map([1, 2, 3, 4, 5], fn(int n) => n * n, 2));',
+            "examples": [{"title": "Squares", "code": 'println(parallel_map([1, 2, 3, 4, 5], fn(int n) => n * n, 2));',
                           "output": "[1, 4, 9, 16, 25]"}],
             "see_also": ["parallel", "array_map"],
         },
@@ -3560,7 +3561,7 @@ ASYNC = {
             "description": "Lets the other tasks that are ready to run go before this one goes on. Tasks take turns only when they wait, so a task that computes for a long time without waiting can call this now and then to let the others run.",
             "return_description": "Nothing.",
             "errors": [],
-            "examples": [{"title": "Taking turns", "code": 'Job other = launch(function(): void { print("other"); });\nprint("first");\nyield_now();\nprint("then");',
+            "examples": [{"title": "Taking turns", "code": 'Job other = launch(function(): void { println("other"); });\nprintln("first");\nyield_now();\nprintln("then");',
                           "output": "first\nother\nthen"}],
             "see_also": ["spawn", "launch"],
         },
@@ -3631,7 +3632,7 @@ try {
     string line = log->readLine();
     while (line != null) {
         if (str_starts_with(line, "ERROR")) {
-            print(line);
+            println(line);
         }
         line = log->readLine();
     }
@@ -3654,7 +3655,7 @@ while (n <= 3) {
     n = n + 1;
 }
 report->close();
-print(file("squares.csv"));
+println(file("squares.csv"));
 ```
 ```output
 ["n,square", "1,1", "2,4", "3,9"]
@@ -3666,7 +3667,7 @@ int written = file_put_bytes("data.bin", [1, 2, 3, 4, 5, 6, 7]);
 File data = File::open("data.bin");
 byte[] chunk = data->read(3);
 while (len(chunk) > 0) {
-    print(chunk);
+    println(chunk);
     chunk = data->read(3);
 }
 data->close();
@@ -3686,7 +3687,7 @@ while (!input->eof()) {
     string line = input->readLine();
     count = count + 1;
 }
-print(count, "lines");
+println(count, "lines");
 ```
 ```sh
 cat app.log | qiq run count_lines.qiq
@@ -3768,14 +3769,14 @@ class ConfigException extends Exception {}
 try {
     throw new ConfigException("port is empty", 7);
 } catch (Exception e) {
-    print(e->getMessage(), e->getCode());
+    println(e->getMessage(), e->getCode());
 }
 
 map[string, int] ages = {"ada" => 36};
 try {
-    print(ages["bob"]);
+    println(ages["bob"]);
 } catch (KeyNotFoundException e) {
-    print("KeyNotFoundException:", e->getMessage());
+    println("KeyNotFoundException:", e->getMessage());
 }
 ```
 ```output
@@ -3814,16 +3815,16 @@ Database db = Database::open("sqlite::memory:");
 db->execute("create table users (id integer primary key, name text not null, age integer)");
 db->execute("insert into users (name, age) values (?, ?)", "Ada", 36);
 db->execute("insert into users (name, age) values (?, ?)", "Lin", 41);
-print("new id:", db->lastInsertId());
+println("new id:", db->lastInsertId());
 
 foreach (db->query("select id, name, age from users where age > ? order by name", 30) as row) {
-    print(row->getInt("id"), row->getString("name"), row->getInt("age"));
+    println(row->getInt("id"), row->getString("name"), row->getInt("age"));
 }
 Row ada = db->queryOne("select age from users where name = ?", "Ada");
 if (ada != null) {
-    print("Ada is", ada->getInt("age"));
+    println("Ada is", ada->getInt("age"));
 }
-print(db->execute("update users set age = age + 1"), "rows changed");
+println(db->execute("update users set age = age + 1"), "rows changed");
 ```
 ```output
 new id: 2
@@ -3876,10 +3877,10 @@ db->execute("insert into users (name, email) values (?, ?)", "Lin", null);
 
 User[] users = db->queryAs("select * from users order by name");
 foreach (users as user) {
-    print(user->id, user->name, user->email, user->admin);
+    println(user->id, user->name, user->email, user->admin);
 }
 User lin = db->queryOneAs("select id, name from users where name = ?", "Lin");
-print(lin->name, lin->email == "");
+println(lin->name, lin->email == "");
 ```
 ```output
 1 Ada ada@example.com true
@@ -3906,12 +3907,12 @@ db->execute("create table users (id integer primary key, name text, age integer)
 
 User ada = new User(0, "Ada");
 db->insertAs("users", ada);
-print(ada->id);
+println(ada->id);
 
 ada->age = 36;
-print(db->updateAs("users", ada));
+println(db->updateAs("users", ada));
 User again = db->queryOneAs("select * from users where id = ?", ada->id);
-print(again->name, again->age);
+println(again->name, again->age);
 ```
 ```output
 1
@@ -3942,10 +3943,10 @@ transfer(db, "ada", "lin", 30);
 try {
     transfer(db, "lin", "ada", 500);
 } catch (DatabaseException e) {
-    print("failed:", e->getMessage());
+    println("failed:", e->getMessage());
 }
 foreach (db->query("select * from accounts order by name") as row) {
-    print(row->getString("name"), row->getInt("balance"));
+    println(row->getString("name"), row->getInt("balance"));
 }
 ```
 ```output
@@ -3972,9 +3973,9 @@ function addOrder(Database db, string item): bool {
     }
 }
 db->transaction(function(): void {
-    print(addOrder(db, "pen"), addOrder(db, "ink"), addOrder(db, "pen"));
+    println(addOrder(db, "pen"), addOrder(db, "ink"), addOrder(db, "pen"));
 });
-print(db->queryOne("select count(*) as n from orders")->getInt("n"));
+println(db->queryOne("select count(*) as n from orders")->getInt("n"));
 ```
 ```output
 true true false
@@ -4004,10 +4005,10 @@ function register(Database db, string email): string {
         return "invalid: " + e->getMessage() + " (" + e->getSqlState() + ")";
     }
 }
-print(register(db, "lin@example.com"));
-print(register(db, "ada@example.com"));
+println(register(db, "lin@example.com"));
+println(register(db, "ada@example.com"));
 string none = null;
-print(register(db, none));
+println(register(db, none));
 ```
 ```output
 welcome
@@ -4021,12 +4022,12 @@ db->execute("insert into users values (?)", "ada@example.com");
 try {
     db->execute("insert into users values (?)", "ada@example.com");
 } catch (DatabaseException e) {
-    print(e->getMessage());
+    println(e->getMessage());
 }
 try {
     db->query("select * from users where email = ?");
 } catch (DatabaseException e) {
-    print(e->getMessage());
+    println(e->getMessage());
 }
 ```
 ```output
@@ -4037,7 +4038,7 @@ query: the SQL has 1 placeholder (?), but 0 values were given
 <h2 id="postgres">PostgreSQL</h2>
 <pre class="code">Database db = Database::open("postgres://app:secret@db.example.com:5432/shop");
 Row order = db->queryOne("insert into orders (customer, total) values (?, ?) returning id", customer, total);
-print("order", order->getInt("id"));</pre>
+println("order", order->getInt("id"));</pre>
 <p>The URL is <code>postgres://user:password@host:port/database</code> (or <code>postgresql://</code>), as libpq writes it. Everything after <code>postgres://</code> is optional: the user defaults to <code>postgres</code>, the host to <code>localhost</code>, the port to 5432, and the database to the user's name. Percent-encode characters such as <code>@</code>, <code>:</code>, and <code>/</code> in the user and password (<code>p%40ss</code> for <code>p@ss</code>). Without a password in the URL, the <code>PGPASSWORD</code> environment variable is used, which keeps it out of your code. Logins use SCRAM-SHA-256 (PostgreSQL's default), MD5, or a plain password.</p>
 <table>
 <thead><tr><th>Option</th><th>Meaning</th></tr></thead>
@@ -4062,7 +4063,7 @@ print("order", order->getInt("id"));</pre>
 <h2 id="mysql">MySQL and MariaDB</h2>
 <pre class="code">Database db = Database::open("mysql://app:secret@db.example.com:3306/shop");
 db->execute("insert into orders (customer, total) values (?, ?)", customer, total);
-print("order", db->lastInsertId());</pre>
+println("order", db->lastInsertId());</pre>
 <p>The URL is <code>mysql://user:password@host:port/database</code>, or <code>mariadb://</code>, which is the same. The user defaults to <code>root</code>, the host to <code>localhost</code>, and the port to 3306; without a database, statements name their tables' databases (<code>shop.orders</code>) or start with <code>use shop</code>. Without a password in the URL, the <code>MYSQL_PWD</code> environment variable is used. The options and the TLS rules are the same as for <a href="#postgres">PostgreSQL</a>: TLS with the certificate checked, except for the local machine, <code>sslmode=disable</code> to turn it off, <code>sslrootcert</code> for a CA of your own, and <code>connect_timeout</code>. For a Unix socket, give its path: <code>mysql://app:secret@localhost/shop?socket=/var/run/mysqld/mysqld.sock</code> (or the directory, for a socket named <code>mysqld.sock</code>). Logins use <code>caching_sha2_password</code> (MySQL 8's default; on an unencrypted connection, the password is sent encrypted with the server's RSA key) or <code>mysql_native_password</code> (MariaDB's). qiq needs MySQL or MariaDB 5.5 or later.</p>
 <ul>
 <li>Statements are prepared on the server, and their values sent separately, never pasted into the SQL. Each connection keeps its 16 most recently used statements prepared, so running one again skips that step. MySQL's placeholders are <code>?</code> already.</li>
@@ -4138,16 +4139,16 @@ db->execute("insert into items values (?, ?, ?, ?, ?)", "pen", 1.5, 10, null, tr
 db->execute("insert into items values (?, ?, ?, ?, ?)", "ink", 7.25, null, "refill", false);
 
 foreach (db->query("select * from items order by name") as row) {
-    print(row->getString("name"), row->getDouble("price"), row->getIntOr("stock", 0), row->getString("note") ?? "-", row->getBool("active"));
+    println(row->getString("name"), row->getDouble("price"), row->getIntOr("stock", 0), row->getString("note") ?? "-", row->getBool("active"));
 }
 Row totals = db->queryOne("select count(*) as n, sum(price) as total from items");
-print(totals->getInt("n"), totals->getDouble("total"), totals->toMap());
+println(totals->getInt("n"), totals->getDouble("total"), totals->toMap());
 
 Row ink = db->queryOne("select * from items where name = ?", "ink");
 try {
-    print(ink->getInt("stock"));
+    println(ink->getInt("stock"));
 } catch (DatabaseException e) {
-    print(e->getMessage());
+    println(e->getMessage());
 }
 ```
 ```output
@@ -4198,13 +4199,13 @@ int clicks = 0;
 foreach (db->cursor("select id, kind from events where kind = ? order by id", "click") as row) {
     clicks++;
 }
-print("clicks:", clicks);
+println("clicks:", clicks);
 
 // In batches, stopping early.
 Cursor batches = db->cursor("select id from events order by id");
 Row[] batch = batches->fetch(400);
 while (len(batch) > 0) {
-    print("batch of", len(batch), "starting at", batch[0]->getInt("id"));
+    println("batch of", len(batch), "starting at", batch[0]->getInt("id"));
     if (batch[0]->getInt("id") > 400) {
         batches->close();
     }
@@ -4230,7 +4231,7 @@ db->execute("insert into events (kind, note) values (?, ?), (?, ?), (?, ?)", "cl
 Cursor rows = db->cursor("select * from events where kind = ? order by id", "click");
 Event event = rows->nextAs();
 while (event != null) {
-    print(event->id, event->kind, event->note);
+    println(event->id, event->kind, event->note);
     event = rows->nextAs();
 }
 ```
@@ -4249,11 +4250,11 @@ DATETIME_CLASS = """<h1>The DateTime class</h1>
 <p>An instant in time, shown in a time zone of its own, precise to the microsecond. It works like PHP's <code>DateTimeImmutable</code>: a <code>DateTime</code> never changes, and the methods that change something give a new one, so passing one around can't change it under you.</p>
 ```qiq
 DateTime meeting = DateTime::of(2026, 12, 3, 14, 30, zone: "Europe/London");
-print(meeting);
-print(meeting->format("l j F Y, g:i a T"));
-print(meeting->withZone("America/New_York")->format("H:i T"), meeting->withZone("Asia/Kolkata")->format("H:i T"));
+println(meeting);
+println(meeting->format("l j F Y, g:i a T"));
+println(meeting->withZone("America/New_York")->format("H:i T"), meeting->withZone("Asia/Kolkata")->format("H:i T"));
 DateTime reminder = meeting->addDays(-1)->withTime(9, 0);
-print(reminder, reminder->until(meeting));
+println(reminder, reminder->until(meeting));
 ```
 ```output
 2026-12-03T14:30:00+00:00
@@ -4307,8 +4308,8 @@ Thursday 3 December 2026, 2:30 pm GMT
 </ul>
 ```qiq
 DateTime saturday = DateTime::of(2026, 3, 28, 12, 0, zone: "Europe/London");
-print(saturday->addDays(1), saturday->addHours(24));
-print(DateTime::of(2026, 1, 31)->addMonths(1)->format("Y-m-d"), DateTime::of(2024, 2, 29)->addYears(1)->format("Y-m-d"));
+println(saturday->addDays(1), saturday->addHours(24));
+println(DateTime::of(2026, 1, 31)->addMonths(1)->format("Y-m-d"), DateTime::of(2024, 2, 29)->addYears(1)->format("Y-m-d"));
 ```
 ```output
 2026-03-29T12:00:00+01:00 2026-03-29T13:00:00+01:00
@@ -4322,9 +4323,9 @@ print(DateTime::of(2026, 1, 31)->addMonths(1)->format("Y-m-d"), DateTime::of(202
 <h2 id="parsing">Parsing</h2>
 <p>Without a format, <code>parse</code> reads ISO 8601 and what databases write: <code>2026-11-22</code>, <code>2026-11-22 10:30</code>, <code>2026-11-22T10:30:00.125Z</code>, <code>2026-11-22 10:30:00+01</code> (PostgreSQL), and <code>2026-11-22T10:30:00+01:00</code>. With a format, it takes PHP's <code>DateTime::createFromFormat</code> letters: <code>d</code> <code>j</code> <code>m</code> <code>n</code> <code>M</code> <code>F</code> <code>Y</code> <code>y</code> <code>D</code> <code>l</code> <code>H</code> <code>G</code> <code>h</code> <code>g</code> <code>A</code> <code>a</code> <code>i</code> <code>s</code> <code>u</code> <code>v</code> <code>U</code> <code>O</code> <code>P</code> <code>p</code> <code>e</code> <code>T</code>, and <code>\\</code> before a letter to match it literally. Fields the format doesn't give are those of 1970-01-01 00:00:00, so <code>"Y-m-d"</code> gives midnight. A time with an offset or zone of its own is in it; others are in the <code>zone</code> argument, or the default zone. Text that doesn't fit throws <code>InvalidArgumentException</code>.</p>
 ```qiq
-print(DateTime::parse("2026-11-22T10:30:00+01:00"));
-print(DateTime::parse("22/11/2026 3:05 pm", "d/m/Y g:i a", "Europe/Paris"));
-print(DateTime::parse("Sun, 22 Nov 2026 10:30:00 +0000", "D, d M Y H:i:s O")->zone());
+println(DateTime::parse("2026-11-22T10:30:00+01:00"));
+println(DateTime::parse("22/11/2026 3:05 pm", "d/m/Y g:i a", "Europe/Paris"));
+println(DateTime::parse("Sun, 22 Nov 2026 10:30:00 +0000", "D, d M Y H:i:s O")->zone());
 ```
 ```output
 2026-11-22T10:30:00+01:00
@@ -4355,10 +4356,10 @@ DURATION_CLASS = """<h1>The Duration class</h1>
 DateTime start = DateTime::of(2026, 11, 22, 9, 0, zone: "UTC");
 DateTime end = DateTime::of(2026, 11, 23, 17, 45, 30, zone: "UTC");
 Duration worked = start->until(end);
-print(worked, worked->totalHours(), worked->totalMinutes());
+println(worked, worked->totalHours(), worked->totalMinutes());
 Duration timeout = Duration::ofSeconds(30)->multipliedBy(4);
-print(timeout, timeout->compareTo(Duration::ofMinutes(2)), start->add(timeout));
-print(json_encode([worked, Duration::ofMilliseconds(-1500)]));
+println(timeout, timeout->compareTo(Duration::ofMinutes(2)), start->add(timeout));
+println(json_encode([worked, Duration::ofMilliseconds(-1500)]));
 ```
 ```output
 1d 8h 45m 30s 32 1965
@@ -4372,11 +4373,11 @@ URL_CLASS = """<h1>The Url class</h1>
 ```qiq
 Url api = Url::parse("https://api.example.com/v1/");
 Url search = api->resolve("search")->withQuery("q", "café & crème")->withQuery("page", "2");
-print(search);
+println(search);
 
 Url link = Url::parse("https://ada@[2001:db8::1]:8443/files/a%20b.txt?tag=x&tag=y#top");
-print(link->scheme(), link->user(), link->host(), link->port(), link->path(), link->fragment());
-print(link->query("tag"), link->queryAll("tag"), link->resolve("../img/logo.png"));
+println(link->scheme(), link->user(), link->host(), link->port(), link->path(), link->fragment());
+println(link->query("tag"), link->queryAll("tag"), link->resolve("../img/logo.png"));
 ```
 ```output
 https://api.example.com/v1/search?q=caf%C3%A9+%26+cr%C3%A8me&page=2
@@ -4417,7 +4418,7 @@ Url page = Url::parse("http://localhost/")
     ->withPath("/search results/é")
     ->withQuery("q", "1 + 1")
     ->withFragment("top");
-print(page, page->withoutQuery("q")->withPort(8443));
+println(page, page->withoutQuery("q")->withPort(8443));
 ```
 ```output
 https://shop.example.com/search%20results/%C3%A9?q=1+%2B+1#top https://shop.example.com:8443/search%20results/%C3%A9#top
@@ -4428,7 +4429,7 @@ https://shop.example.com/search%20results/%C3%A9?q=1+%2B+1#top https://shop.exam
 ```qiq
 Url base = Url::parse("https://example.com/docs/guide/intro.html?v=2");
 foreach (["setup.html", "../api/", "/about", "?v=3", "#install", "//cdn.example.com/x.js", "mailto:help@example.com"] as link) {
-    print(base->resolve(link));
+    println(base->resolve(link));
 }
 ```
 ```output
@@ -4469,7 +4470,7 @@ PROCESSRESULT_CLASS = """<h1>The ProcessResult class</h1>
 // When failing is an expected answer: grep exits with 1 when nothing matches.
 ProcessResult found = exec(["grep", "-c", "TODO", "main.qiq"]);
 if (found-&gt;exitCode &lt;= 1) {
-    print("TODOs:", trim(found-&gt;stdout));
+    println("TODOs:", trim(found-&gt;stdout));
 }
 
 // When the command must succeed.
@@ -4587,10 +4588,10 @@ class Range implements Iterable<int> {
 
 Range digits = new Range(1, 3);
 foreach (digits as i => digit) {
-    print(i, digit);
+    println(i, digit);
 }
 foreach (digits as digit) {
-    print(digit * 10);
+    println(digit * 10);
 }
 ```
 ```output
@@ -4694,9 +4695,9 @@ function total(Collection<int> values): int {
 
 ArrayList<int> list = new ArrayList([1, 2, 3]);
 Set<int> unique = new Set([5, 5, 6]);
-print(total(list), total(unique), unique->any(fn(n) => n > 5));
+println(total(list), total(unique), unique->any(fn(n) => n > 5));
 foreach (unique as value) {
-    print(value);
+    println(value);
 }
 ```
 ```output
@@ -4760,9 +4761,9 @@ ARRAYLIST_CLASS = r"""<h1>The ArrayList class</h1>
 ArrayList<string> names = new ArrayList(["Lin", "Ada"]);
 names->add("Grace");
 names->sort(fn(a, b) => strcmp(a, b));
-print(names->toArray(), names->get(0), names->indexOf("Lin"));
+println(names->toArray(), names->get(0), names->indexOf("Lin"));
 ArrayList<int> lengths = names->filter(fn(name) => name != "Ada")->map(fn(name) => len(name));
-print(lengths->toArray(), lengths->reduce(fn(sum, n) => sum + n, 0));
+println(lengths->toArray(), lengths->reduce(fn(sum, n) => sum + n, 0));
 ```
 ```output
 ["Ada", "Grace", "Lin"] Ada 2
@@ -4800,9 +4801,9 @@ SET_CLASS = r"""<h1>The Set class</h1>
 <h2>Example</h2>
 ```qiq
 Set<string> seen = new Set(["tea", "cake", "tea"]);
-print(seen->size(), seen->add("jam"), seen->add("tea"), seen->contains("cake"));
+println(seen->size(), seen->add("jam"), seen->add("tea"), seen->contains("cake"));
 Set<string> wanted = new Set(["tea", "bread"]);
-print(seen->intersect(wanted)->toArray(), wanted->diff(seen)->toArray());
+println(seen->intersect(wanted)->toArray(), wanted->diff(seen)->toArray());
 ```
 ```output
 2 true false true
@@ -4848,11 +4849,11 @@ HASHMAP_CLASS = r"""<h1>The HashMap class</h1>
 ```qiq
 HashMap<string, int> ages = new HashMap({"Ada" => 36, "Lin" => 29});
 ages->set("Grace", 45);
-print(ages->get("Ada"), ages->getOr("Bob", 0), ages->keys());
+println(ages->get("Ada"), ages->getOr("Bob", 0), ages->keys());
 foreach (ages->filter(fn(name, age) => age > 30) as (string name, int age)) {
-    print(name, age);
+    println(name, age);
 }
-print(ages->mapValues(fn(age) => age >= 40)->toMap());
+println(ages->mapValues(fn(age) => age >= 40)->toMap());
 ```
 ```output
 36 0 ["Ada", "Lin", "Grace"]
@@ -4891,7 +4892,7 @@ queue->pushBack("first");
 queue->pushBack("second");
 queue->pushFront("urgent");
 while (!queue->isEmpty()) {
-    print(queue->popFront());
+    println(queue->popFront());
 }
 ```
 ```output
@@ -4929,7 +4930,7 @@ tasks->push(new Task("write docs", 3));
 tasks->push(new Task("fix bug", 1));
 tasks->push(new Task("review", 2));
 while (!tasks->isEmpty()) {
-    print(tasks->pop()->name);
+    println(tasks->pop()->name);
 }
 ```
 ```output
@@ -4983,7 +4984,7 @@ int total = 0;
 foreach (parts as part) {
     total += part->await();
 }
-print(total, parts[0]->isDone());
+println(total, parts[0]->isDone());
 ```
 ```output
 14 true
@@ -5020,7 +5021,7 @@ launch(function(): void {
     numbers->close();
 });
 foreach (numbers as n) {
-    print(n);
+    println(n);
 }
 ```
 ```output

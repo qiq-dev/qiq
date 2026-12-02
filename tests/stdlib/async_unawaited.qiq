@@ -4,4 +4,4 @@
 import spawn, Task from "std/async";
 
 Task<int> task = spawn(function(): int { throw new RuntimeException("nobody awaited me"); });
-print("main done");
+println("main done");

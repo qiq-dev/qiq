@@ -7,7 +7,7 @@
 //
 //   ArrayList<string> names = new ArrayList(["Ada", "Lin"]);
 //   names->add("Grace");
-//   print(names->map(fn(name) => len(name))->toArray());   // [3, 3, 5]
+//   println(names->map(fn(name) => len(name))->toArray());   // [3, 3, 5]
 //
 // Every class implements Collection<T>, so a function can take any of them,
 // and foreach loops over any of them. Methods that change a collection (add,

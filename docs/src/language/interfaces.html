@@ -24,7 +24,7 @@ class Rect implements Shape {
 }
 
 function describe(Shape shape): void {
-    print(shape->name(), shape->area());
+    println(shape->name(), shape->area());
 }
 
 Shape[] shapes = [new Square(3), new Rect(2, 5)];
@@ -74,7 +74,7 @@ class RawPage implements Template {
 }
 Template[] views = [new Page(), new RawPage()];
 foreach (views as view) {
-    print(view->render("<p>"));
+    println(view->render("<p>"));
 }
 ```
 ```output

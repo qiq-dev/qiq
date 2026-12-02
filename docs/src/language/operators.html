@@ -22,13 +22,13 @@
 </ul>
 
 ```qiq
-print(7 / 2, -7 % 3, 2 ** 10, 7.0 / 2.0);
-print(2 + 3 * 4, (2 + 3) * 4, -2 ** 2);
+println(7 / 2, -7 % 3, 2 ** 10, 7.0 / 2.0);
+println(2 + 3 * 4, (2 + 3) * 4, -2 ** 2);
 int zero = 0;
 try {
-    print(1 / zero);
+    println(1 / zero);
 } catch (DivisionByZeroException e) {
-    print("caught:", e->getMessage());
+    println("caught:", e->getMessage());
 }
 ```
 ```output
@@ -58,11 +58,11 @@ caught: division by zero
 
 ```qiq
 int[] picked = [3, 1, 2];
-print(picked == [3, 1, 2], picked == [1, 2, 3], picked != []);
+println(picked == [3, 1, 2], picked == [1, 2, 3], picked != []);
 map[string, int] stock = {"apples" => 5, "pears" => 2};
-print(stock == {"pears" => 2, "apples" => 5});
+println(stock == {"pears" => 2, "apples" => 5});
 map[string, int[]] groups = {"odd" => [1, 3], "even" => [2]};
-print(groups == {"even" => [2], "odd" => [1, 3]}, groups["odd"] == [3, 1]);
+println(groups == {"even" => [2], "odd" => [1, 3]}, groups["odd"] == [3, 1]);
 ```
 ```output
 true false true
@@ -79,12 +79,12 @@ true false
 ```qiq
 string[] names = new string[2];
 names[1] = "Ada";
-print(names[0] == null, names[1] != null, names[0] == "Ada");
+println(names[0] == null, names[1] != null, names[0] == "Ada");
 int[] scores = null;
 if (scores == null) {
     scores = [90, 85];
 }
-print(scores);
+println(scores);
 ```
 ```output
 true true false
@@ -99,10 +99,10 @@ map[string, string] settings = {"theme" => "dark"};
 string[] args = ["run"];
 string name = null;
 
-print(settings["theme"] ?? "light", settings["font"] ?? "mono");
-print(args[0] ?? "help", args[3] ?? "none");
-print(name ?? "anonymous");
-print(settings["lang"] ?? settings["locale"] ?? "en");
+println(settings["theme"] ?? "light", settings["font"] ?? "mono");
+println(args[0] ?? "help", args[3] ?? "none");
+println(name ?? "anonymous");
+println(settings["lang"] ?? settings["locale"] ?? "en");
 ```
 ```output
 dark mono
@@ -123,11 +123,11 @@ en
 
 ```qiq
 int count = 3;
-print(f"{count} item{count == 1 ? "" : "s"}");
+println(f"{count} item{count == 1 ? "" : "s"}");
 string size = count == 0 ? "none" : count < 10 ? "few" : "many";
-print(size);
+println(size);
 string[] picked = count > 5 ? ["all"] : [];
-print(picked);
+println(picked);
 ```
 ```output
 3 items
@@ -156,8 +156,8 @@ few
 ```qiq
 int age = 30;
 bool adult = age >= 18;
-print(adult, age > 65 || age < 18, !adult);
-print(adult && age != 31);
+println(adult, age > 65 || age < 18, !adult);
+println(adult && age != 31);
 ```
 ```output
 true false false

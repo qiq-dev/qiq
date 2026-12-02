@@ -35,14 +35,14 @@ class Api extends Http {
     public int retries = 2;
     function shared(): string { return self::SHARED + "/" + to_string(Api::OK); }
 }
-print(Http::OK, Http::NOT_FOUND, Http::NAME, Http::TIMEOUT, Http::NEGATIVE, Http::STRICT, Http::SEPARATOR, Http::FLAG,
+println(Http::OK, Http::NOT_FOUND, Http::NAME, Http::TIMEOUT, Http::NEGATIVE, Http::STRICT, Http::SEPARATOR, Http::FLAG,
     Http::DEFAULT_STATUS, Http::MAX_ITEMS, Api::OK, Limits::MAX_ITEMS);
 Http a = new Http();
 Http b = new Http();
 array_push(a->tags, "only a");
 a->counts["b"] = 2;
-print(a->status, a->tags, b->tags, a->counts, b->counts, a->limit, a->ratio, a->label, a->next == null, a->headers);
+println(a->status, a->tags, b->tags, a->counts, b->counts, a->limit, a->ratio, a->label, a->next == null, a->headers);
 Api api = new Api();
-print(api->retries, api->status, api->label, api->shared(), api->secret());
+println(api->retries, api->status, api->label, api->shared(), api->secret());
 Http made = Api::make();
-print(made->status, made->tags, made->label);
+println(made->status, made->tags, made->label);

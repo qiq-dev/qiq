@@ -31,23 +31,24 @@ class Server extends Base {
 
 // Missing: every default, inherited ones too.
 Server plain = json_decode("{\"host\": \"a.example\"}");
-print(plain->host, plain->port, plain->tls, plain->weight, plain->tags, plain->limits, plain->level->name,
+println(plain->host, plain->port, plain->tls, plain->weight, plain->tags, plain->limits, plain->level->name,
     plain->retries);
-print(plain->kind, plain->version, plain->backup == null, plain->calls);
+println(plain->kind, plain->version, plain->backup == null, plain->calls);
 
 // Given: the JSON's values, including null and empty ones over defaults.
 Server given = json_decode("{\"host\": \"b\", \"port\": 8080, \"tls\": false, \"tags\": [], \"limits\": null, \"level\": \"high\", \"retries\": null, \"version\": 2, \"backup\": {\"host\": \"c\"}}");
-print(given->port, given->tls, given->tags, given->limits == null, given->level->name, given->retries, given->version);
-print(given->backup->host, given->backup->port, given->backup->tags);
+println(given->port, given->tls, given->tags, given->limits == null, given->level->name, given->retries,
+    given->version);
+println(given->backup->host, given->backup->port, given->backup->tags);
 
 // Each object gets its own default arrays and maps.
 Server[] servers = json_decode("[{\"host\": \"x\"}, {\"host\": \"y\"}]");
 array_push(servers[0]->tags, "changed");
-print(servers[0]->tags, servers[1]->tags);
+println(servers[0]->tags, servers[1]->tags);
 
 // A key given twice keeps the last value; the replaced ones are released.
 Server twice = json_decode("{\"tags\": [\"one\"], \"tags\": [\"two\"]}");
-print(twice->tags);
+println(twice->tags);
 
 // Many decodes, replacing and keeping reference defaults, don't leak or
 // free anything twice.
@@ -56,4 +57,4 @@ foreach (range(20000) as i) {
     Server s = json_decode("{\"host\": \"h\", \"tags\": [\"a\", \"b\"]}");
     total += len(s->tags) + len(s->limits);
 }
-print(total);
+println(total);

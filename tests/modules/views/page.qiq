@@ -11,7 +11,7 @@ class Page extends BaseView {
     }
 
     function setVariable(string name, string var): void {
-        print(label());
+        println(label());
     }
 
     function getHtml(string template): string {

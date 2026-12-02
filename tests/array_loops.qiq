@@ -24,7 +24,7 @@ double[] a = [1.0, 2.0, 3.0, 4.0];
 double[] b = [5.0, 6.0, 7.0, 8.0];
 double[] c = new double[4];
 matmul(a, b, c, 2);
-print(c);
+println(c);
 
 // Out of range: the elements before it are written, then it throws there.
 int[] small = [0, 0, 0];
@@ -33,7 +33,7 @@ try {
         small[i] = i + 10;
     }
 } catch (OutOfRangeException e) {
-    print(small, e->getMessage());
+    println(small, e->getMessage());
 }
 
 // A null array throws as it would anywhere: indexed, or measured.
@@ -44,7 +44,7 @@ try {
         total += missing[i];
     }
 } catch (RuntimeException e) {
-    print("indexing:", e->getMessage());
+    println("indexing:", e->getMessage());
 }
 try {
     int i = 0;
@@ -52,7 +52,7 @@ try {
         i++;
     }
 } catch (RuntimeException e) {
-    print("len:", e->getMessage());
+    println("len:", e->getMessage());
 }
 
 // A loop that resizes an array (array_push is a call) reads it afresh.
@@ -62,7 +62,7 @@ while (index < len(growing) && len(growing) < 5) {
     array_push(growing, growing[index] * 2);
     index++;
 }
-print(growing);
+println(growing);
 
 // So does one that assigns another array to the variable.
 int[] first = [1, 2, 3];
@@ -77,7 +77,7 @@ while (at < len(current)) {
     }
     at++;
 }
-print(sum, at);
+println(sum, at);
 
 // Two names for one array: writes through one are read through the other.
 int[] shared = [1, 2, 3, 4];
@@ -87,7 +87,7 @@ do {
     alias[position] = alias[position - 1] + shared[position];
     position++;
 } while (position < len(shared));
-print(shared);
+println(shared);
 
 // Arrays of arrays, with rows as variables.
 double[][] rows = [[1.0, 2.0], [3.0, 4.0]];
@@ -100,4 +100,4 @@ foreach (range(len(rows)) as r) {
         column++;
     }
 }
-print(total);
+println(total);

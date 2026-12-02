@@ -69,15 +69,15 @@ Box<int> written = new Box<int>(5);
 Box<string> inferred = new Box("hi");
 LinkedList<int> numbers = new LinkedList();
 numbers->prepend(3)->prepend(2)->prepend(1);
-print(written->value + 1, inferred->value, numbers->toArray(), numbers->show());
-print(written, numbers);
+println(written->value + 1, inferred->value, numbers->toArray(), numbers->show());
+println(written, numbers);
 
 Pair<int, string> pair = new Pair(1, "one");
 Pair<string, int> swapped = pair->swap();
-print(swapped->first, swapped->second, swapped);
+println(swapped->first, swapped->second, swapped);
 
 Box<Box<int>> nested = new Box(new Box(7));
-print(nested->value->value, nested);
+println(nested->value->value, nested);
 
 // Generic functions: the type arguments come from the arguments.
 function firstOr<T>(T[] values, T fallback): T {
@@ -100,11 +100,11 @@ function emptyList<T>(): T[] {
     return [];
 }
 
-print(firstOr([3, 4], 0), firstOr([], "none"), listOf(1, 2, 3));
-print(transform([1, 2, 3], fn(n) => n * 10), transform(["a", "bb"], fn(string s) => len(s)));
+println(firstOr([3, 4], 0), firstOr([], "none"), listOf(1, 2, 3));
+println(transform([1, 2, 3], fn(n) => n * 10), transform(["a", "bb"], fn(string s) => len(s)));
 // When the arguments don't decide, the type the result is used as does.
 int[] none = emptyList();
-print(len(none));
+println(len(none));
 
 // Bounds: T must be the class or interface after the colon, and code
 // using a T can call that type's methods.
@@ -150,20 +150,20 @@ class Shelf<T: HasLength> {
     }
 }
 
-print(longest([new Word("hi"), new Word("hello"), new Word("hey")])->text);
+println(longest([new Word("hi"), new Word("hello"), new Word("hey")])->text);
 Shelf<Word> shelf = new Shelf();
 shelf->add(new Word("abc"));
 shelf->add(new Word("de"));
-print(shelf->totalLength());
+println(shelf->totalLength());
 
 // Objects of generic classes work everywhere objects do.
 Show shown = numbers;
 Box<int>[] boxes = [new Box(1), new Box(2)];
 map[string, Box<string>] named = {"a" => new Box("A")};
-print(shown->show(), boxes[1]->value, named["a"]->value);
-print(json_encode(nested), json_encode(boxes));
+println(shown->show(), boxes[1]->value, named["a"]->value);
+println(json_encode(nested), json_encode(boxes));
 Box<int> decoded = json_decode("{\"value\": 42}");
-print(decoded->value);
+println(decoded->value);
 
 // Generic interfaces, implemented by generic classes and by ordinary ones.
 interface Comparable<T> {
@@ -219,8 +219,8 @@ function largest<T: Comparable<T>>(T[] items): T {
 Repository<Word> words = new MemoryRepository();
 words->save(new Word("first"));
 words->save(new Word("second"));
-print(words->find(2)->text, words->count(), words);
-print(largest([new Money(5), new Money(12), new Money(7)])->cents);
+println(words->find(2)->text, words->count(), words);
+println(largest([new Money(5), new Money(12), new Money(7)])->cents);
 
 // Generic methods: type parameters of their own, inferred at each call.
 class Converter<T> {
@@ -248,8 +248,8 @@ class Lists {
 
 Converter<int> number = new Converter(21);
 Converter<string> label = number->convert(fn(n) => f"#{n * 2}");
-print(label->value, label, number->convert(fn(int n) => n > 20)->value);
-print(Lists::repeat("ab", 3), Lists::repeat(Money::class, 1));
+println(label->value, label, number->convert(fn(int n) => n > 20)->value);
+println(Lists::repeat("ab", 3), Lists::repeat(Money::class, 1));
 
 // T: object: any object type, so a T can be null.
 class Slot<T: object> {
@@ -260,9 +260,9 @@ class Slot<T: object> {
     }
 }
 Slot<Word> slot = new Slot();
-print(slot->isEmpty());
+println(slot->isEmpty());
 slot->value = new Word("x");
-print(slot->isEmpty());
+println(slot->isEmpty());
 
 // Generic classes can be abstract, extend classes (generic or not), be
 // extended, and have static members.
@@ -324,8 +324,8 @@ CountingStack<string> counting = new CountingStack();
 counting->add("a")->add("b");
 History history = new History();
 history->add("x");
-print(counting->pop(), counting->pushes, describe(counting), describe(history));
-print(Collection<string>::made);
+println(counting->pop(), counting->pushes, describe(counting), describe(history));
+println(Collection<string>::made);
 
 // Type arguments given with the call, where inference has nothing to go on.
 function emptyOf<T>(): T[] {
@@ -346,8 +346,8 @@ class Repeat {
     }
 }
 
-print(len(emptyOf<string>()), firstOrElse<int>([], -1), firstOrElse<string>([], "none"));
-print(Repeat::times<char>('x', 3));
+println(len(emptyOf<string>()), firstOrElse<int>([], -1), firstOrElse<string>([], "none"));
+println(Repeat::times<char>('x', 3));
 
 // Map key type parameters: K: key is any type a map's keys can have.
 function groupBy<T, K: key>(T[] items, function(T): K keyOf): map[K, T[]] {
@@ -386,10 +386,10 @@ class Index<K: key, V> {
 }
 
 map[int, string[]] byLength = groupBy(["a", "bb", "cc", "d"], fn(w) => len(w));
-print(byLength);
-print(groupBy([1, 2, 3, 4], fn(n) => n % 2 == 0));
-print(invert({"one" => 1, "two" => 2}));
-print(describeKeys({'x' => 1, 'y' => 2}), describeKeys({1.5 => true}));
+println(byLength);
+println(groupBy([1, 2, 3, 4], fn(n) => n % 2 == 0));
+println(invert({"one" => 1, "two" => 2}));
+println(describeKeys({'x' => 1, 'y' => 2}), describeKeys({1.5 => true}));
 Index<string, int> ages = new Index();
 ages->put("ada", 36);
-print(ages->get("ada", 0), ages->get("lin", -1), ages->size());
+println(ages->get("ada", 0), ages->get("lin", -1), ages->size());

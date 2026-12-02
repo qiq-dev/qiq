@@ -20,7 +20,7 @@ sleeper->cancel();
 try {
     sleeper->await();
 } catch (CancelledException e) {
-    print("sleeper:", e->getMessage(), sleeper->isCancelled(), sleeper->isDone());
+    println("sleeper:", e->getMessage(), sleeper->isCancelled(), sleeper->isDone());
 }
 
 // Cancelled before it starts: its function doesn't run.
@@ -32,7 +32,7 @@ never->cancel();
 try {
     never->join();
 } catch (CancelledException e) {
-    print("before it started:", e->getMessage(), ran);
+    println("before it started:", e->getMessage(), ran);
 }
 
 // A task can catch the cancellation and finish its own way.
@@ -46,10 +46,10 @@ Task<string> tidy = spawn(function(): string {
 });
 usleep(1000);
 tidy->cancel();
-print(tidy->await());
+println(tidy->await());
 
 // with_timeout: within the limit, over it, and an exception passing through.
-print(with_timeout(1.0, fn() => 42));
+println(with_timeout(1.0, fn() => 42));
 int start = hrtime();
 try {
     with_timeout(0.1, function(): int {
@@ -57,14 +57,14 @@ try {
         return 1;
     });
 } catch (TimeoutException e) {
-    print("timed out:", e->getMessage(), milliseconds(start) < 1000);
+    println("timed out:", e->getMessage(), milliseconds(start) < 1000);
 }
 try {
     with_timeout(1.0, function(): int {
         throw new RuntimeException("inner");
     });
 } catch (RuntimeException e) {
-    print("passed through:", e->getMessage());
+    println("passed through:", e->getMessage());
 }
 
 // A command is stopped; a query finishes its step, then hears.
@@ -72,16 +72,16 @@ start = hrtime();
 try {
     with_timeout(0.2, fn() => exec(["sleep", "5"])->exitCode);
 } catch (TimeoutException e) {
-    print("command stopped:", milliseconds(start) < 1500);
+    println("command stopped:", milliseconds(start) < 1500);
 }
 Database db = Database::open("sqlite::memory:");
 try {
     with_timeout(0.01,
         fn() => db->queryOne("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 500000) SELECT count(*) AS c FROM n")->getInt("c"));
 } catch (TimeoutException e) {
-    print("query timed out");
+    println("query timed out");
 }
-print("the database still works:", db->queryOne("SELECT 1 AS one")->getInt("one"));
+println("the database still works:", db->queryOne("SELECT 1 AS one")->getInt("one"));
 
 // Time limits inside time limits.
 try {
@@ -90,7 +90,7 @@ try {
         return 1;
     }));
 } catch (TimeoutException e) {
-    print("the outer limit won:", e->getMessage());
+    println("the outer limit won:", e->getMessage());
 }
 
 // receive_any: whichever channel has a value first.
@@ -107,11 +107,11 @@ launch(function(): void {
     fast->close();
 });
 (int which, string value) = receive_any([fast, slow]);
-print(which, value);
+println(which, value);
 (which, value) = receive_any([fast, slow]);
-print(which, value);
+println(which, value);
 try {
     receive_any([fast, slow]);
 } catch (ChannelClosedException e) {
-    print(e->getMessage());
+    println(e->getMessage());
 }

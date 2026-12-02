@@ -24,10 +24,10 @@ impatient->write(request);
 int start = hrtime();
 try {
     impatient->readLine();
-    print("no timeout");
+    println("no timeout");
 } catch (NetworkException e) {
     int took = (hrtime() - start) / 1000000;
-    print("timed out after about a second:", took >= 900 && took < 2000,
+    println("timed out after about a second:", took >= 900 && took < 2000,
         str_starts_with(e->getMessage(), "timed out reading from"));
 }
 impatient->close();
@@ -35,14 +35,14 @@ impatient->close();
 Socket patient = Socket::connect("127.0.0.1", 18821, timeout: 1);
 patient->setTimeout(5);
 patient->write(request);
-print(patient->readLine());
+println(patient->readLine());
 try {
     patient->setTimeout(0);
 } catch (InvalidArgumentException e) {
-    print(e->getMessage());
+    println(e->getMessage());
 }
 patient->close();
 
 exec(["kill", "-TERM", to_string(getpid())]);
 server->join();
-print("the server stopped");
+println("the server stopped");

@@ -4,21 +4,21 @@ function join(string separator, string ...parts): string {
     return implode(separator, parts);
 }
 
-print(join("/", "usr", "local", "bin"));
-print(join("/"));
-print(len(join("/")));
+println(join("/", "usr", "local", "bin"));
+println(join("/"));
+println(len(join("/")));
 
 // `...array` passes an existing array as the values, alone or after
 // single values.
 string[] path = ["home", "ada"];
-print(join("/", ...path));
-print(join("/", "", "root", ...path));
-print(path);
+println(join("/", ...path));
+println(join("/", "", "root", ...path));
+println(path);
 string[] none = [];
-print(join("/", "only", ...none));
+println(join("/", "only", ...none));
 
 // The parameters before it can be named; the variadic one can't.
-print(join(separator: ", "));
+println(join(separator: ", "));
 
 // Methods, static methods, and constructors take them too, and a
 // constructor's variadic parameter can be a property.
@@ -46,9 +46,9 @@ class Tally {
 }
 
 Tally tally = new Tally("votes", 3, 4);
-print(tally->counts);
-print(tally->add(5)->add()->add(...[1, 2])->total());
-print(Tally::sum());
+println(tally->counts);
+println(tally->add(5)->add()->add(...[1, 2])->total());
+println(Tally::sum());
 
 // An override keeps the parameter variadic; calls through the parent type
 // reach it.
@@ -63,20 +63,20 @@ class Circle extends Shape {
     }
 }
 Shape shape = new Circle();
-print(shape->describe("red", "small"));
+println(shape->describe("red", "small"));
 
 // The values are evaluated in the order written.
 function trace(int value): int {
-    print("evaluated", value);
+    println("evaluated", value);
     return value;
 }
 function traced(int[] values): int[] {
-    print("evaluated", values);
+    println("evaluated", values);
     return values;
 }
-print(Tally::sum(trace(1), trace(2), trace(3)));
-print(Tally::sum(trace(1), ...traced([2, 3])));
+println(Tally::sum(trace(1), trace(2), trace(3)));
+println(Tally::sum(trace(1), ...traced([2, 3])));
 
 // As a value, a variadic function takes its parameter as an array.
 function(string, string[]): string joiner = join;
-print(joiner("-", ["a", "b"]));
+println(joiner("-", ["a", "b"]));

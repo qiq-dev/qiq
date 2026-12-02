@@ -8,7 +8,7 @@
 //       function next(): int { this->n--; return this->n + 1; }
 //   }
 //
-//   foreach (new Countdown(3) as n) { print(n); }   // 3, 2, 1
+//   foreach (new Countdown(3) as n) { println(n); }   // 3, 2, 1
 //
 // Both interfaces are available in every file without an import.
 

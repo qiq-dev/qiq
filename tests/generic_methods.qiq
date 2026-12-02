@@ -37,10 +37,10 @@ function describeBag(Bag<int> numbers): string {
     return implode(",", labels->toArray());
 }
 
-print(describeBag(new ListBag<int>([1, 2, 3])));
-print(describeBag(new ReversedBag<int>([1, 2, 3])));
+println(describeBag(new ListBag<int>([1, 2, 3])));
+println(describeBag(new ReversedBag<int>([1, 2, 3])));
 Bag<int> bag = new ListBag<int>([4, 5]);
-print(bag->convert(fn(n) => to_double(n) * 1.5)->toArray());
+println(bag->convert(fn(n) => to_double(n) * 1.5)->toArray());
 
 // Abstract base with an overridable generic method.
 abstract class Tagged {
@@ -54,7 +54,7 @@ class Boxed extends Tagged {
     function tag<X: key>(X label): string { return "[" + to_string(label) + "]"; }
 }
 Tagged[] taggedItems = [new Round(), new Boxed()];
-foreach (taggedItems as s) { print(s->tag(1), s->twice("a")); }
+foreach (taggedItems as s) { println(s->tag(1), s->twice("a")); }
 
 // Overriding a concrete generic method.
 class Wrapper {
@@ -64,7 +64,7 @@ class TwiceWrapper extends Wrapper {
     function wrap<T>(T value): T[] { return [value, value]; }
 }
 Wrapper wrapper = new TwiceWrapper();
-print(wrapper->wrap(7), (new Wrapper())->wrap("x"));
+println(wrapper->wrap(7), (new Wrapper())->wrap("x"));
 
 // A generic class made only inside a copy can override too, and map can
 // name a method.
@@ -98,7 +98,7 @@ class SeqList<T> implements Sequence<T> {
 // A generic subclass that overrides, only made inside a copy at the end.
 class LoggedSeq<T> extends SeqList<T> {
     function map<U>(function(T): U change): Sequence<U> {
-        print("logged map");
+        println("logged map");
         return parent::map(change);
     }
 }
@@ -107,12 +107,12 @@ function seqLengths(Sequence<string> words): int[] {
     return words->map(fn(w) => len(w))->keep(fn(n) => n > 1)->items();
 }
 
-print(seqLengths(new SeqList<string>(["a", "bb", "ccc"])));
+println(seqLengths(new SeqList<string>(["a", "bb", "ccc"])));
 Sequence<int> numbers = new SeqList<int>([1, 2]);
-print(numbers->pairWith("x")->items());
-print(numbers->map(fn(n) => n * 10)->map(fn(n) => f"{n}!")->items());
+println(numbers->pairWith("x")->items());
+println(numbers->map(fn(n) => n * 10)->map(fn(n) => f"{n}!")->items());
 
 function makeLoggedSeq(): Sequence<string> {
     return new LoggedSeq<string>(["q", "rr"]);
 }
-print(seqLengths(makeLoggedSeq()));
+println(seqLengths(makeLoggedSeq()));

@@ -11,6 +11,6 @@ Node alias = a;
 Special s = new Special();
 Node asNode = s;
 Named named = a;
-print(a == a, a == b, a == alias, a != b, s == asNode, asNode == s, named == a, a == named);
+println(a == a, a == b, a == alias, a != b, s == asNode, asNode == s, named == a, a == named);
 a->next = a;
-print(a->next == a, b->next == null, a == null);
+println(a->next == a, b->next == null, a == null);

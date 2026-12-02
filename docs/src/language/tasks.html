@@ -8,14 +8,14 @@ import usleep from "std/time";
 
 function slowSquare(int n, int milliseconds): int {
     usleep(milliseconds * 1000);
-    print("finished", n);
+    println("finished", n);
     return n * n;
 }
 
 Task<int> a = spawn(fn() => slowSquare(3, 30));
 Task<int> b = spawn(fn() => slowSquare(4, 10));
-print("both started");
-print(a->await() + b->await());
+println("both started");
+println(a->await() + b->await());
 ```
 ```output
 both started
@@ -46,7 +46,7 @@ Task<int> failing = spawn(function(): int {
 try {
     failing->await();
 } catch (RuntimeException e) {
-    print("caught:", e->getMessage());
+    println("caught:", e->getMessage());
 }
 ```
 ```output
@@ -64,7 +64,7 @@ import launch, Channel, Job from "std/async";
 Channel<string> jobs = new Channel<string>(10);
 Job worker = launch(function(): void {
     foreach (jobs as job) {
-        print("working on", job);
+        println("working on", job);
     }
 });
 jobs->send("resize photo");
@@ -91,11 +91,11 @@ function slowAnswer(): int {
 }
 
 try {
-    print(with_timeout(0.1, fn() => slowAnswer()));
+    println(with_timeout(0.1, fn() => slowAnswer()));
 } catch (TimeoutException e) {
-    print(e->getMessage());
+    println(e->getMessage());
 }
-print(with_timeout(1.0, fn() => 7));
+println(with_timeout(1.0, fn() => 7));
 ```
 ```output
 timed out after 0.1 seconds
@@ -118,7 +118,7 @@ launch(function(): void {
     texts->send("running late");
 });
 (int which, string message) = receive_any([emails, texts]);
-print(which, message);
+println(which, message);
 ```
 ```output
 1 running late
@@ -150,7 +150,7 @@ foreach (["https://example.com/", "https://example.org/", "https://example.net/"
     array_push(requests, spawn(fn() => http_get(url)->status));
 }
 foreach (requests as request) {
-    print(request->await());
+    println(request->await());
 }
 ```
 
@@ -179,8 +179,8 @@ function countPrimes(int from, int to): int {
 
 Task<int> low = parallel(fn() => countPrimes(1, 50000));
 Task<int> high = parallel(fn() => countPrimes(50001, 100000));
-print(low->await() + high->await());
-print(parallel_map([10, 100, 1000], fn(int n) => countPrimes(1, n)));
+println(low->await() + high->await());
+println(parallel_map([10, 100, 1000], fn(int n) => countPrimes(1, n)));
 ```
 ```output
 9592

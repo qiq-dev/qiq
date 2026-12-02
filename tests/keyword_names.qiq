@@ -7,13 +7,13 @@ class Value {
     function string(): string { return "text"; }
     function int(): int { return 42; }
     static function new(): Value { return new Value(); }
-    function print(): void { print("printing", this->default); }
+    function print(): void { println("printing", this->default); }
 }
 Value v = Value::new();
-print(v->string(), v->int(), v->default, v->class);
+println(v->string(), v->int(), v->default, v->class);
 v->print();
 Value decoded = json_decode("{\"default\": \"from json\", \"class\": 3}");
-print(decoded->default, decoded->class, json_encode(decoded));
+println(decoded->default, decoded->class, json_encode(decoded));
 
 // `parent` is a keyword only in parent::member, so it can name a variable,
 // a parameter, a property, or a method.
@@ -38,11 +38,11 @@ function depth(Node parent): int {
 Node root = new Node("root");
 Node leaf = new Node("leaf", root);
 Node parent = leaf->parent;
-print(depth(leaf), parent->name);
+println(depth(leaf), parent->name);
 
 // A statement can start with new, for a call on the new object.
 class Logger {
     function __construct(public string name) {}
-    function start(): void { print("started", this->name); }
+    function start(): void { println("started", this->name); }
 }
 new Logger("main")->start();

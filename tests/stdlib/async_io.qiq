@@ -24,4 +24,4 @@ foreach (commands as command) {
 }
 waiting = false;
 int took = (hrtime() - start) / 1000000;
-print(output, took < 800, ticks > 3);
+println(output, took < 800, ticks > 3);

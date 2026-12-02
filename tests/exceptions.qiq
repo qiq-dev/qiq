@@ -12,16 +12,16 @@ function loadPort(string text): int {
 
 // catch matches the class and its subclasses; the first match wins.
 try {
-    print(loadPort("x"));
-    print(loadPort(""));
-    print("not reached");
+    println(loadPort("x"));
+    println(loadPort(""));
+    println("not reached");
 } catch (InvalidArgumentException e) {
-    print("wrong catch");
+    println("wrong catch");
 } catch (Exception e) {
-    print("caught " + e->getMessage());
-    print(e->getCode());
+    println("caught " + e->getMessage());
+    println(e->getCode());
 } finally {
-    print("finally after catch");
+    println("finally after catch");
 }
 
 // finally runs when the try block returns, and the return value is kept.
@@ -29,10 +29,10 @@ function withReturn(): int {
     try {
         return 1;
     } finally {
-        print("finally before return");
+        println("finally before return");
     }
 }
-print(withReturn());
+println(withReturn());
 
 // A throwing function never has to return a value on that path.
 function check(int n): int {
@@ -41,7 +41,7 @@ function check(int n): int {
     }
     throw new InvalidArgumentException("n must be positive");
 }
-print(check(5));
+println(check(5));
 
 // finally runs on break and continue inside a loop.
 int[] numbers = [1, 2, 3, 4];
@@ -53,9 +53,9 @@ foreach (numbers as n) {
         if (n == 4) {
             break;
         }
-        print(n);
+        println(n);
     } finally {
-        print("finally");
+        println("finally");
     }
 }
 
@@ -65,14 +65,14 @@ try {
     try {
         throw new ConfigException("inner");
     } catch (ArithmeticException e) {
-        print("wrong catch");
+        println("wrong catch");
     } finally {
-        print("inner finally");
+        println("inner finally");
     }
 } catch (ConfigException e) {
-    print("outer caught " + e->getMessage());
+    println("outer caught " + e->getMessage());
 } finally {
-    print("outer finally");
+    println("outer finally");
 }
 
 // An exception thrown inside a catch block propagates (after finally).
@@ -82,10 +82,10 @@ try {
     } catch (ConfigException e) {
         throw new RuntimeException("second, from catch");
     } finally {
-        print("finally still runs");
+        println("finally still runs");
     }
 } catch (RuntimeException e) {
-    print("caught " + e->getMessage());
+    println("caught " + e->getMessage());
 }
 
 // Rethrowing the caught exception.
@@ -93,11 +93,11 @@ try {
     try {
         throw new ConfigException("rethrown");
     } catch (Exception e) {
-        print("logging " + e->getMessage());
+        println("logging " + e->getMessage());
         throw e;
     }
 } catch (ConfigException e) {
-    print("caught " + e->getMessage() + " again");
+    println("caught " + e->getMessage() + " again");
 }
 
 // Exceptions cross interface calls and constructors.
@@ -120,49 +120,49 @@ class Service {
 }
 
 function useLoader(Loader loader): void {
-    print(loader->load("settings"));
+    println(loader->load("settings"));
 }
 
 try {
     useLoader(new StrictLoader());
 } catch (IOException e) {
-    print("caught " + e->getMessage());
+    println("caught " + e->getMessage());
 }
 try {
     Service service = new Service(-1);
 } catch (InvalidArgumentException e) {
-    print("caught " + e->getMessage());
+    println("caught " + e->getMessage());
 }
 
 // Runtime errors are exceptions too.
 int zero = 0;
 try {
-    print(1 % zero);
+    println(1 % zero);
 } catch (DivisionByZeroException e) {
-    print("DivisionByZeroException: " + e->getMessage());
+    println("DivisionByZeroException: " + e->getMessage());
 }
 try {
-    print(2 ** -1);
+    println(2 ** -1);
 } catch (ArithmeticException e) {
-    print("ArithmeticException: " + e->getMessage());
+    println("ArithmeticException: " + e->getMessage());
 }
 map[string, int] ages = {"ada" => 36};
 try {
-    print(ages["bob"]);
+    println(ages["bob"]);
 } catch (KeyNotFoundException e) {
-    print("KeyNotFoundException: " + e->getMessage());
+    println("KeyNotFoundException: " + e->getMessage());
 }
 try {
-    print(str_repeat("ab", -1));
+    println(str_repeat("ab", -1));
 } catch (InvalidArgumentException e) {
-    print("InvalidArgumentException: " + e->getMessage());
+    println("InvalidArgumentException: " + e->getMessage());
 }
 try {
-    print(strpos("abc", "a", 10));
+    println(strpos("abc", "a", 10));
 } catch (Exception e) {
-    print("Exception: " + e->getMessage());
+    println("Exception: " + e->getMessage());
 }
 
 // Uncaught exceptions stop the program with the class and message.
-print("about to fail");
+println("about to fail");
 throw new ConfigException("nobody catches this");

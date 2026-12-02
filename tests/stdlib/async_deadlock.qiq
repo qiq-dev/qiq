@@ -5,4 +5,4 @@ import spawn, Task, Channel from "std/async";
 
 Channel<int> never = new Channel<int>();
 Task<int> waiting = spawn(fn() => never->receive());
-print(waiting->await());
+println(waiting->await());

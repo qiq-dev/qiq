@@ -6,12 +6,12 @@
 map[string, int] ages = {"ada" => 36, "lin" => 29};
 ages["grace"] = 85;        // add an entry
 ages["ada"] = 37;          // update one
-print(ages["ada"], ages["grace"]);
+println(ages["ada"], ages["grace"]);
 int total = 0;
 foreach (ages as name => age) {
     total += age;
 }
-print(total, len(ages));
+println(total, len(ages));
 ```
 ```output
 37 85
@@ -32,10 +32,10 @@ print(total, len(ages));
 ```qiq
 map[string, int[]] groups = {"small" => [1, 2], "none" => []};
 groups["big"] = [7, 8, 9];
-print(groups["small"], groups["none"], groups["big"]);
+println(groups["small"], groups["none"], groups["big"]);
 map[int, string] names;
 names[1] = "one";
-print(names);
+println(names);
 ```
 ```output
 [1, 2] [] [7, 8, 9]
@@ -54,12 +54,12 @@ print(names);
 map[string, int] stock = {"apples" => 3, "pears" => 0, "plums" => 12};
 
 if (map_key_exists("pears", stock)) {
-    print("pears are listed");
+    println("pears are listed");
 }
 int kiwis = stock["kiwis"] ?? 0;     // a default instead of KeyNotFoundException
 unset(stock["pears"]);               // no error if the key isn't there
-print(stock, kiwis);
-print(map_keys(stock), map_values(stock), in_map(12, stock));
+println(stock, kiwis);
+println(map_keys(stock), map_values(stock), in_map(12, stock));
 ```
 ```output
 pears are listed
@@ -84,7 +84,7 @@ foreach (scores as name => score) {
         unset(scores[name]);
     }
 }
-print(scores);
+println(scores);
 ```
 ```output
 {"ada" => 90, "bob" => 75}

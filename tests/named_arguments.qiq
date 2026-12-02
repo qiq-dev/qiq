@@ -1,5 +1,5 @@
 function greet(string name, string greeting = "Hello", int times = 1): void {
-    print(str_repeat(greeting + ", " + name + "! ", times));
+    println(str_repeat(greeting + ", " + name + "! ", times));
 }
 
 // Skip an optional parameter by naming a later one.
@@ -10,11 +10,11 @@ greet("Ada", greeting: "Hey");
 
 // Arguments are evaluated in the order written, then passed in parameter order.
 function trace(string label, int value): int {
-    print("evaluating " + label);
+    println("evaluating " + label);
     return value;
 }
 function pair(int first, int second): void {
-    print(first - second);
+    println(first - second);
 }
 pair(second: trace("second", 1), first: trace("first", 10));
 
@@ -33,7 +33,7 @@ class Logger {
         if (loud) {
             line = strtoupper(line);
         }
-        print(line);
+        println(line);
     }
 }
 
@@ -76,13 +76,13 @@ class RawPage implements Template {
 }
 
 function show(Template view): void {
-    print(view->render("hi", wrapper: "span"));
+    println(view->render("hi", wrapper: "span"));
 }
 
 show(new Page());
 show(new RawPage());
 
 // Standard library functions
-print(substr("héllo wörld", start: 6, length: 3));
-print(strpos("ab-ab", "ab", offset: 1));
-print(trim("--x--", characters: "-"));
+println(substr("héllo wörld", start: 6, length: 3));
+println(strpos("ab-ab", "ab", offset: 1));
+println(trim("--x--", characters: "-"));

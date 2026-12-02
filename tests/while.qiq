@@ -1,7 +1,7 @@
 // Counting
 int i = 0;
 while (i < 3) {
-    print(i);
+    println(i);
     i = i + 1;
 }
 
@@ -15,7 +15,7 @@ while (true) {
     if (n > 7) {
         break;
     }
-    print(n);
+    println(n);
 }
 
 // ! negates a bool
@@ -25,9 +25,9 @@ while (!done) {
     steps = steps + 1;
     done = steps >= 4;
 }
-print(steps);
-print(!true);
-print(!(1 > 2) && !false);
+println(steps);
+println(!true);
+println(!(1 > 2) && !false);
 
 // A function can end with `while (true)` that only leaves by returning.
 function firstPowerOfTwoAbove(int limit): int {
@@ -39,7 +39,7 @@ function firstPowerOfTwoAbove(int limit): int {
         value = value * 2;
     }
 }
-print(firstPowerOfTwoAbove(100));
+println(firstPowerOfTwoAbove(100));
 
 // finally runs on continue and break inside while.
 int round = 0;
@@ -52,9 +52,9 @@ while (round < 5) {
         if (round == 3) {
             break;
         }
-        print("round " + substr("123", round - 1, 1));
+        println("round " + substr("123", round - 1, 1));
     } finally {
-        print("finally");
+        println("finally");
     }
 }
 
@@ -68,17 +68,17 @@ while (pass < 200000) {
     }
     pass = pass + 1;
 }
-print(total);
+println(total);
 
 // Splitting text into lines with while, strpos, and substr.
 string text = "alpha\nbeta\ngamma";
 while (len(text) > 0) {
     int end = strpos(text, "\n");
     if (end == -1) {
-        print(text);
+        println(text);
         text = "";
     } else {
-        print(substr(text, 0, end));
+        println(substr(text, 0, end));
         text = substr(text, end + 1);
     }
 }
@@ -87,7 +87,7 @@ while (len(text) > 0) {
 // do-while runs once even when the condition is false.
 int start = 10;
 do {
-    print("once", start);
+    println("once", start);
     start++;
 } while (start < 5);
 
@@ -97,7 +97,7 @@ do {
     if (tries == 2) {
         continue;
     }
-    print("try", tries);
+    println("try", tries);
 } while (tries < 4);
 
 // break 2 leaves both loops.
@@ -106,10 +106,10 @@ foreach ([1, 2, 3] as i) {
         if (j == 20 && i == 2) {
             break 2;
         }
-        print(i, j);
+        println(i, j);
     }
 }
-print("after");
+println("after");
 
 // continue 2 goes on with the outer loop.
 foreach ([1, 2] as i) {
@@ -119,9 +119,9 @@ foreach ([1, 2] as i) {
         if (k == 2) {
             continue 2;
         }
-        print("i", i, "k", k);
+        println("i", i, "k", k);
     }
-    print("never");
+    println("never");
 }
 
 // A switch counts for break, not for continue.
@@ -132,11 +132,11 @@ foreach ([1, 2, 3] as i) {
         case 3:
             break 2;
         default:
-            print("case", i);
+            println("case", i);
     }
-    print("end of", i);
+    println("end of", i);
 }
-print("done");
+println("done");
 
 function firstPair(int[][] rows, int target): string {
     string found = "none";
@@ -150,7 +150,7 @@ function firstPair(int[][] rows, int target): string {
     }
     return found;
 }
-print(firstPair([[1, 2], [3, 4]], 3));
+println(firstPair([[1, 2], [3, 4]], 3));
 
 function spin(): int {
     int x = 0;
@@ -161,8 +161,8 @@ function spin(): int {
         }
     } while (true);
 }
-print(spin());
+println(spin());
 
 // `do` is a keyword only before {, so it can still be a name.
 int do = 3;
-print(do);
+println(do);

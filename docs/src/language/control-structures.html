@@ -7,9 +7,9 @@
 ```qiq
 int age = 30;
 if (age >= 18 && age <= 65) {
-    print("working age");
+    println("working age");
 } else {
-    print("not working age");
+    println("not working age");
 }
 ```
 ```output
@@ -28,7 +28,7 @@ function grade(int score): string {
         return "C";
     }
 }
-print(grade(95), grade(85), grade(70));
+println(grade(95), grade(85), grade(70));
 ```
 ```output
 A B C
@@ -42,7 +42,7 @@ A B C
 ```qiq
 int i = 0;
 while (i < 3) {
-    print(i);
+    println(i);
     i++;
 }
 ```
@@ -61,11 +61,11 @@ while (i < 3) {
 int attempts = 0;
 do {
     attempts++;
-    print("attempt", attempts);
+    println("attempt", attempts);
 } while (attempts < 2);
 
 do {
-    print("runs once");
+    println("runs once");
 } while (false);
 ```
 ```output
@@ -81,14 +81,14 @@ runs once
 
 ```qiq
 foreach (["a", "b"] as index => letter) {
-    print(index, letter);
+    println(index, letter);
 }
 foreach ("aé界" as character) {
-    print(character);
+    println(character);
 }
 map[string, int] ages = {"ada" => 36};
 foreach (ages as name => age) {
-    print(name, age);
+    println(name, age);
 }
 ```
 ```output
@@ -161,12 +161,12 @@ class Bag<T> implements Iterable<T> {
 }
 
 foreach (new Countdown(3) as n) {
-    print(n);
+    println(n);
 }
 Bag<string> bag = new Bag();
 bag->add("a")->add("b");
 foreach (bag as i => item) {
-    print(i, item);
+    println(i, item);
 }
 ```
 ```output
@@ -186,13 +186,13 @@ foreach (bag as i => item) {
 ```qiq
 string[] names = ["Ada", "Lin"];
 foreach (range(len(names)) as i) {
-    print(i, names[i]);
+    println(i, names[i]);
 }
 foreach (range(1, 3) as n) {
-    print("round", n);
+    println("round", n);
 }
 foreach (range(10, 0, 5) as index => value) {
-    print(index, value);
+    println(index, value);
 }
 ```
 ```output
@@ -223,7 +223,7 @@ function describe(int status): string {
             return "error";
     }
 }
-print(describe(204), describe(404), describe(500));
+println(describe(204), describe(404), describe(500));
 ```
 ```output
 ok not found error
@@ -259,7 +259,7 @@ string text = match (code) {
     404 => "not found",
     default => "error " + to_string(code),
 };
-print(label(Status::Draft), text);
+println(label(Status::Draft), text);
 ```
 ```output
 off not found
@@ -284,7 +284,7 @@ function describe(?int code): string {
     };
 }
 
-print(describe(null), describe(200), describe(404));
+println(describe(null), describe(200), describe(404));
 ```
 ```output
 no code ok 1200 code 808
@@ -301,7 +301,7 @@ foreach ([1, 2, 3, 4, 5] as n) {
     if (n == 4) {
         break;
     }
-    print(n);
+    println(n);
 }
 ```
 ```output
@@ -321,7 +321,7 @@ foreach (grid as row) {
         if (value == 5) {
             break 2;
         }
-        print(value);
+        println(value);
     }
 }
 ```

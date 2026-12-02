@@ -15,7 +15,7 @@ function identity_string(string value): string {
 }
 
 function log(string message): void {
-    print(message);
+    println(message);
     return;
 }
 
@@ -24,8 +24,8 @@ double total = increase(3.25);
 bool ready = identity_bool(true);
 string label = identity_string("function result");
 
-print(answer);
-print(total);
-print(ready);
-print(label);
+println(answer);
+println(total);
+println(ready);
+println(label);
 log("void function called");

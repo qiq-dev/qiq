@@ -4,45 +4,45 @@ import ArrayList, Set, Deque, PriorityQueue, HashMap, Collection, EmptyCollectio
 
 ArrayList<string> names = new ArrayList(["Ada", "Lin"]);
 names->add("Grace");
-print(names->size(), names->get(2), names->first(), names->last());
-print(names->map(fn(name) => len(name))->toArray());
-print(names->filter(fn(n) => len(n) > 3)->toArray(), names->contains("Lin"), names->indexOf("Grace"));
+println(names->size(), names->get(2), names->first(), names->last());
+println(names->map(fn(name) => len(name))->toArray());
+println(names->filter(fn(n) => len(n) > 3)->toArray(), names->contains("Lin"), names->indexOf("Grace"));
 names->insert(1, "Barbara");
-print(names->toArray(), names->removeAt(0), names->remove("Lin"), names->toArray());
+println(names->toArray(), names->removeAt(0), names->remove("Lin"), names->toArray());
 names->sort(fn(a, b) => strcmp(a, b));
-print(names->toArray(), names->reversed()->toArray());
-foreach (names as i => n) { print(i, n); }
+println(names->toArray(), names->reversed()->toArray());
+foreach (names as i => n) { println(i, n); }
 
 Set<int> s = new Set([3, 1, 3, 2]);
-print(s->toArray(), s->size(), s->contains(2), s->add(2), s->add(9));
+println(s->toArray(), s->size(), s->contains(2), s->add(2), s->add(9));
 Set<int> t = new Set([2, 9, 10]);
-print(s->union(t)->toArray(), s->intersect(t)->toArray(), s->diff(t)->toArray());
-print(s->map(fn(n) => n % 2 == 0)->toArray());
+println(s->union(t)->toArray(), s->intersect(t)->toArray(), s->diff(t)->toArray());
+println(s->map(fn(n) => n % 2 == 0)->toArray());
 
 Deque<int> d = new Deque<int>();
 int i = 0;
 while (i < 20) { d->pushBack(i); i++; }
 d->pushFront(-1);
-print(d->popFront(), d->popBack(), d->size(), d->peekFront(), d->peekBack(), d->get(3));
+println(d->popFront(), d->popBack(), d->size(), d->peekFront(), d->peekBack(), d->get(3));
 
 PriorityQueue<int> pq = new PriorityQueue(fn(a, b) => a - b, [5, 1, 4]);
 pq->push(2);
-print(pq->toArray(), pq->pop(), pq->pop(), pq->peek(), pq->size());
+println(pq->toArray(), pq->pop(), pq->pop(), pq->peek(), pq->size());
 
 function total(Collection<int> values): int {
     return values->reduce(fn(sum, n) => sum + n, 0);
 }
-print(total(new ArrayList([1, 2])), total(s), total(d), total(pq));
-print(s->any(fn(n) => n > 5), s->all(fn(n) => n > 0), d->count(fn(n) => n % 2 == 0));
+println(total(new ArrayList([1, 2])), total(s), total(d), total(pq));
+println(s->any(fn(n) => n > 5), s->all(fn(n) => n > 0), d->count(fn(n) => n % 2 == 0));
 try {
     (new Deque<string>())->popFront();
 } catch (EmptyCollectionException e) {
-    print(e->getMessage());
+    println(e->getMessage());
 }
 try {
     names->get(10);
 } catch (OutOfRangeException e) {
-    print(e->getMessage());
+    println(e->getMessage());
 }
 
 // Element types that can't be compared with ==, or hold objects.
@@ -50,22 +50,22 @@ class Job { function __construct(public string name, public int priority) {} }
 ArrayList<function(int): int> ops = new ArrayList<function(int): int>();
 function(int): int twice = fn(int n) => n * 2;
 ops->add(twice);
-print(ops->get(0)(21), ops->contains(twice));
+println(ops->get(0)(21), ops->contains(twice));
 Job a = new Job("a", 2);
 ArrayList<(Job, int)> pairs = new ArrayList([(a, 1)]);
-print(pairs->get(0)[0]->name, pairs->indexOf(pairs->get(0)));
+println(pairs->get(0)[0]->name, pairs->indexOf(pairs->get(0)));
 
 // HashMap: a built-in map wrapped, a collection of (key, value) tuples.
 HashMap<string, int> ages = new HashMap({"ada" => 36, "lin" => 29});
 ages->set("grace", 45);
-print(ages->size(), ages->get("ada"), ages->getOr("bob", -1), ages->has("lin"), ages->keys(), ages->values());
-foreach (ages as (string name, int age)) { print(name, age); }
-print(ages->filter(fn(name, age) => age > 30)->toMap(), ages->mapValues(fn(age) => age >= 40)->toArray());
-print(ages->reduce(fn(sum, entry) => sum + entry[1], 0), ages->any(fn(e) => e[0] == "lin"),
+println(ages->size(), ages->get("ada"), ages->getOr("bob", -1), ages->has("lin"), ages->keys(), ages->values());
+foreach (ages as (string name, int age)) { println(name, age); }
+println(ages->filter(fn(name, age) => age > 30)->toMap(), ages->mapValues(fn(age) => age >= 40)->toArray());
+println(ages->reduce(fn(sum, entry) => sum + entry[1], 0), ages->any(fn(e) => e[0] == "lin"),
     ages->contains(("lin", 29)));
-print(ages->remove("lin"), ages->remove("lin"), ages->toMap());
-try { ages->get("zed"); } catch (KeyNotFoundException e) { print(e->getMessage()); }
+println(ages->remove("lin"), ages->remove("lin"), ages->toMap());
+try { ages->get("zed"); } catch (KeyNotFoundException e) { println(e->getMessage()); }
 function entryCount(Collection<(string, int)> entries): int { return entries->size(); }
-print(entryCount(ages));
+println(entryCount(ages));
 HashMap<int, string> empty = new HashMap<int, string>();
-print(empty->isEmpty(), empty->toMap());
+println(empty->isEmpty(), empty->toMap());
