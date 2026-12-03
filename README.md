@@ -33,10 +33,10 @@ The language has classes with inheritance, interfaces, static members, anonymous
 
 ## Install
 
-Download the binary from the [Releases](../../releases) page. Its file name includes the version and platform: for example `qiq-0.9.0-x86_64-linux`, or `qiq-0.9.0-aarch64-linux` for arm64 (AWS Graviton, Raspberry Pi, or Docker on an Apple Silicon Mac). Rename it to `qiq`, make it executable, and put it on your `PATH`:
+Download the binary from the [Releases](../../releases) page. Its file name includes the version and platform: for example `qiq-0.10.0-x86_64-linux`, or `qiq-0.10.0-aarch64-linux` for arm64 (AWS Graviton, Raspberry Pi, or Docker on an Apple Silicon Mac). Rename it to `qiq`, make it executable, and put it on your `PATH`:
 
 ```sh
-mv qiq-0.9.0-x86_64-linux qiq
+mv qiq-0.10.0-x86_64-linux qiq
 chmod +x qiq
 sudo mv qiq /usr/local/bin/
 qiq version
@@ -53,7 +53,7 @@ FROM debian:stable-slim
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl git \
     && rm -rf /var/lib/apt/lists/*
-# The latest release, or the one given with --build-arg QIQ_VERSION=0.9.0,
+# The latest release, or the one given with --build-arg QIQ_VERSION=0.10.0,
 # for the Mac's architecture: arm64 on Apple Silicon, x86-64 on Intel.
 ARG QIQ_VERSION
 ARG TARGETARCH

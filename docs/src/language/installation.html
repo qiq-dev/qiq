@@ -34,7 +34,7 @@ FROM debian:stable-slim
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl git \
     && rm -rf /var/lib/apt/lists/*
-# The latest release, or the one given with --build-arg QIQ_VERSION=0.9.0,
+# The latest release, or the one given with --build-arg QIQ_VERSION=0.10.0,
 # for the Mac's architecture: arm64 on Apple Silicon, x86-64 on Intel.
 ARG QIQ_VERSION
 ARG TARGETARCH

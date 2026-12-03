@@ -800,7 +800,7 @@ dependencies = [
 
 [[package]]
 name = "qiq"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "inkwell",
  "libwild",
