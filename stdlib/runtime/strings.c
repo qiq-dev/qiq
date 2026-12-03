@@ -1,6 +1,7 @@
 // Strings: NUL-terminated UTF-8. Every position and length is counted in
 // characters (Unicode scalar values), never bytes. Strings are immutable;
 // functions that produce text return newly allocated strings.
+#include <ctype.h>
 #include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -536,6 +537,23 @@ QIQ_GUARDED(void *, qiq_stdlib_explode, NULL, (const char *separator, const char
 }
 
 // Joins the strings in `pieces` with `separator` between them.
+// The text in pieces of `length` characters; the last may be shorter.
+QIQ_GUARDED(void *, qiq_stdlib_str_split, NULL, (const char *text, int64_t length), (text, length)) {
+    qiq_require_string(text);
+    if (length < 1) qiq_throwf(QIQ_INVALID_ARGUMENT_EXCEPTION, "str_split length must be at least 1, found %lld", (long long)length);
+    int64_t characters = qiq_char_count(text);
+    int64_t count = characters / length + (characters % length != 0);
+    void *pieces = qiq_array_create(count, sizeof(char *), 1);
+    char **data = QIQ_ARRAY_DATA(pieces);
+    const char *start = text;
+    for (int64_t index = 0; index < count; index++) {
+        const char *end = qiq_char_offset(start, length);
+        data[index] = qiq_copy_bytes(start, (size_t)(end - start));
+        start = end;
+    }
+    return pieces;
+}
+
 QIQ_GUARDED(char *, qiq_stdlib_implode, NULL, (const char *separator, void *pieces), (separator, pieces)) {
     qiq_require_string(separator);
     if (pieces == NULL) qiq_throw(QIQ_RUNTIME_EXCEPTION, "array is null (declared without a value)");
@@ -1029,3 +1047,48 @@ QIQ_GUARDED(int64_t, qiq_stdlib_strcmp, 0, (const char *a, const char *b), (a, b
     int result = strcmp(a, b);
     return result < 0 ? -1 : result > 0;
 }
+
+// ---------------------------------------------------------------------------
+// Characters: code points, and the ASCII classes of ctype_*
+// ---------------------------------------------------------------------------
+
+// The code point of the first character.
+QIQ_GUARDED(int64_t, qiq_stdlib_ord, 0, (const char *text), (text)) {
+    qiq_require_string(text);
+    if (*text == 0) qiq_throw(QIQ_INVALID_ARGUMENT_EXCEPTION, "ord of an empty string");
+    size_t width;
+    return qiq_utf8_decode((const unsigned char *)text, &width);
+}
+
+// The character with this code point. Strings can't hold the NUL character,
+// so 0 is refused along with surrogates and numbers past U+10FFFF.
+QIQ_GUARDED(char *, qiq_stdlib_chr, NULL, (int64_t code_point), (code_point)) {
+    if (code_point < 1 || code_point > 0x10ffff || (code_point >= 0xd800 && code_point <= 0xdfff)) {
+        qiq_throwf(QIQ_INVALID_ARGUMENT_EXCEPTION,
+            "chr needs a code point from 1 to 1114111, other than the surrogates 55296 to 57343, found %lld", (long long)code_point);
+    }
+    char bytes[4];
+    return qiq_copy_bytes(bytes, qiq_utf8_encode((uint32_t)code_point, bytes));
+}
+
+// Whether the text is not empty and every character is ASCII and passes
+// `test`. musl's <ctype.h> classes are ASCII whatever the locale.
+static bool qiq_ctype(const char *text, int (*test)(int)) {
+    qiq_require_string(text);
+    if (*text == 0) return false;
+    for (const unsigned char *cursor = (const unsigned char *)text; *cursor != 0; cursor++) {
+        if (*cursor >= 0x80 || !test(*cursor)) return false;
+    }
+    return true;
+}
+
+#define QIQ_CTYPE(name, test) \
+    QIQ_GUARDED(bool, qiq_stdlib_ctype_##name, false, (const char *text), (text)) { return qiq_ctype(text, test); }
+QIQ_CTYPE(digit, isdigit)
+QIQ_CTYPE(alpha, isalpha)
+QIQ_CTYPE(alnum, isalnum)
+QIQ_CTYPE(space, isspace)
+QIQ_CTYPE(upper, isupper)
+QIQ_CTYPE(lower, islower)
+QIQ_CTYPE(xdigit, isxdigit)
+QIQ_CTYPE(punct, ispunct)

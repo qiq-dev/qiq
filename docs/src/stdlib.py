@@ -17,6 +17,26 @@ def param(name, type_, description, default=None, variadic=False):
 
 NULL_STRING = "<code>RuntimeException</code> if a string argument is <code>null</code> (for example an unset element of a <code>new string[n]</code> array)."
 
+_CTYPES = ["ctype_digit", "ctype_alpha", "ctype_alnum", "ctype_space", "ctype_upper", "ctype_lower", "ctype_xdigit", "ctype_punct"]
+
+
+def _ctype(name, purpose, characters, code, output):
+    """A ctype_ function: whether every character of the text is in an ASCII class."""
+    return {
+        "name": name,
+        "purpose": purpose,
+        "params": [param("text", "string|char", "The text to check, or a single character.")],
+        "returns": "bool",
+        "description": f"Returns whether <code>text</code> isn't empty and every character in it is {characters}. "
+        "Like PHP's, it recognizes ASCII characters only, so any other character makes it <code>false</code>. "
+        "It takes a <code>char</code> as well as a <code>string</code>.",
+        "return_description": "<code>true</code> or <code>false</code>; <code>false</code> for <code>\"\"</code>.",
+        "errors": [NULL_STRING],
+        "examples": [{"title": "Example", "code": code, "output": output}],
+        "see_also": [other for other in _CTYPES if other != name] + ["ord"],
+    }
+
+
 OVERVIEW = (
     "The everyday parts of the standard library are available in every file without an <code>import</code>, "
     "like PHP's built-in functions: the general functions (<code>len</code>, <code>print</code>, the conversions, "
@@ -402,6 +422,71 @@ STRINGS = {
             "notes": ["The argument order is PHP's preferred one: separator first."],
             "see_also": ["explode"],
         },
+        {
+            "name": "str_split",
+            "purpose": "Split a string into pieces of equal length",
+            "params": [
+                param("text", "string", "The string to split."),
+                param("length", "int", "The number of characters in each piece.", "1"),
+            ],
+            "returns": "string[]",
+            "description": "Returns <code>text</code> in pieces of <code>length</code> characters, in order; the last piece holds what's left, so it may be shorter. Characters, not bytes, are counted, so <code>\"é\"</code> stays whole (PHP's <code>mb_str_split</code>). To go through a string one character at a time, <code>foreach</code> over it gives its <code>char</code>s without making an array.",
+            "return_description": "The pieces; <code>[]</code> for <code>\"\"</code>.",
+            "errors": ["<code>InvalidArgumentException</code> if <code>length</code> is less than 1.", NULL_STRING],
+            "examples": [{"title": "Pieces of two, and of one", "code": 'println(str_split("abcde", 2));\nprintln(str_split("héllo"));', "output": '["ab", "cd", "e"]\n["h", "é", "l", "l", "o"]'}],
+            "see_also": ["explode", "substr"],
+        },
+        {
+            "name": "ord",
+            "purpose": "The Unicode code point of a character",
+            "params": [param("text", "string|char", "A character, or a string whose first character is used.")],
+            "returns": "int",
+            "description": "Returns the Unicode code point of <code>text</code>'s first character: <code>ord('a')</code> is <code>97</code> and <code>ord('é')</code> is <code>233</code>, as PHP's <code>mb_ord</code> gives (PHP's <code>ord</code> gives the first byte instead). It takes a <code>char</code> as well as a <code>string</code>. <code>to_int('7')</code> is the value of a digit, <code>7</code>; <code>ord('7')</code> is its code point, <code>55</code>.",
+            "return_description": "The code point, from 1 to 1114111.",
+            "errors": ["<code>InvalidArgumentException</code> if <code>text</code> is <code>\"\"</code>.", NULL_STRING],
+            "examples": [
+                {
+                    "title": "Code points, and a letter's place in the alphabet",
+                    "code": 'println(ord(\'a\'), ord(\'é\'), ord("界!"), ord(\'7\'));\nforeach ("qiq" as letter) {\n    println(letter, ord(letter) - ord(\'a\') + 1);\n}',
+                    "output": "97 233 30028 55\nq 17\ni 9\nq 17",
+                }
+            ],
+            "see_also": ["chr", "to_int", "ctype_digit"],
+        },
+        {
+            "name": "chr",
+            "purpose": "The character with a Unicode code point",
+            "params": [param("codePoint", "int", "A Unicode code point, from 1 to 1114111.")],
+            "returns": "char",
+            "description": "Returns the character whose Unicode code point is <code>codePoint</code>, the reverse of <a href=\"function.ord.html\">ord</a>: <code>chr(97)</code> is <code>'a'</code>, and <code>chr(233)</code> is <code>'é'</code>. Unlike PHP's <code>chr</code>, which makes one byte, it returns a whole character (PHP's <code>mb_chr</code>).",
+            "return_description": "The character.",
+            "errors": ["<code>InvalidArgumentException</code> if <code>codePoint</code> is 0 (strings can't hold the NUL character), a UTF-16 surrogate (55296 to 57343), or greater than 1114111."],
+            "examples": [
+                {
+                    "title": "Characters from code points",
+                    "code": 'println(chr(97), chr(233), chr(30028));\nstring letters = "";\nforeach (range(0, 4) as offset) {\n    letters += chr(ord(\'a\') + offset);\n}\nprintln(letters);',
+                    "output": "a é 界\nabcde",
+                }
+            ],
+            "see_also": ["ord"],
+        },
+        _ctype("ctype_digit", "Check for digits", "a digit, <code>0</code> to <code>9</code>",
+               'println(ctype_digit("2026"), ctype_digit("-1"), ctype_digit(""), ctype_digit(\'7\'));\nint value = 0;\nforeach ("42x" as c) {\n    if (ctype_digit(c)) {\n        value = value * 10 + to_int(c);\n    }\n}\nprintln(value);',
+               "true false false true\n42"),
+        _ctype("ctype_alpha", "Check for letters", "an ASCII letter, <code>a</code> to <code>z</code> or <code>A</code> to <code>Z</code>",
+               'println(ctype_alpha("Hello"), ctype_alpha("héllo"), ctype_alpha("x1"), ctype_alpha(\'q\'));', "true false false true"),
+        _ctype("ctype_alnum", "Check for letters and digits", "an ASCII letter or a digit",
+               'println(ctype_alnum("abc123"), ctype_alnum("abc 123"), ctype_alnum(\'_\'));', "true false false"),
+        _ctype("ctype_space", "Check for whitespace", "a space, tab (<code>\\\\t</code>), newline (<code>\\\\n</code>), carriage return (<code>\\\\r</code>), vertical tab, or form feed",
+               'println(ctype_space(" \\t\\n"), ctype_space(" x "), ctype_space(\' \'));', "true false true"),
+        _ctype("ctype_upper", "Check for uppercase letters", "an uppercase ASCII letter, <code>A</code> to <code>Z</code>",
+               'println(ctype_upper("ABC"), ctype_upper("AbC"), ctype_upper("A1"), ctype_upper(\'Q\'));', "true false false true"),
+        _ctype("ctype_lower", "Check for lowercase letters", "a lowercase ASCII letter, <code>a</code> to <code>z</code>",
+               'println(ctype_lower("abc"), ctype_lower("aBc"), ctype_lower(\'é\'));', "true false false"),
+        _ctype("ctype_xdigit", "Check for hexadecimal digits", "a hexadecimal digit: <code>0</code> to <code>9</code>, <code>a</code> to <code>f</code>, or <code>A</code> to <code>F</code>",
+               'println(ctype_xdigit("ff0A"), ctype_xdigit("fg"), ctype_xdigit(\'B\'));', "true false true"),
+        _ctype("ctype_punct", "Check for punctuation", "printable punctuation: an ASCII character that isn't a letter, a digit, or whitespace, such as <code>!</code>, <code>+</code>, or <code>{</code>",
+               'println(ctype_punct("!?."), ctype_punct("a!"), ctype_punct(" "), ctype_punct(\'+\'));', "true false false true"),
         {
             "name": "string_to_bytes",
             "purpose": "Get a string's UTF-8 bytes",

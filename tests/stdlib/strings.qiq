@@ -38,3 +38,36 @@ println(implode("|", explode(",", "a,b,c,d", 2)));
 // sprintf: PHP's format specifiers, counting characters for widths.
 println(sprintf("%-6s|%6s|%06.2f|%+d|%x|%b|%e", "héllo", "ab", 3.14159, 42, 255, 5, 1234.5));
 println(sprintf("%2$s %1$s", "world", "hello"), sprintf("%'*8.3f", 2.5), sprintf("%c", 233));
+
+// str_split: pieces of characters, not bytes.
+println(str_split("abcdef", 4), str_split("héllo"), str_split(""), str_split("ab", 5));
+try {
+    str_split("a", 0);
+} catch (InvalidArgumentException e) {
+    println(e->getMessage());
+}
+
+// ord and chr: Unicode code points, and back. ord takes a char or a string.
+println(ord('a'), ord('é'), ord("界x"), chr(97), chr(233), chr(30028), chr(ord('z')) == 'z');
+foreach ([0, 55296, 1114112] as wrong) {
+    try {
+        chr(wrong);
+    } catch (InvalidArgumentException e) {
+        println(e->getMessage());
+    }
+}
+try {
+    ord("");
+} catch (InvalidArgumentException e) {
+    println(e->getMessage());
+}
+
+// ctype_*: every character in an ASCII class; a char or a string, named or not.
+println(ctype_digit("2026"), ctype_digit("12a"), ctype_digit(""), ctype_digit('7'), ctype_digit(text: '7'));
+println(ctype_alpha("Hello"), ctype_alpha("héllo"), ctype_alnum("abc123"), ctype_space(" \t\n\r"));
+println(ctype_upper("ABC"), ctype_upper("AbC"), ctype_lower('q'), ctype_xdigit("ff0A"), ctype_xdigit("fg"));
+println(ctype_punct("!?."), ctype_punct("a!"), ctype_punct(" "));
+// A tokenizer's view of each character.
+foreach ("x1 +" as c) {
+    println(c, ctype_alpha(c), ctype_digit(c), ctype_space(c), ctype_punct(c));
+}

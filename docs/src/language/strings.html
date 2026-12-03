@@ -77,6 +77,21 @@ println(f"{{{name}}}", "{name}", `{name}`);
 
 <h2>Chars</h2>
 <p>A <code>char</code> is exactly one Unicode character in single quotes, such as <code>'a'</code>, <code>'é'</code>, or <code>'界'</code>. Iterating over a string with <code>foreach</code> gives its chars.</p>
+<p><a href="function.ord.html">ord</a> gives a char's Unicode code point and <a href="function.chr.html">chr</a> turns one back into a char; <a href="function.to-int.html">to_int</a> reads a digit as its value; and the <code>ctype_</code> functions, such as <a href="function.ctype-digit.html">ctype_digit</a> and <a href="function.ctype-alpha.html">ctype_alpha</a>, check which ASCII class a char (or every character of a string) is in.</p>
+
+```qiq
+foreach ("a1 é" as c) {
+    println(c, ord(c), ctype_alpha(c), ctype_digit(c), ctype_space(c));
+}
+println(chr(ord('a') + 1), to_int('7') + 1);
+```
+```output
+a 97 true false false
+1 49 false true false
+  32 false false true
+é 233 false false false
+b 8
+```
 
 <h2>Concatenation</h2>
 <p><code>+</code> joins strings and chars in any mix and produces a <code>string</code>. Numbers must be converted first with <code>to_string</code>.</p>

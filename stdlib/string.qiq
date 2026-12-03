@@ -45,6 +45,30 @@ extern function explode(string separator, string text, int limit = 9223372036854
 // Joins `pieces` with `separator` between them.
 extern function implode(string separator, string[] pieces): string;
 
+// The text in pieces of `length` characters (the last may be shorter), or
+// [] for "". Throws InvalidArgumentException for a length below 1.
+extern function str_split(string text, int length = 1): string[];
+
+// The Unicode code point of a character: ord('a') is 97, ord('é') is 233.
+// Takes a char, or a string for its first character; throws
+// InvalidArgumentException for "".
+extern function ord(string text): int;
+
+// The character with a Unicode code point: chr(97) is 'a'. Throws
+// InvalidArgumentException for 0, a surrogate, or a number past 1114111.
+extern function chr(int codePoint): char;
+
+// Whether `text` (a string or a char) isn't empty and every character in it
+// is in the class: ASCII only, as in PHP, so ctype_alpha("é") is false.
+extern function ctype_digit(string text): bool;  // 0-9
+extern function ctype_alpha(string text): bool;  // a-z, A-Z
+extern function ctype_alnum(string text): bool;  // letters and digits
+extern function ctype_space(string text): bool;  // space, \t, \n, \r, \v, \f
+extern function ctype_upper(string text): bool;  // A-Z
+extern function ctype_lower(string text): bool;  // a-z
+extern function ctype_xdigit(string text): bool; // 0-9, a-f, A-F
+extern function ctype_punct(string text): bool;  // printable, not a letter, digit, or space
+
 // The string's UTF-8 encoding: one byte per byte, so "é" is 2 bytes.
 extern function string_to_bytes(string text): byte[];
 

@@ -24,3 +24,18 @@ a + b + c
 a|b,c,d
 héllo |    ab|003.14|+42|ff|101|1.234500e+3
 hello world ***2.500 é
+["abcd", "ef"] ["h", "é", "l", "l", "o"] [] ["ab"]
+str_split length must be at least 1, found 0
+97 233 30028 a é 界 true
+chr needs a code point from 1 to 1114111, other than the surrogates 55296 to 57343, found 0
+chr needs a code point from 1 to 1114111, other than the surrogates 55296 to 57343, found 55296
+chr needs a code point from 1 to 1114111, other than the surrogates 55296 to 57343, found 1114112
+ord of an empty string
+true false false true true
+true false true true
+true false true true false
+true false false
+x true false false false
+1 false true false false
+  false false true false
++ false false false true

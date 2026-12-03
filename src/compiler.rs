@@ -9755,6 +9755,39 @@ impl Emitter {
         Ok(self.own(Value { value_type: ValueType::String, operand: register, slot: None }))
     }
 
+    /// A call to ord or a ctype_ function with a char: a char is stored as
+    /// its one-character string, so it's passed on as that string. The value
+    /// is evaluated once and bound to a hidden variable, typed as a string,
+    /// for the call made again; seeing that variable means this is that call.
+    /// Returns None when there's nothing to do.
+    fn emit_char_as_string(
+        &mut self,
+        called: &str,
+        arguments: &[Expr],
+        variables: &HashMap<String, Value>,
+        body: &mut String,
+    ) -> Result<Option<Value>, String> {
+        // They take one argument, perhaps named (`ctype_digit(text: c)`).
+        let first: &Expr = match arguments {
+            [Expr::NamedArgument(_, first)] => first,
+            [first] => first,
+            _ => return Ok(None),
+        };
+        if matches!(first, Expr::Variable(name) if name == "#char.text") {
+            return Ok(None);
+        }
+        let value = self.emit_expression(first, variables, body)?;
+        let value_type = if value.value_type == ValueType::Char { ValueType::String } else { value.value_type };
+        let mut scope = variables.clone();
+        scope.insert("#char.text".to_string(), Value { value_type, slot: None, ..value });
+        let hidden = Expr::Variable("#char.text".to_string());
+        let rest = vec![match &arguments[0] {
+            Expr::NamedArgument(name, _) => Expr::NamedArgument(name.clone(), Box::new(hidden)),
+            _ => hidden,
+        }];
+        self.emit_expression(&Expr::Call(called.to_string(), rest), &scope, body).map(Some)
+    }
+
     /// A call to std/math's abs, min, max, clamp, or number_format, which
     /// take ints or doubles (qiq has no overloading, so the compiler does
     /// this, as it does for len). abs, min, max, and clamp are inline: one or
@@ -14980,6 +15013,11 @@ impl Emitter {
                 if symbol == "qiq_stdlib_csv_encode" {
                     return self.emit_csv_encode(name, arguments, variables, body);
                 }
+                if CHAR_OR_STRING_FUNCTIONS.contains(&symbol.as_str()) {
+                    if let Some(value) = self.emit_char_as_string(name, arguments, variables, body)? {
+                        return Ok(value);
+                    }
+                }
                 let math = symbol.strip_prefix("qiq.stdlib.math.").or((symbol == "qiq_stdlib_number_format").then_some("number_format"));
                 if let Some(function) = math {
                     if let Some(value) = self.emit_math_generic(function, name, arguments, variables, body)? {
@@ -17477,6 +17515,20 @@ fn stdlib_hint(name: &str) -> String {
     }
 }
 
+/// Standard library functions whose string parameter takes a char too
+/// (see emit_char_as_string): those about single characters.
+const CHAR_OR_STRING_FUNCTIONS: [&str; 9] = [
+    "qiq_stdlib_ord",
+    "qiq_stdlib_ctype_digit",
+    "qiq_stdlib_ctype_alpha",
+    "qiq_stdlib_ctype_alnum",
+    "qiq_stdlib_ctype_space",
+    "qiq_stdlib_ctype_upper",
+    "qiq_stdlib_ctype_lower",
+    "qiq_stdlib_ctype_xdigit",
+    "qiq_stdlib_ctype_punct",
+];
+
 fn read_stdlib(path: &Path) -> Result<String, String> {
     let relative = path.strip_prefix(STDLIB_ROOT).map_err(|_| "invalid stdlib path".to_string())?;
     if let Ok(directory) = std::env::var("QIQ_STDLIB") {
@@ -18009,6 +18061,23 @@ mod tests {
         assert!(error("print(abs(x: 1));").contains("abs takes no named arguments"));
         // A min of your own is an ordinary function.
         assert!(compile_source("function min(string a, string b): string { return a; } print(min(\"x\", \"y\"));").is_ok());
+    }
+
+    #[test]
+    fn character_functions_take_a_char_as_its_string() {
+        // ord and ctype_ take a char or a string, passed as the same pointer.
+        let ir = compile_source("char c = 'a'; println(ord(c), ord(\"b\"), ctype_digit(c), ctype_alpha(text: c));").unwrap();
+        assert!(ir.contains("call i64 @qiq_stdlib_ord(ptr"), "{ir}");
+        assert!(ir.contains("call i1 @qiq_stdlib_ctype_alpha(ptr"), "{ir}");
+        // Other string functions don't: qiq doesn't convert a char to a string.
+        assert_eq!(
+            compile_source("println(strtoupper('a'));").unwrap_err(),
+            "1:1: argument type mismatch calling 'strtoupper': expected string, found char"
+        );
+        assert!(compile_source("println(ord(5));").unwrap_err().contains("argument type mismatch calling 'ord': expected string, found int"));
+        assert!(compile_source("println(ord('a', 'b'));").unwrap_err().contains("function 'ord' expects 1 argument(s), found 2"));
+        // chr gives a char.
+        assert!(compile_source("char c = chr(97);").is_ok());
     }
 
     #[test]
