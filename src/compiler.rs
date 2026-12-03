@@ -1847,6 +1847,19 @@ const APPLIED_STATIC_ASSIGNMENT: &str =
 /// The index of `items[]`, which only `items[] = value;` (an append) can use:
 /// a name no function can have.
 const APPEND: &str = "#append";
+const SLICE_ASSIGNED: &str = "a slice is a new string or array, so assigning to it would change nothing: assign to the original, or keep the slice in a variable and change that";
+
+/// Whether an assignment's target is a slice, or an element of one
+/// (`items[0:2][0] = x`), which would change only the copy.
+fn assigns_into_slice(target: &Expr) -> bool {
+    let is_slice = |expression: &Expr| matches!(expression, Expr::Call(name, _) if name == SLICE);
+    is_slice(target) || matches!(target, Expr::Index(container, _) if is_slice(container))
+}
+
+/// `value[start:end]`: a slice of a string or an array, parsed as a call to
+/// this name with the value, the start, and the end (0 and i64::MAX when
+/// left out); see emit_slice.
+const SLICE: &str = "#slice";
 /// `items[] = value;`, an array_push that says what was written when the
 /// target isn't an array.
 const APPEND_TO: &str = "#append_to";
@@ -3146,6 +3159,9 @@ impl Parser {
             Expr::Variable(name)
         };
         let combined = |current: Expr| Expr::Binary(op, Box::new(current), Box::new(value));
+        if assigns_into_slice(&target) {
+            return Err(format!("{}:{}: {SLICE_ASSIGNED}", at.0, at.1));
+        }
         if matches!(&target, Expr::Index(_, index) if matches!(index.as_ref(), Expr::Call(name, _) if name == APPEND)) {
             return Err(format!("{}:{}: {APPEND_ONLY_ASSIGNED}", at.0, at.1));
         }
@@ -3353,6 +3369,9 @@ impl Parser {
                         return Err(self.error(INCREMENT_IS_A_STATEMENT));
                     }
                     self.expect(TokenKind::Semicolon, "expected ';' after assignment")?;
+                    if assigns_into_slice(&expression) {
+                        return Err(format!("{}:{}: {SLICE_ASSIGNED}", at.0, at.1));
+                    }
                     if let Expr::Variable(name) = expression {
                         Ok(StatementKind::Assign(name, value))
                     } else if let Expr::Index(array, index) = expression {
@@ -4453,7 +4472,16 @@ impl Parser {
                     expression = Expr::Index(Box::new(expression), Box::new(Expr::Call(APPEND.to_string(), Vec::new())));
                     continue;
                 }
-                let index = self.parse_expression()?;
+                // `[start:end]`, either left out, is a slice.
+                let index = if matches!(self.current().kind, TokenKind::Colon) { None } else { Some(self.parse_expression()?) };
+                if matches!(self.current().kind, TokenKind::Colon) {
+                    self.advance();
+                    let end = if matches!(self.current().kind, TokenKind::RightBracket) { Expr::Number(i64::MAX) } else { self.parse_expression()? };
+                    self.expect(TokenKind::RightBracket, "expected ']' after the end of the slice")?;
+                    expression = Expr::Call(SLICE.to_string(), vec![expression, index.unwrap_or(Expr::Number(0)), end]);
+                    continue;
+                }
+                let Some(index) = index else { unreachable!("a slice without a start was handled above") };
                 self.expect(TokenKind::RightBracket, "expected ']' after index")?;
                 expression = Expr::Index(Box::new(expression), Box::new(index));
             } else if matches!(self.current().kind, TokenKind::Arrow) {
@@ -5731,7 +5759,7 @@ impl Emitter {
             ir.push_str(&self.emit_dispatch_table(*owner, method_name, Some(supplied)));
         }
         ir.push_str(
-            "\ndeclare i32 @printf(ptr, ...)\ndeclare i32 @strcmp(ptr, ptr)\ndeclare ptr @calloc(i64, i64)\ndeclare ptr @qiq_map_new(i32, i32)\ndeclare void @qiq_retain(ptr)\ndeclare void @qiq_release(ptr)\ndeclare ptr @qiq_object_new(i64, i64)\ndeclare void @qiq_map_set(ptr, i64, i64)\ndeclare i64 @qiq_map_get(ptr, i64)\ndeclare i64 @qiq_map_iteration_end(ptr)\ndeclare i64 @qiq_map_version(ptr)\ndeclare zeroext i1 @qiq_map_entry_live(ptr, i64, i64)\ndeclare zeroext i1 @qiq_map_find(ptr, i64, ptr)\ndeclare zeroext i1 @qiq_map_has(ptr, i64)\ndeclare void @qiq_map_remove(ptr, i64)\ndeclare ptr @qiq_map_keys(ptr, i64, i32)\ndeclare ptr @qiq_map_values(ptr, i64, i32)\ndeclare zeroext i1 @qiq_map_contains_value(ptr, i64, ptr)\ndeclare zeroext i1 @qiq_values_equal(ptr, ptr, ptr)\ndeclare zeroext i1 @qiq_nullable_equals(ptr, ptr, i64)\ndeclare i64 @qiq_map_key_at(ptr, i64)\ndeclare i64 @qiq_map_value_at(ptr, i64)\ndeclare ptr @qiq_map_merge(ptr, ptr)\ndeclare ptr @qiq_array_sort(ptr, i64, i32, i32, i1 zeroext)\ndeclare ptr @qiq_array_usort(ptr, i64, i32, ptr, ptr)\ndeclare i64 @qiq_array_index_of(ptr, i64, ptr, i64)\ndeclare ptr @qiq_array_slice(ptr, i64, i32, i64, i64, i1 zeroext)\ndeclare ptr @qiq_array_reverse(ptr, i64, i32)\ndeclare ptr @qiq_array_unique(ptr, i64, i32, ptr)\ndeclare i64 @qiq_array_sum_int(ptr)\ndeclare double @qiq_array_sum_double(ptr)\ndeclare i64 @qiq_array_sum_nullable_int(ptr)\ndeclare double @qiq_array_sum_nullable_double(ptr)\ndeclare ptr @qiq_map_filter_keys(ptr, ptr, i1 zeroext)\ndeclare ptr @qiq_map_filter_entries(ptr, ptr, ptr, i1 zeroext)\ndeclare ptr @qiq_map_flip(ptr, i32, i32)\ndeclare i64 @qiq_string_len(ptr)\ndeclare ptr @qiq_sprintf(ptr, ptr, ptr, i64)\ndeclare void @qiq_bind_values(ptr, ptr, i64)\ndeclare ptr @qiq_json_encode(ptr, i64, i1 zeroext)\ndeclare i64 @qiq_json_decode(ptr, ptr)\ndeclare i64 @qiq_csv_decode(ptr, ptr, ptr)\ndeclare ptr @qiq_csv_encode(ptr, ptr, ptr, ptr)\ndeclare i32 @qiq_string_equality(ptr, ptr)\ndeclare i32 @qiq_string_compare(ptr, ptr)\ndeclare ptr @qiq_string_char_at(ptr, i64)\ndeclare ptr @qiq_string_concat(ptr, ptr)\ndeclare i64 @qiq_int_divide(i64, i64)\ndeclare i64 @qiq_int_modulo(i64, i64)\ndeclare i64 @qiq_int_power(i64, i64)\ndeclare i64 @qiq_int_power_unchecked(i64, i64)\ndeclare i64 @qiq_int_shift_left(i64, i64)\ndeclare i64 @qiq_int_shift_right(i64, i64)\ndeclare double @llvm.pow.f64(double, double)\ndeclare double @llvm.fabs.f64(double)\ndeclare void @llvm.assume(i1)\ndeclare i64 @qiq_math_min_int(ptr)\ndeclare i64 @qiq_math_max_int(ptr)\ndeclare double @qiq_math_min_double(ptr)\ndeclare double @qiq_math_max_double(ptr)\ndeclare i64 @qiq_math_clamp_int(i64, i64, i64)\ndeclare double @qiq_math_clamp_double(double, double, double)\ndeclare void @qiq_uncaught(ptr, ptr, ptr, i64, ptr)\ndeclare void @qiq_fibers_finish()\ndeclare ptr @qiq_array_new(i64, i64, i32)\ndeclare void @qiq_set_arguments(i32, ptr)\ndeclare void @qiq_check_callable(ptr)\ndeclare void @qiq_array_push(ptr, i64, i64)\ndeclare i64 @qiq_range_plan(i64, i64, i64, i1 zeroext, ptr)\ndeclare ptr @qiq_range_int(i64, i64, i64, i1 zeroext)\ndeclare ptr @qiq_range_count(i64)\ndeclare ptr @qiq_range_double(double, double, double, i1 zeroext)\ndeclare ptr @qiq_range_char(ptr, ptr, i64, i1 zeroext)\ndeclare i64 @qiq_array_pop(ptr, i64)\ndeclare i64 @qiq_array_shift(ptr, i64)\ndeclare void @qiq_array_insert(ptr, i64, i64, i64)\ndeclare ptr @qiq_array_splice(ptr, i64, i64, i64, i1 zeroext, ptr)\ndeclare ptr @qiq_array_with_tail(i64, ptr, i64, i32)\ndeclare i64 @qiq_array_length(ptr)\ndeclare i64 @qiq_len_string(ptr)\ndeclare i64 @qiq_len_array(ptr)\ndeclare i64 @qiq_len_map(ptr)\ndeclare void @qiq_array_check_index(ptr, i64)\ndeclare void @qiq_print_value(ptr, i64)\ndeclare ptr @qiq_describe_value(ptr, i64)\ndeclare void @qiq_print_space()\ndeclare void @qiq_print_newline()\ndeclare i64 @qiq_double_to_int(double)\ndeclare zeroext i8 @qiq_int_to_byte(i64)\ndeclare i64 @qiq_string_to_int(ptr)\ndeclare double @qiq_string_to_double(ptr)\ndeclare ptr @qiq_int_to_string(i64)\ndeclare ptr @qiq_double_to_string(double)\n",
+            "\ndeclare i32 @printf(ptr, ...)\ndeclare i32 @strcmp(ptr, ptr)\ndeclare ptr @calloc(i64, i64)\ndeclare ptr @qiq_map_new(i32, i32)\ndeclare void @qiq_retain(ptr)\ndeclare void @qiq_release(ptr)\ndeclare ptr @qiq_object_new(i64, i64)\ndeclare void @qiq_map_set(ptr, i64, i64)\ndeclare i64 @qiq_map_get(ptr, i64)\ndeclare i64 @qiq_map_iteration_end(ptr)\ndeclare i64 @qiq_map_version(ptr)\ndeclare zeroext i1 @qiq_map_entry_live(ptr, i64, i64)\ndeclare zeroext i1 @qiq_map_find(ptr, i64, ptr)\ndeclare zeroext i1 @qiq_map_has(ptr, i64)\ndeclare void @qiq_map_remove(ptr, i64)\ndeclare ptr @qiq_map_keys(ptr, i64, i32)\ndeclare ptr @qiq_map_values(ptr, i64, i32)\ndeclare zeroext i1 @qiq_map_contains_value(ptr, i64, ptr)\ndeclare zeroext i1 @qiq_values_equal(ptr, ptr, ptr)\ndeclare zeroext i1 @qiq_nullable_equals(ptr, ptr, i64)\ndeclare i64 @qiq_map_key_at(ptr, i64)\ndeclare i64 @qiq_map_value_at(ptr, i64)\ndeclare ptr @qiq_map_merge(ptr, ptr)\ndeclare ptr @qiq_array_sort(ptr, i64, i32, i32, i1 zeroext)\ndeclare ptr @qiq_array_usort(ptr, i64, i32, ptr, ptr)\ndeclare i64 @qiq_array_index_of(ptr, i64, ptr, i64)\ndeclare ptr @qiq_array_slice(ptr, i64, i32, i64, i64, i1 zeroext)\ndeclare ptr @qiq_array_reverse(ptr, i64, i32)\ndeclare ptr @qiq_array_unique(ptr, i64, i32, ptr)\ndeclare i64 @qiq_array_sum_int(ptr)\ndeclare double @qiq_array_sum_double(ptr)\ndeclare i64 @qiq_array_sum_nullable_int(ptr)\ndeclare double @qiq_array_sum_nullable_double(ptr)\ndeclare ptr @qiq_map_filter_keys(ptr, ptr, i1 zeroext)\ndeclare ptr @qiq_map_filter_entries(ptr, ptr, ptr, i1 zeroext)\ndeclare ptr @qiq_map_flip(ptr, i32, i32)\ndeclare i64 @qiq_string_len(ptr)\ndeclare ptr @qiq_sprintf(ptr, ptr, ptr, i64)\ndeclare void @qiq_bind_values(ptr, ptr, i64)\ndeclare ptr @qiq_json_encode(ptr, i64, i1 zeroext)\ndeclare i64 @qiq_json_decode(ptr, ptr)\ndeclare i64 @qiq_csv_decode(ptr, ptr, ptr)\ndeclare ptr @qiq_csv_encode(ptr, ptr, ptr, ptr)\ndeclare i32 @qiq_string_equality(ptr, ptr)\ndeclare i32 @qiq_string_compare(ptr, ptr)\ndeclare ptr @qiq_string_char_at(ptr, i64)\ndeclare ptr @qiq_string_index(ptr, i64)\ndeclare ptr @qiq_string_index_or_null(ptr, i64)\ndeclare ptr @qiq_string_slice(ptr, i64, i64)\ndeclare ptr @qiq_array_slice_range(ptr, i64, i32, i64, i64)\ndeclare ptr @qiq_string_concat(ptr, ptr)\ndeclare i64 @qiq_int_divide(i64, i64)\ndeclare i64 @qiq_int_modulo(i64, i64)\ndeclare i64 @qiq_int_power(i64, i64)\ndeclare i64 @qiq_int_power_unchecked(i64, i64)\ndeclare i64 @qiq_int_shift_left(i64, i64)\ndeclare i64 @qiq_int_shift_right(i64, i64)\ndeclare double @llvm.pow.f64(double, double)\ndeclare double @llvm.fabs.f64(double)\ndeclare void @llvm.assume(i1)\ndeclare i64 @qiq_math_min_int(ptr)\ndeclare i64 @qiq_math_max_int(ptr)\ndeclare double @qiq_math_min_double(ptr)\ndeclare double @qiq_math_max_double(ptr)\ndeclare i64 @qiq_math_clamp_int(i64, i64, i64)\ndeclare double @qiq_math_clamp_double(double, double, double)\ndeclare void @qiq_uncaught(ptr, ptr, ptr, i64, ptr)\ndeclare void @qiq_fibers_finish()\ndeclare ptr @qiq_array_new(i64, i64, i32)\ndeclare void @qiq_set_arguments(i32, ptr)\ndeclare void @qiq_check_callable(ptr)\ndeclare void @qiq_array_push(ptr, i64, i64)\ndeclare i64 @qiq_range_plan(i64, i64, i64, i1 zeroext, ptr)\ndeclare ptr @qiq_range_int(i64, i64, i64, i1 zeroext)\ndeclare ptr @qiq_range_count(i64)\ndeclare ptr @qiq_range_double(double, double, double, i1 zeroext)\ndeclare ptr @qiq_range_char(ptr, ptr, i64, i1 zeroext)\ndeclare i64 @qiq_array_pop(ptr, i64)\ndeclare i64 @qiq_array_shift(ptr, i64)\ndeclare void @qiq_array_insert(ptr, i64, i64, i64)\ndeclare ptr @qiq_array_splice(ptr, i64, i64, i64, i1 zeroext, ptr)\ndeclare ptr @qiq_array_with_tail(i64, ptr, i64, i32)\ndeclare i64 @qiq_array_length(ptr)\ndeclare i64 @qiq_len_string(ptr)\ndeclare i64 @qiq_len_array(ptr)\ndeclare i64 @qiq_len_map(ptr)\ndeclare void @qiq_array_check_index(ptr, i64)\ndeclare void @qiq_print_value(ptr, i64)\ndeclare ptr @qiq_describe_value(ptr, i64)\ndeclare void @qiq_print_space()\ndeclare void @qiq_print_newline()\ndeclare i64 @qiq_double_to_int(double)\ndeclare zeroext i8 @qiq_int_to_byte(i64)\ndeclare i64 @qiq_string_to_int(ptr)\ndeclare double @qiq_string_to_double(ptr)\ndeclare ptr @qiq_int_to_string(i64)\ndeclare ptr @qiq_double_to_string(double)\n",
         );
         ir.push_str(&extern_declarations);
         ir.push('\n');
@@ -6212,6 +6240,9 @@ impl Emitter {
                     } else if self.tuple_elements(array.value_type).is_some() {
                         return Err(format!("a tuple's values can't be changed; make a new {} instead", self.type_name(array.value_type)));
                     } else {
+                        if array.value_type == ValueType::String {
+                            return Err("a string can't be changed in place: make a new one, such as text = text[:i] + c + text[i + 1:]".to_string());
+                        }
                         return Err(self.not_indexable("indexed assignment target", false, array.value_type));
                     }
                 }
@@ -10871,7 +10902,21 @@ impl Emitter {
                 } else {
                     // Used by qiq_map_find (or the bounds check) straight away.
                     let key = self.emit_borrowed(key_expression, None, variables, body)?;
-                    if let ValueType::Map(type_id) = container.value_type {
+                    if container.value_type == ValueType::String {
+                        // `text[i] ?? fallback`: missing when i is out of range.
+                        if key.value_type != ValueType::Int {
+                            return Err(format!("string index must be an int, found {}", self.type_name(key.value_type)));
+                        }
+                        let character = self.new_register();
+                        body.push_str(&format!("  {character} = call ptr @qiq_string_index_or_null(ptr {}, i64 {})\n", container.operand, key.operand));
+                        let character = self.own(Value { value_type: ValueType::Char, operand: character, slot: None });
+                        let present = self.new_register();
+                        body.push_str(&format!(
+                            "  {present} = icmp ne ptr {}, null\n  br i1 {present}, label %coalesce.present{id}, label %{missing_label}\ncoalesce.present{id}:\n",
+                            character.operand
+                        ));
+                        character
+                    } else if let ValueType::Map(type_id) = container.value_type {
                         let signature = self.map_types[type_id as usize];
                         if key.value_type != signature.key_type {
                             return Err(format!(
@@ -11874,6 +11919,42 @@ impl Emitter {
     /// usort, the compiler makes a function that calls the comparison
     /// callback with two elements of their type, which the runtime's sort
     /// calls.
+    /// `value[start:end]` (see SLICE): the characters of a string, as a new
+    /// string, or the elements of an array, as a new array, from start up to,
+    /// not including, end. Negative positions count from the end, and
+    /// positions outside are clamped, so a slice is never out of range.
+    fn emit_slice(&mut self, arguments: &[Expr], variables: &HashMap<String, Value>, body: &mut String) -> Result<Value, String> {
+        let [value, start, end] = arguments else { unreachable!("a slice has a value, a start, and an end") };
+        let sliced = self.emit_expression(value, variables, body)?;
+        let mut positions = Vec::new();
+        for (position, which) in [(start, "start"), (end, "end")] {
+            let position = self.emit_expression(position, variables, body)?;
+            if position.value_type != ValueType::Int {
+                return Err(format!("a slice's {which} must be an int, found {}", self.type_name(position.value_type)));
+            }
+            positions.push(position.operand);
+        }
+        if sliced.value_type == ValueType::String {
+            let register = self.new_register();
+            body.push_str(&format!("  {register} = call ptr @qiq_string_slice(ptr {}, i64 {}, i64 {})\n", sliced.operand, positions[0], positions[1]));
+            self.emit_exception_check(body);
+            return Ok(self.own(Value { value_type: ValueType::String, operand: register, slot: None }));
+        }
+        if self.element_of(sliced.value_type).is_none() || self.tuple_elements(sliced.value_type).is_some() {
+            return Err(format!("only strings and arrays can be sliced with [start:end], found {}", self.type_name(sliced.value_type)));
+        }
+        // The positions are evaluated already: they're passed on as values.
+        let mut scope = variables.clone();
+        scope.insert("#slice.value".to_string(), Value { slot: None, ..sliced });
+        let mut parts = Vec::new();
+        for (index, operand) in positions.into_iter().enumerate() {
+            let name = format!("#slice.{index}");
+            scope.insert(name.clone(), Value { value_type: ValueType::Int, operand, slot: None });
+            parts.push(Expr::Variable(name));
+        }
+        self.emit_array_basic(SLICE, &[Expr::Variable("#slice.value".to_string()), parts.remove(0), parts.remove(0)], &scope, body)
+    }
+
     fn emit_array_basic(&mut self, name: &str, arguments: &[Expr], variables: &HashMap<String, Value>, body: &mut String) -> Result<Value, String> {
         if arguments.iter().any(|argument| matches!(argument, Expr::NamedArgument(..))) {
             return Err(format!("{name} takes no named arguments"));
@@ -11882,6 +11963,7 @@ impl Emitter {
             "usort" => (2, 2, "an array and a comparison function"),
             "in_array" | "array_search" => (2, 2, "a value and an array"),
             "array_slice" => (2, 3, "an array, an offset, and optionally a length"),
+            SLICE => (3, 3, "an array, a start, and an end"),
             _ => (1, 1, "an array"),
         };
         if arguments.len() < fewest || arguments.len() > most {
@@ -11979,6 +12061,13 @@ impl Emitter {
                     offset.operand,
                     length.as_ref().map(|length| length.operand.clone()).unwrap_or_else(|| "0".to_string()),
                     length.is_some()
+                ));
+            }
+            SLICE => {
+                let (start, end) = (self.emit_expression(&arguments[1], variables, body)?, self.emit_expression(&arguments[2], variables, body)?);
+                body.push_str(&format!(
+                    "  {register} = call ptr @qiq_array_slice_range(ptr {}, i64 {size}, i32 {flags}, i64 {}, i64 {})\n",
+                    array.operand, start.operand, end.operand
                 ));
             }
             "array_reverse" => {
@@ -14395,6 +14484,15 @@ impl Emitter {
                     self.emit_exception_check(body);
                     let value = self.decode_payload(signature.value_type, &loaded_bits, body)?;
                     Ok(if borrow { value } else { self.retained(value, body) })
+                } else if array.value_type == ValueType::String {
+                    // `text[i]`: a character, as a char.
+                    if index.value_type != ValueType::Int {
+                        return Err(format!("string index must be an int, found {}", self.type_name(index.value_type)));
+                    }
+                    let register = self.new_register();
+                    body.push_str(&format!("  {register} = call ptr @qiq_string_index(ptr {}, i64 {})\n", array.operand, index.operand));
+                    self.emit_exception_check(body);
+                    Ok(self.own(Value { value_type: ValueType::Char, operand: register, slot: None }))
                 } else {
                     Err(self.not_indexable("indexed value", true, array.value_type))
                 }
@@ -14996,6 +15094,7 @@ impl Emitter {
                 }
             }
             Expr::Call(name, _) if name == APPEND => Err(APPEND_ONLY_ASSIGNED.to_string()),
+            Expr::Call(name, arguments) if name == SLICE => self.emit_slice(arguments, variables, body),
             Expr::Call(name, arguments) if name == APPEND_TO => {
                 let target = self.emit_borrowed(&arguments[0], None, variables, body)?;
                 if self.element_of(target.value_type).is_none() {
@@ -19423,6 +19522,35 @@ mod tests {
         // Without the import, the name is free.
         assert!(compile_source("function exit(int n): void {} exit(1);").is_ok());
         assert!(compile_source("import exit from \"std/os\"; function exit(int n): void {}").unwrap_err().contains("conflicts with an imported function"));
+    }
+
+    #[test]
+    fn strings_index_to_chars_and_slices_copy() {
+        let ir = compile_source("string s = \"abc\"; char c = s[0]; string t = s[1:]; int[] a = [1, 2]; int[] b = a[:-1]; char d = s[9] ?? 'x';").unwrap();
+        assert!(ir.contains("call ptr @qiq_string_index(ptr"), "{ir}");
+        // A missing end is the largest int, which the runtime clamps.
+        assert!(ir.contains("call ptr @qiq_string_slice(ptr") && ir.contains(", i64 1, i64 9223372036854775807)"), "{ir}");
+        assert!(ir.contains("call ptr @qiq_array_slice_range(ptr"), "{ir}");
+        assert!(ir.contains("call ptr @qiq_string_index_or_null(ptr"), "{ir}");
+        for (source, message) in [
+            ("string s = \"ab\"; s[0] = \"x\";", "1:18: a string can't be changed in place: make a new one, such as text = text[:i] + c + text[i + 1:]"),
+            ("string s = \"ab\"; s[0:1] = \"x\";", "1:18: a slice is a new string or array, so assigning to it would change nothing"),
+            ("int[] a = [1]; a[0:1][] = 2;", "1:16: a slice is a new string or array"),
+            ("int[] a = [1]; a[0:1][0] += 2;", "1:16: a slice is a new string or array"),
+            ("int[] a = [1]; a[0:1][0]++;", "1:16: a slice is a new string or array"),
+            ("map[string, int] m = {}; println(m[0:1]);", "only strings and arrays can be sliced with [start:end], found map[string, int]"),
+            ("(int, string) t = (1, \"a\"); println(t[0:1]);", "only strings and arrays can be sliced with [start:end], found (int, string)"),
+            ("string s = \"ab\"; println(s[\"a\":2]);", "a slice's start must be an int, found string"),
+            ("string s = \"ab\"; println(s[0:1.5]);", "a slice's end must be an int, found double"),
+            ("string s = \"ab\"; println(s[\"x\"]);", "string index must be an int, found string"),
+            ("string s = \"ab\"; println(s[0] ?? \"z\");", "the right side of '??' must be char, found string"),
+            ("string s = \"ab\"; println(s[0:1:2]);", "expected ']' after the end of the slice"),
+        ] {
+            let error = compile_source(source).unwrap_err();
+            assert!(error.contains(message), "{source}: expected '{message}', got '{error}'");
+        }
+        // Changing an object through a slice changes the object, which it shares.
+        assert!(compile_source("class P { public int x = 0; } P[] ps = [new P()]; ps[0:1][0]->x = 5;").is_ok());
     }
 
     #[test]

@@ -41,6 +41,23 @@ index 5 is out of range for an array of length 2
 
 <p>Assigning to an index replaces an existing element; it never grows the array, so <code>names[5] = "x"</code> on a two-element array throws <code>OutOfRangeException</code>, as in Python. Use <code>array[index] ?? default</code> to read an element that may not exist.</p>
 
+<h2 id="slicing">Slicing</h2>
+<p><code>array[start:end]</code> is a new array of the elements from <code>start</code> up to, but not including, <code>end</code>, as in Python. Leave out <code>start</code> to begin at the first element and <code>end</code> to go to the last, so <code>array[:]</code> is a copy. A negative position counts from the end, and positions outside the array are clamped to it, so a slice is never out of range; it's empty when <code>end</code> isn't after <code>start</code>.</p>
+
+```qiq
+int[] scores = [90, 72, 85, 64, 99];
+println(scores[1:3], scores[:2], scores[-2:], scores[3:10], scores[4:1]);
+int[] copy = scores[:];
+copy[0] = 0;
+println(scores[0], copy[0]);
+```
+```output
+[72, 85] [90, 72] [64, 99] [64, 99] []
+90 0
+```
+
+<p>The slice holds the same objects as the original, so changing an object through it changes the original's too. Assigning to a slice or one of its elements (<code>scores[0:2][0] = 1</code>) is an error, since it would change only the copy. <a href="function.array-slice.html">array_slice</a> takes an offset and a length instead, as PHP's does.</p>
+
 <h2>Growing and shrinking</h2>
 <p>Append one value with <code>[]</code> and no index, as in PHP: <code>items[] = value;</code> is the same as <code>array_push(items, value);</code>. It works through elements and properties too, as in <code>grid[0][] = 1;</code> or <code>this-&gt;items[] = item;</code>. Only an assignment can use <code>[]</code> without an index.</p>
 

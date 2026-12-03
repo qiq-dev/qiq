@@ -560,6 +560,8 @@ QIQ_GUARDED(int64_t, qiq_array_index_of, -1, (void *array, int64_t size, const c
 // from the end; without a length (`has_length` false) the slice runs to the
 // end, and a negative length stops that many elements before it. Offsets
 // past either end are clamped, so the result can be empty.
+static void *qiq_array_copy_range(void *array, int64_t size, int32_t flags, int64_t start, int64_t end);
+
 QIQ_GUARDED(void *, qiq_array_slice, NULL, (void *array, int64_t size, int32_t flags, int64_t offset, int64_t length, bool has_length),
             (array, size, flags, offset, length, has_length)) {
     qiq_require_array(array);
@@ -570,6 +572,28 @@ QIQ_GUARDED(void *, qiq_array_slice, NULL, (void *array, int64_t size, int32_t f
     int64_t end = !has_length ? count : length < 0 ? count + length : start + (length > count ? count : length);
     if (end > count) end = count;
     if (end < start) end = start;
+    return qiq_array_copy_range(array, size, flags, start, end);
+}
+
+// A position in a slice, `a[start:end]`: a negative one counts from the
+// end, and one outside the array is clamped to it, as in Python.
+int64_t qiq_slice_position(int64_t position, int64_t count) {
+    if (position < 0) position = position < -count ? 0 : count + position;
+    return position > count ? count : position;
+}
+
+// `array[start:end]`: the elements from start up to, not including, end.
+QIQ_GUARDED(void *, qiq_array_slice_range, NULL, (void *array, int64_t size, int32_t flags, int64_t start, int64_t end),
+            (array, size, flags, start, end)) {
+    if (array == NULL) qiq_throw(QIQ_RUNTIME_EXCEPTION, "cannot slice a null array");
+    int64_t count = QIQ_ARRAY_LENGTH(array);
+    start = qiq_slice_position(start, count);
+    end = qiq_slice_position(end, count);
+    return qiq_array_copy_range(array, size, flags, start, end < start ? start : end);
+}
+
+// A new array of the elements from start to end, which are in range.
+static void *qiq_array_copy_range(void *array, int64_t size, int32_t flags, int64_t start, int64_t end) {
     void *result = qiq_array_create(end - start, size, flags);
     const char *data = QIQ_ARRAY_DATA(array);
     for (int64_t index = start; index < end; index++) {

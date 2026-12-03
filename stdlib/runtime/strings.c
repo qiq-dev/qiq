@@ -207,6 +207,40 @@ QIQ_GUARDED(char *, qiq_string_char_at, NULL, (const char *text, uint64_t ordina
     return qiq_copy_bytes(start, qiq_utf8_char_width((const unsigned char *)start));
 }
 
+// `text[index]`: the character at a character index, as a char.
+QIQ_GUARDED(char *, qiq_string_index, NULL, (const char *text, int64_t index), (text, index)) {
+    if (text == NULL) qiq_throw(QIQ_RUNTIME_EXCEPTION, "cannot index a null string");
+    if (index >= 0) {
+        const char *at = qiq_char_offset(text, index);
+        if (*at != 0) return qiq_copy_bytes(at, qiq_utf8_char_width((const unsigned char *)at));
+    }
+    qiq_throwf(QIQ_OUT_OF_RANGE_EXCEPTION, "index %lld is out of range for a string of length %lld",
+        (long long)index, (long long)qiq_char_count(text));
+    return NULL;
+}
+
+// `text[index] ?? fallback`: the character, or NULL when the text is null or
+// the index is out of range.
+char *qiq_string_index_or_null(const char *text, int64_t index) {
+    if (text == NULL || index < 0) return NULL;
+    const char *at = qiq_char_offset(text, index);
+    return *at == 0 ? NULL : qiq_copy_bytes(at, qiq_utf8_char_width((const unsigned char *)at));
+}
+
+// `text[start:end]`: the characters from start up to, not including, end.
+QIQ_GUARDED(char *, qiq_string_slice, NULL, (const char *text, int64_t start, int64_t end), (text, start, end)) {
+    if (text == NULL) qiq_throw(QIQ_RUNTIME_EXCEPTION, "cannot slice a null string");
+    // Only a negative position needs the length; from the start, the
+    // characters are counted only as far as the slice goes.
+    int64_t count = start < 0 || end < 0 ? qiq_char_count(text) : INT64_MAX;
+    start = qiq_slice_position(start, count);
+    end = qiq_slice_position(end, count);
+    if (end <= start) return qiq_copy_bytes("", 0);
+    const char *from = qiq_char_offset(text, start);
+    const char *to = end == INT64_MAX ? from + strlen(from) : qiq_char_offset(from, end - start);
+    return qiq_copy_bytes(from, (size_t)(to - from));
+}
+
 QIQ_GUARDED(char *, qiq_string_concat, NULL, (const char *left, const char *right), (left, right)) {
     qiq_require_string(left);
     qiq_require_string(right);

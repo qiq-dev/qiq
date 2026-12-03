@@ -321,6 +321,11 @@ fn generic_at(line: &[Token], at: usize) -> Option<(usize, bool)> {
 struct LineState {
     /// `?` of a ternary waiting for its `:`.
     ternaries: usize,
+    /// The innermost open bracket is an index's `[`: a `:` there that isn't
+    /// a ternary's is a slice's, as in `text[1:4]`.
+    in_brackets: bool,
+    /// The previous token is a slice's `:`, written against what follows.
+    after_slice: bool,
 }
 
 /// The space to put between two tokens on a line. `before_previous` is the
@@ -346,11 +351,23 @@ fn space(
     }
     let none = String::new();
     let one = " ".to_string();
+    if std::mem::take(&mut state.after_slice) && pp && p == ":" {
+        return none;
+    }
     if cp && matches!(c, "," | ";") {
         return none;
     }
     if pp && matches!(p, "," | ";") {
         return one;
+    }
+    if cp && c == ":" {
+        if state.ternaries > 0 {
+            state.ternaries -= 1;
+            return one;
+        }
+        // `text[1:4]`: a slice's colon has no space on either side.
+        state.after_slice = state.in_brackets;
+        return none;
     }
     if pp && matches!(p, "->" | "?->" | "::") || cp && matches!(c, "->" | "?->" | "::") {
         return none;
@@ -394,13 +411,6 @@ fn space(
     // Two of these together would read as another operator: - -1 isn't --1.
     if (p.ends_with('-') && c.starts_with('-')) || (p.ends_with('+') && c.starts_with('+')) {
         return one;
-    }
-    if cp && c == ":" {
-        if state.ternaries > 0 {
-            state.ternaries -= 1;
-            return one;
-        }
-        return none;
     }
     if cp && c == "(" {
         return match previous.kind {
@@ -450,6 +460,9 @@ struct Opener {
     block: bool,
     /// A match's braces: its arms end in commas.
     arms: bool,
+    /// An index's brackets (`text[`, `items()[`), which can hold a slice's
+    /// `:`; not a list's (`[1, 2]`) or a map type's (`map[string, ...]`).
+    index: bool,
 }
 
 /// `source` formatted, or why it can't be.
@@ -728,7 +741,7 @@ fn render(line: &[Token], stack: &mut Vec<Opener>, last_code: &mut Option<Token>
     // Where each token starts in `text`, in chars.
     let mut offsets = Vec::with_capacity(line.len());
     let angles = angle_roles(line);
-    let mut state = LineState { ternaries: 0 };
+    let mut state = LineState { ternaries: 0, in_brackets: false, after_slice: false };
     let switch_line = line.iter().any(|token| token.is_word("switch"));
     let match_line = line.iter().any(|token| token.is_word("match"));
     // What came before the line, for an operator starting it: `+ "b"` on a
@@ -749,6 +762,7 @@ fn render(line: &[Token], stack: &mut Vec<Opener>, last_code: &mut Option<Token>
                 true
             };
             let before_previous = if index >= 2 { Some(&line[index - 2]) } else { before_line.as_ref() };
+            state.in_brackets = stack.last().is_some_and(|opener| opener.index);
             text.push_str(&space(&line[index - 1], before_previous, token, block, (angles[index - 1], angles[index]), &mut state));
         }
         // A ternary's `?`, not a nullable type's (?int), so its `:` is spaced.
@@ -775,7 +789,8 @@ fn render(line: &[Token], stack: &mut Vec<Opener>, last_code: &mut Option<Token>
                         Some(opened) if block => opened.min(indent),
                         _ => indent,
                     };
-                    stack.push(Opener { closer, indent, switch: switch_line && token.is("{"), block, arms: match_line && token.is("{") });
+                    let index = token.is("[") && last_code.as_ref().is_some_and(|before| ends_value(before) && !before.is_word("map"));
+                    stack.push(Opener { closer, indent, switch: switch_line && token.is("{"), block, arms: match_line && token.is("{"), index });
                 }
                 ")" | "]" | "}" => match stack.pop() {
                     None => return Err(format!("'{}' closes nothing", token.text)),
@@ -927,6 +942,14 @@ mod tests {
             "switch (x) {\n    case 1:\n        a();\n        b();\n    default:\n        c();\n}\n",
         );
         check("m = {\n\"a\" => 1,\n\"b\" => 2\n};\n", "m = {\n    \"a\" => 1,\n    \"b\" => 2\n};\n");
+    }
+
+    #[test]
+    fn writes_slices_without_spaces() {
+        check("x = s[0 : 4] + s[ : 4] + s[i+1 :] + s[: -1];\n", "x = s[0:4] + s[:4] + s[i + 1:] + s[:-1];\n");
+        // A ternary's colon is spaced, in brackets too, and so is a type's.
+        check("x = s[a?1:0:3];\ny = [a ? 1 : 2];\n", "x = s[a ? 1 : 0:3];\ny = [a ? 1 : 2];\n");
+        check("map[string, function(int): int] m = {};\n", "map[string, function(int): int] m = {};\n");
     }
 
     #[test]

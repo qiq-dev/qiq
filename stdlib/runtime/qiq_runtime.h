@@ -187,6 +187,9 @@ void qiq_array_free_storage(void *array);
 // whose elements are references when `references` is true. For runtime
 // functions that build arrays; `count` must not be negative.
 void *qiq_array_create(int64_t count, int64_t element_size, int references);
+// A position in a slice (`text[start:end]`, `array[start:end]`): a negative
+// one counts from the end, and one outside is clamped to 0..count.
+int64_t qiq_slice_position(int64_t position, int64_t count);
 
 jmp_buf *qiq_guard_enter(jmp_buf *environment);
 void qiq_guard_leave(jmp_buf *previous);

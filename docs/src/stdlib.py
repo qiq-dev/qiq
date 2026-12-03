@@ -84,7 +84,7 @@ STRINGS = {
                 param("length", "int", "The maximum number of characters to return. A negative <code>length</code> leaves that many characters off the end. By default, everything to the end of the string.", "9223372036854775807"),
             ],
             "returns": "string",
-            "description": "Returns the characters of <code>text</code> starting at <code>start</code>, at most <code>length</code> of them. Positions and lengths count characters, not bytes, following PHP's rules for negative values.",
+            "description": "Returns the characters of <code>text</code> starting at <code>start</code>, at most <code>length</code> of them. Positions and lengths count characters, not bytes, following PHP's rules for negative values. <code>text[start:end]</code> is shorter for a slice by position (see <a href=\"strings.html#slicing\">Indexing and slicing</a>).",
             "return_description": "The extracted part, or an empty string when <code>start</code> is past the end or the range is empty.",
             "errors": [NULL_STRING],
             "examples": [
@@ -1988,7 +1988,7 @@ ARRAYS = {
             "params": [param("array", "T[]", "The array."), param("offset", "int", "Where to start; a negative offset counts from the end."),
                        param("length", "int", "How many elements to take; a negative length stops that many before the end. Without it, the slice runs to the end.", "to the end")],
             "returns": "T[]",
-            "description": "Returns a new array of the elements from <code>offset</code>, as PHP's <code>array_slice</code>. Offsets and lengths beyond the array are clamped to it, so the result can be empty but there's no error.",
+            "description": "Returns a new array of the elements from <code>offset</code>, as PHP's <code>array_slice</code>. Offsets and lengths beyond the array are clamped to it, so the result can be empty but there's no error. <code>array[start:end]</code> slices by position instead (see <a href=\"arrays.html#slicing\">Slicing</a>).",
             "return_description": "The elements taken.",
             "errors": ["<code>RuntimeException</code> if the array is <code>null</code>."],
             "examples": [{"title": "Pages and ends", "code": 'int[] numbers = [10, 20, 30, 40, 50];\nprintln(array_slice(numbers, 1, 2), array_slice(numbers, -2), array_slice(numbers, 1, -1), array_slice(numbers, 9));',

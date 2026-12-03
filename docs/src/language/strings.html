@@ -109,6 +109,24 @@ hello, wörld!
 count: 42
 ```
 
+<h2 id="slicing">Indexing and slicing</h2>
+<p><code>text[i]</code> is the character at position <code>i</code>, counting from <code>0</code>, as a <code>char</code>. Like an array's index, it's checked: one below <code>0</code> or not less than <code>len(text)</code> throws <code>OutOfRangeException</code>, and <code>text[i] ?? fallback</code> gives the fallback instead.</p>
+<p><code>text[start:end]</code> is a new string of the characters from <code>start</code> up to, but not including, <code>end</code>, as in Python. Leave out <code>start</code> to begin at the first character and <code>end</code> to go to the last. A negative position counts from the end, and positions outside the string are clamped to it, so a slice is never out of range.</p>
+
+```qiq
+string word = "héllo wörld";
+println(word[0], word[1], word[len(word) - 1]);
+println(word[0:5], word[:5], word[6:], word[-5:], word[1:-1]);
+println(word[20] ?? '?', word[3:100], word[8:2] == "");
+```
+```output
+h é d
+héllo héllo wörld wörld éllo wörl
+? lo wörld true
+```
+
+<p>Strings can't be changed in place: <code>text[0] = 'H'</code> is an error. Make a new string instead, such as <code>text = "H" + text[1:]</code>. A slice's end is a position, where <a href="function.substr.html">substr</a> takes a length: <code>text[2:5]</code> is <code>substr(text, 2, 3)</code>.</p>
+
 <h2>Characters, not bytes</h2>
 <p>Every standard library position and length counts characters (Unicode scalar values), not bytes:</p>
 

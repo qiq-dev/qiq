@@ -1,0 +1,48 @@
+// text[i] is a char; text[start:end] and items[start:end] are slices:
+// from start up to, not including, end. Either can be left out, negative
+// positions count from the end, and positions outside are clamped.
+string s = "héllo wörld";
+println(s[0:4], s[:5], s[6:], s[:], s[-5:], s[-5:-2]);
+println(s[2:2] == "", s[8:3] == "", s[0:100], s[50:60] == "", s[-100:2]);
+println(s[0], s[1], s[len(s) - 1]);
+int i = 3;
+println(s[i:i + 2], s[i > 2 ? 1 : 0:4], s[1:][1:][0]);
+foreach ("héllo" [1:4] as c) {
+    println(c);
+}
+function middle(string text): string {
+    return text[1:-1];
+}
+println(middle("[x]"), middle(f"({s[0:2]})"));
+// ?? gives the fallback for an index out of range, or a null string.
+string none = null;
+println(s[0] ?? '?', s[50] ?? '?', s[-1] ?? '?', none[0] ?? '?');
+foreach ([20, -1] as wrong) {
+    try {
+        println(s[wrong]);
+    } catch (OutOfRangeException e) {
+        println(e->getMessage());
+    }
+}
+try {
+    println(none[0:1]);
+} catch (RuntimeException e) {
+    println(e->getMessage());
+}
+
+// Arrays: a new array, sharing the objects the original holds.
+int[] a = [10, 20, 30, 40, 50];
+println(a[1:3], a[:2], a[-2:], a[:], a[3:1], a[-100:100]);
+string[] words = ["a", "b", "c"];
+println(words[1:], len(words[5:]));
+int[][] grid = [[1, 2], [3, 4], [5, 6]];
+println(grid[1:][0][1:]);
+int[] copy = a[:];
+copy[0] = 99;
+println(a[0], copy[0]);
+class Point {
+    function __construct(public int x) {}
+}
+Point[] points = [new Point(1), new Point(2)];
+points[0:1][0]->x = 7;
+println(points[0]->x);
