@@ -890,9 +890,9 @@ CONVERSIONS = {
         {
             "name": "to_int",
             "purpose": "Convert a value to an int",
-            "params": [param("value", "byte|bool|double|string", "The value to convert.")],
+            "params": [param("value", "byte|bool|double|string|char", "The value to convert.")],
             "returns": "int",
-            "description": "Converts <code>value</code> to an <code>int</code>: a <code>byte</code> widens; <code>true</code> is <code>1</code> and <code>false</code> is <code>0</code>; a <code>double</code> is truncated toward zero; a <code>string</code> must be a whole int such as <code>\"-42\"</code> (an optional sign, then digits, with no spaces).",
+            "description": "Converts <code>value</code> to an <code>int</code>: a <code>byte</code> widens; <code>true</code> is <code>1</code> and <code>false</code> is <code>0</code>; a <code>double</code> is truncated toward zero; a <code>string</code> must be a whole int such as <code>\"-42\"</code> (an optional sign, then digits, with no spaces); a <code>char</code> must be a digit, and is its value: <code>to_int('7')</code> is <code>7</code>.",
             "return_description": "The converted value.",
             "errors": [
                 "<code>InvalidArgumentException</code> if a string isn't an int, or is outside the int range.",
@@ -901,8 +901,8 @@ CONVERSIONS = {
             "examples": [
                 {
                     "title": "Each source type",
-                    "code": 'byte b = 200;\nprintln(to_int(b) + 1, to_int(true), to_int(-2.9), to_int("8080"));\ntry {\n    println(to_int("12a"));\n} catch (InvalidArgumentException e) {\n    println(e->getMessage());\n}',
-                    "output": '201 1 -2 8080\n"12a" is not an int',
+                    "code": 'byte b = 200;\nprintln(to_int(b) + 1, to_int(true), to_int(-2.9), to_int("8080"), to_int(\'7\'));\ntry {\n    println(to_int("12a"));\n} catch (InvalidArgumentException e) {\n    println(e->getMessage());\n}',
+                    "output": '201 1 -2 8080 7\n"12a" is not an int',
                 }
             ],
             "see_also": ["to_double", "to_byte", "to_string"],

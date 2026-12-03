@@ -10074,7 +10074,9 @@ impl Emitter {
                 self.emit_fast_path(&register, "i64", &condition, &format!("fptosi double {operand} to i64"), &format!("call i64 @qiq_double_to_int(double {operand})"), body);
                 result(ValueType::Int, register)
             }
-            ("to_int", ValueType::String) => result(
+            // A char is stored as its one-character string, and reads as one:
+            // to_int('7') is 7, as to_int("7") is.
+            ("to_int", ValueType::String | ValueType::Char) => result(
                 ValueType::Int,
                 instruction(self, format!("call i64 @qiq_string_to_int(ptr {operand})"), true, body),
             ),
