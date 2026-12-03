@@ -1,0 +1,59 @@
+// if, else, while, and foreach take a single statement without braces.
+class Node {
+    function __construct(public int value, public Node next = null) {}
+}
+class Leaf extends Node {}
+
+function sum(Node node): int {
+    if (node == null) return 0;
+    return node->value + sum(node->next);
+}
+println(sum(new Node(1, new Node(2, new Node(3)))));
+
+int[] xs = [3, -1, 4, -1, 5];
+int total = 0;
+foreach (xs as x)
+    if (x > 0) total += x;
+println(total);
+
+int n = 0;
+while (n < 5) n++;
+println(n);
+
+do { n--; } while (n > 2);
+println(n);
+
+// The else belongs to the nearest if.
+foreach ([1, 2, 3] as i)
+    if (i > 1)
+        if (i > 2) println(i, "big");
+        else println(i, "middle");
+    else println(i, "small");
+
+// else if chains, and braces mixed with single statements.
+function grade(int score): string {
+    if (score >= 90) return "A";
+    else if (score >= 80) { return "B"; }
+    else return "C";
+}
+println(grade(95), grade(85), grade(10));
+
+// A binding in the condition works without braces.
+Node node = new Leaf(7);
+if (node instanceof Leaf leaf) println("leaf", leaf->value);
+
+// Nested loops, break and continue.
+foreach ([1, 2, 3, 4] as i) {
+    if (i == 2) continue;
+    if (i == 4) break;
+    println(i);
+}
+int[] counts = [0];
+int k = 0;
+while (k < 3) k++;
+counts[0] = k;
+println(counts);
+// A variable declared outside, assigned in a braceless body.
+string label = "none";
+if (total > 10) label = "many";
+println(label);

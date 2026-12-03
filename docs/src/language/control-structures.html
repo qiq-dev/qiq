@@ -2,7 +2,7 @@
 <h1>Control structures</h1>
 
 <h2>if / else</h2>
-<p>The condition must be a <code>bool</code>. Braces are required.</p>
+<p>The condition must be a <code>bool</code>. The body is a block in braces, or a single statement without them (see <a href="#bodies-without-braces">Bodies without braces</a>).</p>
 
 ```qiq
 int age = 30;
@@ -35,6 +35,33 @@ A B C
 ```
 
 <p>PHP's one-word <code>elseif</code> isn't supported; write <code>else if</code>. To compare one value against several constants, <a href="#switch">switch</a> is clearer.</p>
+
+<h3 id="bodies-without-braces">Bodies without braces</h3>
+<p>The body of an <code>if</code>, an <code>else</code>, a <code>while</code>, or a <code>foreach</code> can be a single statement without braces. It's the same as that statement in braces, so a variable it declares stays inside it.</p>
+
+```qiq
+function first_negative(int[] numbers): int {
+    foreach (numbers as n)
+        if (n < 0) return n;
+    return 0;
+}
+int[] numbers = [3, -1, 4, -5];
+int total = 0;
+foreach (numbers as n)
+    if (n > 0) total += n;
+    else total -= n;
+println(first_negative(numbers), total);
+```
+```output
+-1 13
+```
+
+<ul>
+<li>An <code>else</code> belongs to the nearest <code>if</code> without one, as in C and PHP; braces make another pairing clear.</li>
+<li>A declaration such as <code>int y = 1;</code> can't be the whole body, because nothing could use the variable. An empty body is written <code>{}</code>: <code>if (done);</code> is an error rather than an <code>if</code> that does nothing.</li>
+<li><code>do</code> always takes braces, <code>do { ... } while (condition);</code>, because <code>do</code> isn't a reserved word. So are the bodies of <code>switch</code>, <code>try</code>, <code>catch</code>, <code>finally</code>, and functions.</li>
+<li><code>qiq fmt</code> indents a body on the line after its header, and puts each <code>else</code> under its <code>if</code>.</li>
+</ul>
 
 <h2>while</h2>
 <p><code>while</code> repeats its body while the condition is true, testing it before each iteration.</p>

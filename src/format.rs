@@ -7,8 +7,10 @@
 //!
 //! - Indentation: four spaces for each bracket still open at the start of a
 //!   line (counted once per line that opened them), one more for a line
-//!   that continues the statement above, and one more for the statements
-//!   under a `case` or `default` in a switch.
+//!   that continues the statement above, one more for the statements
+//!   under a `case` or `default` in a switch, and one more for each body
+//!   without braces (`if (done)` with `return;` on the next line) that the
+//!   line is in, an `else` going under its `if` (see `braceless_bodies`).
 //! - Spacing on a line: one space around binary operators and after commas,
 //!   none inside brackets or around `->` and `::`, and so on (see `space`).
 //! - Blank lines: at most one in a row, none at the start or end of a block
@@ -520,6 +522,7 @@ struct Layout {
 }
 
 fn lay_out(lines: &[Vec<Token>]) -> Result<Layout, String> {
+    let (bodies, after_header) = braceless_bodies(lines);
     let mut out = String::new();
     let mut stack: Vec<Opener> = Vec::new();
     // The last token that isn't a comment, of the code so far.
@@ -534,7 +537,7 @@ fn lay_out(lines: &[Vec<Token>]) -> Result<Layout, String> {
     // First pass: each line's text after its indentation, and its indent
     // (None for a comment-only line, which takes the next line's).
     let mut comment_bases: Vec<usize> = Vec::new();
-    for line in lines {
+    for (index, line) in lines.iter().enumerate() {
         comments_only.push(line.iter().all(Token::is_comment));
         if line.is_empty() {
             line_indents.push(None);
@@ -549,7 +552,7 @@ fn lay_out(lines: &[Vec<Token>]) -> Result<Layout, String> {
         let in_switch = innermost.is_some_and(|opener| opener.switch);
         let starts_case = first.is_word("case") || first.is_word("default");
         let closes = first.kind == Kind::Punct && matches!(first.text.as_str(), ")" | "]" | "}");
-        let body = if in_switch && !starts_case { base + 4 } else { base };
+        let body = if in_switch && !starts_case { base + 4 } else { base } + 4 * bodies[index];
         let indent = if closes {
             innermost.map_or(0, |opener| opener.indent)
         } else if first.is_comment() && line.iter().all(Token::is_comment) {
@@ -568,6 +571,7 @@ fn lay_out(lines: &[Vec<Token>]) -> Result<Layout, String> {
                     && !(last.is(",") && !comma_continues)
             }) && !first.is("{")
                 && !starts_case
+                && !after_header[index]
                 && innermost.map_or(true, |opener| opener.closer == "}");
             body + if continues { 4 } else { 0 }
         };
@@ -620,6 +624,101 @@ fn lay_out(lines: &[Vec<Token>]) -> Result<Layout, String> {
         return Err("a bracket isn't closed".to_string());
     }
     Ok(Layout { out, indents: line_indents, offsets, comments_only })
+}
+
+/// For each line, how many bodies without braces it's in, counting those
+/// started on an earlier line than their `if`, `else`, `while`, or
+/// `foreach` (and at the same brace depth: a block's own indentation counts
+/// the ones outside it); and whether it starts such a body, so it isn't also
+/// indented as continuing the line before. A body ends with its statement:
+/// at a `;`, or at the `}` of a block. When an `if`'s body ends, the `else`
+/// that may follow belongs to it, so it goes back to the `if`'s indentation.
+fn braceless_bodies(lines: &[Vec<Token>]) -> (Vec<usize>, Vec<bool>) {
+    struct Pending {
+        /// The brace depth of the header.
+        depth: usize,
+        is_if: bool,
+        /// The body starts on a later line: it's indented under the header.
+        counted: bool,
+        /// The body is a block: it ends at the `}` that ends the block.
+        block: bool,
+    }
+    let code: Vec<(usize, &Token)> = lines
+        .iter()
+        .enumerate()
+        .flat_map(|(index, line)| line.iter().filter(|token| !token.is_comment()).map(move |token| (index, token)))
+        .collect();
+    let mut bodies = vec![0; lines.len()];
+    let mut after_header = vec![false; lines.len()];
+    let mut pending: Vec<Pending> = Vec::new();
+    let mut depth = 0;
+    let mut parens = 0;
+    // An `if`, `while`, or `foreach` whose condition is still open, and the
+    // paren depth outside it.
+    let mut header: Option<(bool, usize)> = None;
+    let mut counted_line = 0;
+    // The statement ending at `depth` ends the bodies it was; an if's ends
+    // its statement unless an else follows.
+    let finish = |pending: &mut Vec<Pending>, depth: usize, next: Option<&(usize, &Token)>| {
+        while let Some(last) = pending.last() {
+            if last.depth != depth {
+                break;
+            }
+            let is_if = last.is_if;
+            pending.pop();
+            if is_if && next.is_some_and(|(_, token)| token.is_word("else")) {
+                break;
+            }
+        }
+    };
+    for (at, &(line, token)) in code.iter().enumerate() {
+        while counted_line <= line {
+            bodies[counted_line] = pending.iter().filter(|body| body.depth == depth && body.counted).count();
+            counted_line += 1;
+        }
+        let next = code.get(at + 1);
+        let mut header_ends = None;
+        if token.kind == Kind::Word && matches!(token.text.as_str(), "if" | "while" | "foreach") && next.is_some_and(|(_, token)| token.is("(")) {
+            header = Some((token.text == "if", parens));
+        } else if token.is_word("else") {
+            header_ends = Some(false);
+        } else if token.is("(") || token.is("[") {
+            parens += 1;
+        } else if token.is(")") || token.is("]") {
+            parens = parens.saturating_sub(1);
+            if let Some((is_if, outside)) = header {
+                if token.is(")") && parens == outside {
+                    header = None;
+                    // `} while (...);` ends a do-while; it has no body.
+                    if !next.is_some_and(|(_, token)| token.is(";")) {
+                        header_ends = Some(is_if);
+                    }
+                }
+            }
+        } else if token.is("{") {
+            depth += 1;
+        } else if token.is("}") {
+            depth = depth.saturating_sub(1);
+            pending.retain(|body| body.depth <= depth);
+            if pending.last().is_some_and(|body| body.depth == depth && body.block) {
+                finish(&mut pending, depth, next);
+            }
+        } else if token.is(";") && header.is_none() {
+            finish(&mut pending, depth, next);
+        }
+        if let Some(is_if) = header_ends {
+            let (next_line, starts_block) = next.map_or((line, false), |(next_line, token)| (*next_line, token.is("{")));
+            pending.push(Pending { depth, is_if, counted: next_line > line && !starts_block, block: starts_block });
+            if next_line > line {
+                after_header[next_line] = true;
+            }
+        }
+    }
+    while counted_line < lines.len() {
+        bodies[counted_line] = pending.iter().filter(|body| body.depth == depth && body.counted).count();
+        counted_line += 1;
+    }
+    (bodies, after_header)
 }
 
 /// A line's tokens, spaced, without its indentation, and where each starts
@@ -828,6 +927,22 @@ mod tests {
             "switch (x) {\n    case 1:\n        a();\n        b();\n    default:\n        c();\n}\n",
         );
         check("m = {\n\"a\" => 1,\n\"b\" => 2\n};\n", "m = {\n    \"a\" => 1,\n    \"b\" => 2\n};\n");
+    }
+
+    #[test]
+    fn indents_bodies_without_braces() {
+        // A body on the next line goes under its header, an else under its if.
+        check("if (x)\nreturn;\nb();\n", "if (x)\n    return;\nb();\n");
+        check(
+            "foreach (xs as x)\nif (x > 0)\nif (x > 9) a();\nelse b();\nelse\nc();\nd();\n",
+            "foreach (xs as x)\n    if (x > 0)\n        if (x > 9) a();\n        else b();\n    else\n        c();\nd();\n",
+        );
+        // On the header's line, or as a block, it changes nothing.
+        check("while (x) x--;\nif (x) {\na();\n} else if (y)\nb();\nelse {\nc();\n}\n", "while (x) x--;\nif (x) {\n    a();\n} else if (y)\n    b();\nelse {\n    c();\n}\n");
+        check("foreach (xs as x)\nif (x) {\na();\n}\nb();\n", "foreach (xs as x)\n    if (x) {\n        a();\n    }\nb();\n");
+        // A do-while's while has no body; a body's statement can continue.
+        check("do {\nx--;\n} while (x > 0);\ny();\n", "do {\n    x--;\n} while (x > 0);\ny();\n");
+        check("if (x)\ntotal = a\n+ b;\nc();\n", "if (x)\n    total = a\n        + b;\nc();\n");
     }
 
     #[test]

@@ -3385,14 +3385,14 @@ impl Parser {
         self.expect(TokenKind::LeftParen, "expected '(' after 'if'")?;
         let condition = self.parse_expression()?;
         self.expect(TokenKind::RightParen, "expected ')' after condition")?;
-        let then_body = self.parse_statement_block("expected '{' before if body")?;
+        let then_body = self.parse_body("if")?;
         let else_body = if matches!(self.current().kind, TokenKind::Else) {
             self.advance();
             // `else if (...) { ... }` chains: the if is the else branch.
             if matches!(self.current().kind, TokenKind::If) {
                 self.parse_statement()?
             } else {
-                self.parse_statement_block("expected '{' before else body")?
+                self.parse_body("else")?
             }
         } else {
             Vec::new()
@@ -3741,6 +3741,7 @@ impl Parser {
 
     fn parse_do_while(&mut self) -> Result<StatementKind, String> {
         self.advance(); // do
+        // Always a block: `do` isn't reserved, and only `do {` starts a loop.
         let body = self.parse_statement_block("expected '{' after 'do'")?;
         if !matches!(self.current().kind, TokenKind::While) {
             return Err(self.error("expected 'while (condition);' after the do block"));
@@ -3758,7 +3759,7 @@ impl Parser {
         self.expect(TokenKind::LeftParen, "expected '(' after 'while'")?;
         let condition = self.parse_expression()?;
         self.expect(TokenKind::RightParen, "expected ')' after while condition")?;
-        let body = self.parse_statement_block("expected '{' before while body")?;
+        let body = self.parse_body("while")?;
         Ok(StatementKind::While { condition, body })
     }
 
@@ -3781,7 +3782,7 @@ impl Parser {
             (None, first)
         };
         self.expect(TokenKind::RightParen, "expected ')' after foreach bindings")?;
-        let mut body = self.parse_statement_block("expected '{' before foreach body")?;
+        let mut body = self.parse_body("foreach")?;
         if let Some((targets, hidden, line, column)) = pattern {
             let mut kinds = Vec::new();
             let last = self.destructure(targets, Expr::Variable(hidden), &mut kinds);
@@ -3809,6 +3810,36 @@ impl Parser {
         self.next_hidden += 1;
         let hidden = format!("#each{}", self.next_hidden);
         Ok((hidden.clone(), Some((targets, hidden, line, column))))
+    }
+
+    /// The body of an if, else, while, or foreach: a block, or a single
+    /// statement without braces (`if (done) return;`), which is the same as
+    /// that statement in braces. A declaration can't be the whole body: the
+    /// variable would be out of scope as soon as it was declared.
+    fn parse_body(&mut self, keyword: &str) -> Result<Vec<Statement>, String> {
+        if matches!(self.current().kind, TokenKind::LeftBrace) {
+            return self.parse_statement_block("");
+        }
+        if matches!(self.current().kind, TokenKind::Semicolon) {
+            return Err(self.error(&format!("expected a statement or '{{' after '{keyword}', found ';'; an empty body is written {{}}")));
+        }
+        if matches!(self.current().kind, TokenKind::End | TokenKind::Else | TokenKind::RightBrace) {
+            return Err(self.error(&format!("expected a statement or '{{' after '{keyword}'")));
+        }
+        let (line, column) = (self.current().line, self.current().column);
+        let statements = self.parse_statement()?;
+        if let Some(Statement {
+            kind: StatementKind::Declare(_, name, _) | StatementKind::DeclareArray(_, name, _) | StatementKind::DeclareMap(_, name, _),
+            ..
+        }) = statements.last()
+        {
+            if !name.starts_with('#') {
+                return Err(format!(
+                    "{line}:{column}: declaring '{name}' as the whole body of '{keyword}' makes a variable nothing can use; put it in braces with the code that uses it, or declare it before the '{keyword}'"
+                ));
+            }
+        }
+        Ok(statements)
     }
 
     fn parse_statement_block(&mut self, message: &str) -> Result<Vec<Statement>, String> {
@@ -19395,13 +19426,38 @@ mod tests {
     }
 
     #[test]
+    fn bodies_without_braces() {
+        // A single statement is the same as that statement in braces.
+        assert!(compile_source("function f(int n): int { if (n > 0) return 1; else if (n < 0) return -1; else return 0; }").is_ok());
+        assert!(compile_source("int[] xs = [1]; int t = 0; foreach (xs as x) if (x > 0) t += x; while (t > 0) t--;").is_ok());
+        // Its variables stay inside it, as a block's do.
+        assert!(compile_source("int n = 1; if (n > 0) y = 2; println(y);").unwrap_err().contains("variable 'y' is not declared"));
+        for (source, message) in [
+            ("int n = 1; if (n > 0) int y = 2;", "1:23: declaring 'y' as the whole body of 'if' makes a variable nothing can use"),
+            ("int n = 1; while (n > 0) int[] ys = [];", "1:26: declaring 'ys' as the whole body of 'while'"),
+            ("int n = 1; if (n > 0) {} else map[string, int] m = {};", "declaring 'm' as the whole body of 'else'"),
+            ("int n = 1; if (n > 0) ;", "1:23: expected a statement or '{' after 'if', found ';'; an empty body is written {}"),
+            ("foreach ([1] as i) ;", "expected a statement or '{' after 'foreach', found ';'"),
+            ("int n = 1; if (n > 0) else println(1);", "1:23: expected a statement or '{' after 'if'"),
+            ("int n = 1; if (n > 0)", "expected a statement or '{' after 'if'"),
+            // `do` isn't reserved, so only `do {` starts a loop.
+            ("int n = 1; do n--; while (n > 0);", "type 'do' is not declared"),
+        ] {
+            let error = compile_source(source).unwrap_err();
+            assert!(error.contains(message), "{source}: expected '{message}', got '{error}'");
+        }
+        // Hidden variables a statement needs aren't declarations of its own.
+        assert!(compile_source("int[] a = [1]; function next(): int { return 0; } if (true) a[next()] += 1;").is_ok());
+    }
+
+    #[test]
     fn else_if_chains() {
         let source = "function grade(int n): string { if (n >= 90) { return \"A\"; } else if (n >= 80) { return \"B\"; } else if (n >= 70) { return \"C\"; } else { return \"F\"; } }";
         // Every path returns, so the function needs no final return.
         let ir = compile_source(source).unwrap();
         assert_eq!(ir.matches("icmp sge i64 %v").count(), 3, "{ir}");
         assert!(compile_source("int n = 1; if (n == 1) { print(1); } else if (n == 2) { print(2); }").is_ok());
-        assert!(compile_source("int n = 1; if (n == 1) { print(1); } else print(2);").unwrap_err().contains("expected '{' before else body"));
+        assert!(compile_source("int n = 1; if (n == 1) { print(1); } else print(2);").is_ok());
     }
 
     #[test]
