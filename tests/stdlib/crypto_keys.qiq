@@ -1,0 +1,124 @@
+// Random bytes, hash_equals, encryption, and signatures with std/crypto.
+// The fixtures were made with Python's cryptography package (OpenSSL): the
+// P-256 key of RFC 6979's test vector (A.2.5), an RSA key, signatures by
+// both, and data sealed with AES-256-GCM in encrypt's format, so these
+// check that qiq reads and writes what other implementations do.
+import random_bytes, hash_equals, encrypt, decrypt, encrypt_text, decrypt_text, PrivateKey, PublicKey, bin2hex,
+    hash_bytes, base64_decode_bytes from "std/crypto";
+
+string RFC6979_KEY = "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgya+p2EW6dRZrXCFX\nZ7HWk05Qw9s26JsSe4piKxIPZyGhRANCAARg/tS6JVqdMclh63TGNW1owEm4kjth\n+mzmaWIuYPKftnkD/hAIuLyZpBrp6VYovGTy8bIMLX6fUXejwpTURiKZ\n-----END PRIVATE KEY-----\n";
+string RSA_KEY = "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQCPZo2xHcaK1/V3\nMfCK+gvukypwSC8lH9uBkyDwkVXJktRlzPLfFYPO2Epnam8LwI9+9q9WFAhutF7i\nbvXI59AdHfhw4PGD4HuCDM/1tS4WL6yy6fqJSz+dl3Jnp8TQfqsmqayhmcWXFbux\nnB6cND9alCI1UmM5/leWnTpyTQWSpuOXVFXxQ3iiHdTneicKgDUpX1QXETfl+zd8\n2MIY32C1filRXknFsIPb1NDGFUDYlW5XbvEuxvYpMpbFZaUDeZ0QmK1xVlHLkJgU\n9vy6kOqDfNUa7TWL2LarGgSz78vrnNHWJefT9qfW1a5nn+2tzXbtznz6ki6H4+LU\nMADoSX4jAgMBAAECggEACBTqCGDatyl7ooeUfGiiMoRlwGU5DvkQKGnP0e8G7DDT\nupcF2w+92XL0Iobrkjh8fdXOROYlIYQV0uIZBQUXhAST41yyD9Ifc9FgCQN4gPSX\n4Y9xOLqeb7XA01mvrGZvI+MtIQBnE+A8L0LSsM/7ABJYKTQm9nZAnnLm/9kaZsze\nbSjbvEgv9zv/QwsK/pHUPt0pxdcZXDe2ozCdBB/g+nCGeC9qn+xK8Lv00AHEQH1U\n1aXg8i6tpLUVOpoScOCXTrh3TzbSidAyfmzSerJNs2zLD+QBPGchvwQWyS99+ZjS\nrlIV5Hm7Xhz13JhLLGt9okHoI/nQUVR7UlAKTsMXWQKBgQDErIV+TGyfWlg1E6bQ\nfJrRGnei87CKuGhaTYTcgrsYEetjlQ7PCi89P+HsagLMESIg+hvfhOtI32T57Km/\nLIXCwhpxtxAXwtR8CvAKxEgny69+jal2tgNNohw8T7D2LA/NY7zWSFva/jCBrnWz\nZ8axSEc6V9p7phEbauP3NLmvaQKBgQC6qC4v1RXEE544p8Hef/oO7lXRTFlraiV3\nek4GmL+IfKetC9pJq+GO5gyjR3szpMoFu60zjWW4xGYIKWz7/O7HvozJWiGCUOfk\njBoU5LqcaGglHtAgQhtD8Yp/bDtJ+f51y4adaR0med/ZIWXZ4cG8EIHKs352VDwn\n3yt88c9bqwKBgQCsf4iiatOGvM3K186i4/dB2c3+zXAVa4KTWZRjeAIzLVxgvlb7\nvroKJaK5IY4MgCaH9/ZEiKd5Bf7hufJ0K8+yL17USDTEMmz90vYQ63FB/kORYxy0\ncxXYnIvZVigm8iR2B7mT1GlEXVgcFfFEBoxd58AZav7FHrW4b3s80jDeqQKBgF3Z\n4h86zM7h7lQeRWRShLCtNYkfEnbn0B7a6BB5DRTbWJOxufgA7FClawVOE6xL1yg6\nzUN2fQcB+StxaNLqwkS8kp1LLD4R4AcSSqrmts2d0X+Ylp0hoAPxlumqycTQZhlk\nVDMhfv6xmNPb7xI2aOregeQhjByDDhweIgeYreIxAoGAMm+Ut5XK0DBJGQbjjy1H\nsohAQv0OMQYwqV9hkhmyx9UPQWxbA5qKT2IghlUUqZ7RkPQqhseoi2TeSAqRNc39\nYF8ORE+Hg/aD+PAXJXRfYf/5h10KJnlU49VKee2iB6hZjRsxwR864Vhr8eNhzWuh\nodG6fj+offyPZ9OLrU6r03k=\n-----END PRIVATE KEY-----\n";
+string RSA_PUBLIC = "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAj2aNsR3Gitf1dzHwivoL\n7pMqcEgvJR/bgZMg8JFVyZLUZczy3xWDzthKZ2pvC8CPfvavVhQIbrRe4m71yOfQ\nHR34cODxg+B7ggzP9bUuFi+ssun6iUs/nZdyZ6fE0H6rJqmsoZnFlxW7sZwenDQ/\nWpQiNVJjOf5Xlp06ck0Fkqbjl1RV8UN4oh3U53onCoA1KV9UFxE35fs3fNjCGN9g\ntX4pUV5JxbCD29TQxhVA2JVuV27xLsb2KTKWxWWlA3mdEJitcVZRy5CYFPb8upDq\ng3zVGu01i9i2qxoEs+/L65zR1iXn0/an1tWuZ5/trc127c58+pIuh+Pi1DAA6El+\nIwIDAQAB\n-----END PUBLIC KEY-----\n";
+string PYTHON_EC_SIGNATURE = "TVSK0A8e+mg4KA4fOBGf1lyof07VNY8Ll5Y/XLA3qDYBdiVmU+MxoZ+qrJrYmZlaqK+S/xJ425LzzG0RD2fCKg==";
+string PYTHON_RSA_SIGNATURE = "afAkZzJ2wQtQmrtNVJJyFNETEdnqfebT/8xMqNraibRLLn8DOYh4lpar1VbDSKU3UFvv577QaETWQTqKg2qBYhldX3hXA8bIVYDr9Mmx8My53aXYWlJv0zSLqjfBuKVuU0qvwiivXTSOHwDo3wmNOJBkU9Q5KZTa75Fu5LaLYbJkCoeaFLWMXKr+gM9Yd7qPFFzvOknKtupfb5RkKPUte2DDGy5h+C7hVr+D82vUhzqRvH9bGwgZCpLMo9YxdlpRnVkqEphT80W5HaWR4bAOp2Kc4oOLotSKhXOCD7Z6IC2qWSsrBnOCGxYWGq2LdUzU9qE7o1ChQ/SZ4wU32oWBuQ==";
+string PYTHON_SEALED = "AWRlZmdoaWprbG1ubzt+vwocjXb8R0Ivka4NBZOfDK3SqspHK7vvKFE0XBQA";
+
+// random_bytes: lengths, and two calls differ.
+println(len(random_bytes(32)), len(random_bytes(1)), len(random_bytes(0)), random_bytes(16) == random_bytes(16));
+try { random_bytes(-1); } catch (InvalidArgumentException e) { println(e->getMessage()); }
+
+// hash_equals: equal, different, a prefix, longer, and empty.
+println(hash_equals("secret", "secret"), hash_equals("secret", "secreT"), hash_equals("secret", "secr"),
+    hash_equals("secret", "secrets"), hash_equals("", ""), hash_equals("", "x"), hash_equals("héllo", "héllo"));
+
+// encrypt and decrypt: a round trip, 29 bytes longer, a different result
+// each time, and empty data.
+byte[] key = [];
+foreach (range(32) as i) {
+    key[] = to_byte(i);
+}
+byte[] data = string_to_bytes("attack at dawn");
+byte[] sealed = encrypt(key, data);
+println(len(sealed) - len(data), decrypt(key, sealed) == data, encrypt(key, data) == sealed,
+    len(decrypt(key, encrypt(key, []))));
+// Data sealed by Python with the same key.
+println(bytes_to_string(decrypt(key, base64_decode_bytes(PYTHON_SEALED))));
+// Every byte changed in turn is detected, and so are a wrong key and data
+// too short or of another version.
+int detected = 0;
+foreach (range(len(sealed)) as i) {
+    byte[] changed = sealed[:];
+    changed[i] = to_byte((to_int(changed[i]) + 1) % 256);
+    try {
+        decrypt(key, changed);
+    } catch (CryptoException e) {
+        detected++;
+    }
+}
+println("changes detected:", detected, "of", len(sealed));
+foreach ([random_bytes(32)] as wrong) {
+    try { decrypt(wrong, sealed); } catch (CryptoException e) { println(e->getMessage()); }
+}
+try { decrypt(key, sealed[:28]); } catch (CryptoException e) { println(e->getMessage()); }
+try { encrypt(random_bytes(16), data); } catch (InvalidArgumentException e) { println(e->getMessage()); }
+try { decrypt([], sealed); } catch (InvalidArgumentException e) { println(e->getMessage()); }
+
+// encrypt_text: URL-safe base64 without padding, for any text.
+foreach (["", "a", "héllo, 世界 😀", str_repeat("long text ", 100)] as text) {
+    string token = encrypt_text(key, text);
+    println(len(token), str_contains(token, "+") || str_contains(token, "/") || str_contains(token, "="),
+        decrypt_text(key, token) == text);
+}
+try { decrypt_text(key, encrypt_text(random_bytes(32), "x")); } catch (CryptoException e) { println(e->getMessage()); }
+try { decrypt_text(key, "not base64!"); } catch (InvalidArgumentException e) { println(e->getMessage()); }
+
+// ECDSA P-256: RFC 6979 A.2.5's signature of "sample", which is the same
+// every time.
+PrivateKey rfc = PrivateKey::fromPem(RFC6979_KEY);
+byte[] sample = string_to_bytes("sample");
+println(rfc->type(), bin2hex(rfc->sign(sample)), rfc->sign(sample) == rfc->sign(sample));
+PublicKey rfcPublic = rfc->publicKey();
+println(rfcPublic->type(), rfcPublic->verify(sample, rfc->sign(sample)),
+    rfcPublic->verify(string_to_bytes("Sample"), rfc->sign(sample)));
+print(rfc->toPem());
+print(rfcPublic->toPem());
+// Python's signature verifies; a changed one, or one of the wrong length,
+// doesn't.
+byte[] python = base64_decode_bytes(PYTHON_EC_SIGNATURE);
+byte[] signedByPython = string_to_bytes("signed by python");
+byte[] flipped = python[:];
+flipped[10] = to_byte((to_int(flipped[10]) + 1) % 256);
+println(rfcPublic->verify(signedByPython, python), rfcPublic->verify(signedByPython, flipped),
+    rfcPublic->verify(signedByPython, python[:63]), rfcPublic->verify(signedByPython, []),
+    rfcPublic->verify(signedByPython, new byte[64]));
+// Keys survive PEM, and a new key's signatures only verify with its own
+// public key.
+PrivateKey fresh = PrivateKey::generate();
+PrivateKey reloaded = PrivateKey::fromPem(fresh->toPem());
+println(fresh->type(), len(fresh->sign(sample)), reloaded->sign(sample) == fresh->sign(sample),
+    PublicKey::fromPem(fresh->publicKey()->toPem())->verify(sample, fresh->sign(sample)),
+    rfcPublic->verify(sample, fresh->sign(sample)),
+    str_starts_with(fresh->toPem(), "-----BEGIN EC PRIVATE KEY-----\n"));
+
+// RSA: PKCS#1 v1.5 with SHA-256 (RS256), which is the same every time, so
+// its digest is the one Python's signature of the same data has.
+PrivateKey rsa = PrivateKey::fromPem(RSA_KEY);
+PublicKey rsaPublic = PublicKey::fromPem(RSA_PUBLIC);
+byte[] signedByQiq = string_to_bytes("signed by qiq");
+byte[] rsaSignature = rsa->sign(signedByQiq);
+println(rsa->type(), rsaPublic->type(), len(rsaSignature), bin2hex(hash_bytes("sha256", rsaSignature)));
+println(rsaPublic->verify(signedByQiq, rsaSignature),
+    rsaPublic->verify(signedByPython, base64_decode_bytes(PYTHON_RSA_SIGNATURE)),
+    rsaPublic->verify(signedByPython, rsaSignature), rsaPublic->verify(signedByQiq, rsaSignature[:255]),
+    rsa->publicKey()->toPem() == rsaPublic->toPem(), rfcPublic->verify(signedByQiq, rsaSignature));
+
+// What isn't a supported key.
+string[] bad = [
+    "",
+    "not a key",
+    RSA_PUBLIC,
+    // P-384, RSA with 1024 bits, Ed25519, and a key encrypted with a password
+    "-----BEGIN PRIVATE KEY-----\nMIG2AgEAMBAGByqGSM49AgEGBSuBBAAiBIGeMIGbAgEBBDAx9UZWlY+HRG7AhU74\n9QGTbCTtXHE/GwWiFH5uhagolFGIMelFl9Bnbi2AFspn80WhZANiAAQPHYFBaVkR\nQOJvWwOboy8MiVU8G74i2gQadbmrTtZEJE3bzIq2taYolTZFgZB1u/AlO/eQhFKf\nbXqY1ODRSyf5MptYwbpeYdKQ6kR+y69VzD5yQqnTXcqVh/6GjWe6aDs=\n-----END PRIVATE KEY-----\n",
+    "-----BEGIN PRIVATE KEY-----\nMIICdgIBADANBgkqhkiG9w0BAQEFAASCAmAwggJcAgEAAoGBAO2Bzngy3sexVUIM\nzLVQk6wEPB2CfrNawWavXEYvYyaz2M/gbhIRc7PgasMptQTYi2q1PwYbPG/w+me7\nI5//htdKol3LcPMO7NViJjWN/ZlisW1lW3J5s2ryJ6296ul2QpUUSNKmdLdip2PZ\nNsP4cBHNqBfchVIaT+9eMYU3xrRzAgMBAAECgYA4xwZHv8l4LZF3J74sPiX/Qkfo\nuhB16eVAGf3SHXPzhZz4HOvTT+67+pMrMqY+kVHK4ac+W3Z4QEBsWdVrY1elXBmw\nkQ0T6vwsyWooREIaZV2L4Kba0te9k+iC5QJJeO50rn3OeC8UrBArmrpHu1JrI/e4\ncnzkZPEjtd0SaNheSQJBAPx+NmuSnkjjIStRtmTJEZYiMksurAgD5utSvCOqpB5t\no7xZ9kWaZOFNy7vVODOCqeR9bVQ1XoJyL69ghoJLDaUCQQDwzk74gcgNQ0YWuQSW\nVaQgBorKIRWRU74z/ox/e6jAp5KaxbeY0y8cPXp1jdHwpqVTrG6otYordRijYcN6\nPM43AkBMFC+LnEMLTTy6U8W0eo1NAoLK+oYlaB+VOnmr+Ye4D2stnqHA+TN6W7mO\noEFt6+oLCev+WpJelc9edaQx8DFtAkBmfgkSsHprWrTcOwd+zRi8IMy113sMje4o\nxzEZmZJr3WcCxSCtxUUJ6gjTO/edS/CWOpAm8o3KjV5dO+Eth+/lAkEA4XsUinIA\n3zDku4LnwNUILwjmW3kWftT4LcORu9tv49EV997p3ZDDO3aWZnDHXE3fS14c3NC3\nzaHlzG9zQY2qbQ==\n-----END PRIVATE KEY-----\n",
+    "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIOOU6yJMrL4/VBVpef+m0eygI5lkDKwC/iwkCaNDk9QC\n-----END PRIVATE KEY-----\n",
+    "-----BEGIN ENCRYPTED PRIVATE KEY-----\nMIHsMFcGCSqGSIb3DQEFDTBKMCkGCSqGSIb3DQEFDDAcBAgSoYcmWpWU5AICCAAw\nDAYIKoZIhvcNAgkFADAdBglghkgBZQMEASoEEKHLhwIFHyJ5xzL592EenvAEgZBG\n0Y2yay1gZqTbjLZ4iRRrDsnBT02mbYupA/KVRpZBpu3LFRPP+bN8P4r0hAsfB1P5\nip1pJvsaJz13QbYgGfhTjgYFrmD4fmrdhP6LBHmJG7+YEKWdgWssuz8D07+5Y6PR\nll+oCitGIezQAK2eIkAaVjAaRZ+uvGRmaVtuKKBIfPpva82j0sme8DtZYDR2XqU=\n-----END ENCRYPTED PRIVATE KEY-----\n"
+];
+foreach (bad as pem) {
+    try {
+        PrivateKey::fromPem(pem);
+        println("loaded");
+    } catch (InvalidArgumentException e) {
+        println(e->getMessage());
+    }
+}
+try { PublicKey::fromPem(RSA_KEY); } catch (InvalidArgumentException e) { println(e->getMessage()); }

@@ -22,6 +22,7 @@
 // ├── JsonException
 // ├── RegexException
 // ├── CsvException
+// ├── CryptoException
 // └── HttpException
 //
 // The runtime raises some of these itself (see QiqExceptionKind in
@@ -187,3 +188,7 @@ class RegexException extends Exception {}
 // or doesn't fit what it's read into: a missing column, or a value that
 // isn't a number where one is needed. The message names the line.
 class CsvException extends Exception {}
+
+// decrypt (std/crypto) was given the wrong key, or data that was changed
+// after encrypt made it, or that encrypt didn't make.
+class CryptoException extends Exception {}

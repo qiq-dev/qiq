@@ -487,9 +487,10 @@ static void qiq_bcrypt(const char *password, const unsigned char salt[16], int c
     out[60] = '\0';
 }
 
-// `length` random bytes from the kernel, for `caller`'s errors (also used
-// by random_int and random_double in math.c).
-void qiq_random_bytes(unsigned char *out, size_t length, const char *caller) {
+// Fills `out` with `length` random bytes from the kernel; false if there's
+// no source of them. It doesn't throw, so Mbed TLS can call it (through
+// qiq_crypto_random) in the middle of an operation.
+static bool qiq_try_random_bytes(unsigned char *out, size_t length) {
     size_t done = 0;
     while (done < length) {
         ssize_t got = getrandom(out + done, length - done, 0);
@@ -498,19 +499,26 @@ void qiq_random_bytes(unsigned char *out, size_t length, const char *caller) {
         } else if (got < 0 && errno != EINTR) {
             // Kernels before 3.17 have no getrandom.
             int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
-            if (fd < 0) qiq_throwf(QIQ_RUNTIME_EXCEPTION, "%s: no source of random numbers", caller);
+            if (fd < 0) return false;
             while (done < length) {
                 ssize_t read_count = read(fd, out + done, length - done);
                 if (read_count > 0) done += (size_t)read_count;
                 else if (read_count < 0 && errno == EINTR) continue;
                 else {
                     close(fd);
-                    qiq_throwf(QIQ_RUNTIME_EXCEPTION, "%s: no source of random numbers", caller);
+                    return false;
                 }
             }
             close(fd);
         }
     }
+    return true;
+}
+
+// `length` random bytes from the kernel, for `caller`'s errors (also used
+// by random_int and random_double in math.c).
+void qiq_random_bytes(unsigned char *out, size_t length, const char *caller) {
+    if (!qiq_try_random_bytes(out, length)) qiq_throwf(QIQ_RUNTIME_EXCEPTION, "%s: no source of random numbers", caller);
 }
 
 QIQ_GUARDED(char *, qiq_stdlib_bcrypt_hash, NULL, (const char *password, int64_t cost), (password, cost)) {
@@ -551,4 +559,337 @@ QIQ_GUARDED(bool, qiq_stdlib_bcrypt_verify, false, (const char *password, const 
     for (int index = 0; index < 60; index++) difference |= (unsigned char)(computed[index] ^ hash[index]);
     memset(computed, 0, sizeof computed);
     return difference == 0;
+}
+
+// ---------------------------------------------------------------------------
+// random_bytes and hash_equals.
+
+QIQ_GUARDED(void *, qiq_stdlib_random_bytes, NULL, (int64_t length), (length)) {
+    if (length < 0) qiq_throwf(QIQ_INVALID_ARGUMENT_EXCEPTION, "random_bytes: the length must be 0 or more, found %lld", (long long)length);
+    void *bytes = qiq_array_create(length, 1, 0);
+    if (length > 0 && !qiq_try_random_bytes(QIQ_ARRAY_DATA(bytes), (size_t)length)) {
+        qiq_release(bytes);
+        qiq_throw(QIQ_RUNTIME_EXCEPTION, "random_bytes: no source of random numbers");
+    }
+    return bytes;
+}
+
+// Compares every byte of `given`, whatever the differences, so the time it
+// takes depends only on the lengths, as PHP's hash_equals does.
+QIQ_GUARDED(bool, qiq_stdlib_hash_equals, false, (const char *known, const char *given), (known, given)) {
+    qiq_require_text("hash_equals", known, "known string");
+    qiq_require_text("hash_equals", given, "given string");
+    size_t known_length = strlen(known), given_length = strlen(given);
+    unsigned char difference = known_length != given_length;
+    for (size_t index = 0; index < given_length; index++) {
+        unsigned char expected = known_length > 0 ? (unsigned char)known[index % known_length] : 0;
+        difference |= (unsigned char)given[index] ^ expected;
+    }
+    return difference == 0;
+}
+
+// ---------------------------------------------------------------------------
+// encrypt and decrypt: AES-256-GCM, which both hides the data and detects
+// any change to it. What encrypt returns is
+//
+//   version (1 byte, 1) | nonce (12 bytes) | ciphertext | tag (16 bytes)
+//
+// with the version byte authenticated too (as GCM's associated data). The
+// nonce is random, so the same data encrypts differently each time; with
+// 96-bit random nonces a key is good for about 2^32 messages.
+
+#include "mbedtls/gcm.h"
+#include "mbedtls/platform_util.h"
+
+#define QIQ_SEALED_VERSION 1
+#define QIQ_SEALED_NONCE 12
+#define QIQ_SEALED_TAG 16
+#define QIQ_SEALED_OVERHEAD (1 + QIQ_SEALED_NONCE + QIQ_SEALED_TAG)
+
+static const unsigned char *qiq_cipher_key(const char *function, void *key) {
+    if (key == NULL) qiq_throwf(QIQ_RUNTIME_EXCEPTION, "%s: the key is null (declared without a value)", function);
+    if (QIQ_ARRAY_LENGTH(key) != 32) {
+        qiq_throwf(QIQ_INVALID_ARGUMENT_EXCEPTION, "%s: the key must be 32 bytes, such as random_bytes(32), found %lld",
+                   function, (long long)QIQ_ARRAY_LENGTH(key));
+    }
+    return QIQ_ARRAY_DATA(key);
+}
+
+QIQ_GUARDED(void *, qiq_stdlib_encrypt, NULL, (void *key, void *data), (key, data)) {
+    const unsigned char *secret = qiq_cipher_key("encrypt", key);
+    if (data == NULL) qiq_throw(QIQ_RUNTIME_EXCEPTION, "encrypt: the data is null (declared without a value)");
+    size_t length = (size_t)QIQ_ARRAY_LENGTH(data);
+    void *sealed = qiq_array_create((int64_t)(length + QIQ_SEALED_OVERHEAD), 1, 0);
+    unsigned char *out = QIQ_ARRAY_DATA(sealed);
+    out[0] = QIQ_SEALED_VERSION;
+    if (!qiq_try_random_bytes(out + 1, QIQ_SEALED_NONCE)) {
+        qiq_release(sealed);
+        qiq_throw(QIQ_RUNTIME_EXCEPTION, "encrypt: no source of random numbers");
+    }
+    mbedtls_gcm_context gcm;
+    mbedtls_gcm_init(&gcm);
+    int error = mbedtls_gcm_setkey(&gcm, MBEDTLS_CIPHER_ID_AES, secret, 256);
+    if (error == 0) {
+        error = mbedtls_gcm_crypt_and_tag(&gcm, MBEDTLS_GCM_ENCRYPT, length, out + 1, QIQ_SEALED_NONCE, out, 1,
+                                          QIQ_ARRAY_DATA(data), out + 1 + QIQ_SEALED_NONCE, QIQ_SEALED_TAG,
+                                          out + 1 + QIQ_SEALED_NONCE + length);
+    }
+    mbedtls_gcm_free(&gcm);
+    if (error != 0) {
+        qiq_release(sealed);
+        qiq_throw(QIQ_RUNTIME_EXCEPTION, "encrypt: encryption failed");
+    }
+    return sealed;
+}
+
+QIQ_GUARDED(void *, qiq_stdlib_decrypt, NULL, (void *key, void *sealed), (key, sealed)) {
+    const unsigned char *secret = qiq_cipher_key("decrypt", key);
+    if (sealed == NULL) qiq_throw(QIQ_RUNTIME_EXCEPTION, "decrypt: the data is null (declared without a value)");
+    size_t length = (size_t)QIQ_ARRAY_LENGTH(sealed);
+    const unsigned char *in = QIQ_ARRAY_DATA(sealed);
+    if (length < QIQ_SEALED_OVERHEAD || in[0] != QIQ_SEALED_VERSION) {
+        qiq_throw(QIQ_CRYPTO_EXCEPTION, "decrypt: this isn't data from encrypt");
+    }
+    size_t plain = length - QIQ_SEALED_OVERHEAD;
+    void *result = qiq_array_create((int64_t)plain, 1, 0);
+    mbedtls_gcm_context gcm;
+    mbedtls_gcm_init(&gcm);
+    int error = mbedtls_gcm_setkey(&gcm, MBEDTLS_CIPHER_ID_AES, secret, 256);
+    if (error == 0) {
+        error = mbedtls_gcm_auth_decrypt(&gcm, plain, in + 1, QIQ_SEALED_NONCE, in, 1, in + 1 + QIQ_SEALED_NONCE + plain,
+                                         QIQ_SEALED_TAG, in + 1 + QIQ_SEALED_NONCE, QIQ_ARRAY_DATA(result));
+    }
+    mbedtls_gcm_free(&gcm);
+    if (error != 0) {
+        qiq_release(result);
+        if (error == MBEDTLS_ERR_GCM_AUTH_FAILED) {
+            qiq_throw(QIQ_CRYPTO_EXCEPTION, "decrypt: the key is wrong, or the data was changed");
+        }
+        qiq_throw(QIQ_RUNTIME_EXCEPTION, "decrypt: decryption failed");
+    }
+    return result;
+}
+
+// ---------------------------------------------------------------------------
+// Keys for PrivateKey and PublicKey (stdlib/crypto.qiq): ECDSA on P-256 or
+// RSA (2048 to 8192 bits), always with SHA-256, so a key's type decides the
+// algorithm: ES256 or RS256 in JWT's names. A key object holds its DER
+// encoding (a private key's, or a public key's SubjectPublicKeyInfo), which
+// each call parses again, so there's no C state to free. ECDSA signatures
+// are deterministic (RFC 6979) and written as the 64 bytes r | s, as JWT
+// and WebCrypto use them, rather than DER.
+
+#include "mbedtls/ecdsa.h"
+#include "mbedtls/pk.h"
+#include "mbedtls/psa_util.h"
+
+// Mbed TLS's random number generator: the kernel's.
+static int qiq_crypto_random(void *context, unsigned char *out, size_t length) {
+    (void)context;
+    return qiq_try_random_bytes(out, length) ? 0 : -1;
+}
+
+// NULL if `pk` is a key qiq supports, or else what's wrong with it.
+static const char *qiq_key_check(const mbedtls_pk_context *pk) {
+    switch (mbedtls_pk_get_type(pk)) {
+    case MBEDTLS_PK_ECKEY:
+    case MBEDTLS_PK_ECDSA:
+        if (mbedtls_ecp_keypair_get_group_id(mbedtls_pk_ec(*pk)) != MBEDTLS_ECP_DP_SECP256R1) {
+            return "only P-256 (prime256v1) elliptic curve keys are supported";
+        }
+        return NULL;
+    case MBEDTLS_PK_RSA: {
+        size_t bits = mbedtls_pk_get_bitlen(pk);
+        if (bits < 2048) return "RSA keys must have at least 2048 bits";
+        return NULL;
+    }
+    default:
+        return "only elliptic curve (P-256) and RSA keys are supported";
+    }
+}
+
+// Parses a key (PEM text with its NUL, or DER) into `pk`: NULL, or what's
+// wrong with it.
+static const char *qiq_key_parse(mbedtls_pk_context *pk, const unsigned char *bytes, size_t length, bool private_key) {
+    int error = private_key ? mbedtls_pk_parse_key(pk, bytes, length, NULL, 0, qiq_crypto_random, NULL)
+                            : mbedtls_pk_parse_public_key(pk, bytes, length);
+    if (error == MBEDTLS_ERR_PK_PASSWORD_REQUIRED || error == MBEDTLS_ERR_PK_PASSWORD_MISMATCH) {
+        return "the key is encrypted with a password; decrypt it first, e.g. with openssl pkey";
+    }
+    if (error == MBEDTLS_ERR_PK_UNKNOWN_PK_ALG || error == MBEDTLS_ERR_PK_FEATURE_UNAVAILABLE) {
+        return "only elliptic curve (P-256) and RSA keys are supported";
+    }
+    if (error != 0) {
+        return private_key ? "this isn't a private key in PEM (\"-----BEGIN PRIVATE KEY-----\", or EC or RSA PRIVATE KEY)"
+                           : "this isn't a public key in PEM (\"-----BEGIN PUBLIC KEY-----\")";
+    }
+    return qiq_key_check(pk);
+}
+
+// Loads a key object's DER into `pk`, throwing (with `pk` freed) if it
+// isn't one.
+static void qiq_key_open(const char *function, mbedtls_pk_context *pk, void *der, bool private_key) {
+    if (der == NULL) qiq_throwf(QIQ_RUNTIME_EXCEPTION, "%s: the key is null", function);
+    const char *failure = qiq_key_parse(pk, QIQ_ARRAY_DATA(der), (size_t)QIQ_ARRAY_LENGTH(der), private_key);
+    if (failure != NULL) {
+        mbedtls_pk_free(pk);
+        qiq_throwf(QIQ_INVALID_ARGUMENT_EXCEPTION, "%s: %s", function, failure);
+    }
+}
+
+// Room for any key's DER or PEM: an 8192-bit RSA private key is under 5 KB
+// of DER and 7 KB of PEM.
+#define QIQ_KEY_BUFFER 16384
+
+// `pk`'s private key (or its public key) as DER, a new byte[]; frees `pk`.
+static void *qiq_key_der(const char *function, mbedtls_pk_context *pk, bool private_key) {
+    unsigned char *buffer = malloc(QIQ_KEY_BUFFER);
+    if (buffer == NULL) qiq_fatal("out of memory");
+    // Both write at the end of the buffer.
+    int length = private_key ? mbedtls_pk_write_key_der(pk, buffer, QIQ_KEY_BUFFER)
+                             : mbedtls_pk_write_pubkey_der(pk, buffer, QIQ_KEY_BUFFER);
+    mbedtls_pk_free(pk);
+    void *der = NULL;
+    if (length > 0) {
+        der = qiq_array_create(length, 1, 0);
+        memcpy(QIQ_ARRAY_DATA(der), buffer + QIQ_KEY_BUFFER - length, (size_t)length);
+    }
+    mbedtls_platform_zeroize(buffer, QIQ_KEY_BUFFER);
+    free(buffer);
+    if (der == NULL) qiq_throwf(QIQ_RUNTIME_EXCEPTION, "%s: the key couldn't be written", function);
+    return der;
+}
+
+// `pk`'s private key (or its public key) as PEM, a new string; frees `pk`.
+static char *qiq_key_pem(const char *function, mbedtls_pk_context *pk, bool private_key) {
+    unsigned char *buffer = malloc(QIQ_KEY_BUFFER);
+    if (buffer == NULL) qiq_fatal("out of memory");
+    int error = private_key ? mbedtls_pk_write_key_pem(pk, buffer, QIQ_KEY_BUFFER)
+                            : mbedtls_pk_write_pubkey_pem(pk, buffer, QIQ_KEY_BUFFER);
+    mbedtls_pk_free(pk);
+    char *pem = error == 0 ? qiq_string_from((const char *)buffer, strlen((const char *)buffer)) : NULL;
+    mbedtls_platform_zeroize(buffer, QIQ_KEY_BUFFER);
+    free(buffer);
+    if (pem == NULL) qiq_throwf(QIQ_RUNTIME_EXCEPTION, "%s: the key couldn't be written", function);
+    return pem;
+}
+
+// A new P-256 private key, as DER.
+QIQ_GUARDED(void *, qiq_stdlib___key_generate, NULL, (void), ()) {
+    mbedtls_pk_context pk;
+    mbedtls_pk_init(&pk);
+    int error = mbedtls_pk_setup(&pk, mbedtls_pk_info_from_type(MBEDTLS_PK_ECKEY));
+    if (error == 0) error = mbedtls_ecp_gen_key(MBEDTLS_ECP_DP_SECP256R1, mbedtls_pk_ec(pk), qiq_crypto_random, NULL);
+    if (error != 0) {
+        mbedtls_pk_free(&pk);
+        qiq_throw(QIQ_RUNTIME_EXCEPTION, "PrivateKey::generate: the key couldn't be made");
+    }
+    return qiq_key_der("PrivateKey::generate", &pk, true);
+}
+
+static void *qiq_key_from_pem(const char *function, const char *pem, bool private_key) {
+    qiq_require_text(function, pem, "PEM text");
+    mbedtls_pk_context pk;
+    mbedtls_pk_init(&pk);
+    // PEM is parsed with its NUL, which tells Mbed TLS it's text.
+    const char *failure = qiq_key_parse(&pk, (const unsigned char *)pem, strlen(pem) + 1, private_key);
+    if (failure != NULL) {
+        mbedtls_pk_free(&pk);
+        qiq_throwf(QIQ_INVALID_ARGUMENT_EXCEPTION, "%s: %s", function, failure);
+    }
+    return qiq_key_der(function, &pk, private_key);
+}
+
+QIQ_GUARDED(void *, qiq_stdlib___key_private_from_pem, NULL, (const char *pem), (pem)) {
+    return qiq_key_from_pem("PrivateKey::fromPem", pem, true);
+}
+
+QIQ_GUARDED(void *, qiq_stdlib___key_public_from_pem, NULL, (const char *pem), (pem)) {
+    return qiq_key_from_pem("PublicKey::fromPem", pem, false);
+}
+
+QIQ_GUARDED(char *, qiq_stdlib___key_private_pem, NULL, (void *der), (der)) {
+    mbedtls_pk_context pk;
+    mbedtls_pk_init(&pk);
+    qiq_key_open("PrivateKey::toPem", &pk, der, true);
+    return qiq_key_pem("PrivateKey::toPem", &pk, true);
+}
+
+QIQ_GUARDED(char *, qiq_stdlib___key_public_pem, NULL, (void *der), (der)) {
+    mbedtls_pk_context pk;
+    mbedtls_pk_init(&pk);
+    qiq_key_open("PublicKey::toPem", &pk, der, false);
+    return qiq_key_pem("PublicKey::toPem", &pk, false);
+}
+
+// A private key's public key, as DER.
+QIQ_GUARDED(void *, qiq_stdlib___key_public, NULL, (void *der), (der)) {
+    mbedtls_pk_context pk;
+    mbedtls_pk_init(&pk);
+    qiq_key_open("PrivateKey::publicKey", &pk, der, true);
+    return qiq_key_der("PrivateKey::publicKey", &pk, false);
+}
+
+// "EC" or "RSA".
+QIQ_GUARDED(char *, qiq_stdlib___key_type, NULL, (void *der, bool private_key), (der, private_key)) {
+    mbedtls_pk_context pk;
+    mbedtls_pk_init(&pk);
+    qiq_key_open("type", &pk, der, private_key);
+    bool rsa = mbedtls_pk_get_type(&pk) == MBEDTLS_PK_RSA;
+    mbedtls_pk_free(&pk);
+    return qiq_string_from(rsa ? "RSA" : "EC", rsa ? 3 : 2);
+}
+
+static void qiq_sha256(const char *function, void *data, unsigned char digest[32]) {
+    if (data == NULL) qiq_throwf(QIQ_RUNTIME_EXCEPTION, "%s: the data is null (declared without a value)", function);
+    if (mbedtls_md(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), QIQ_ARRAY_DATA(data), (size_t)QIQ_ARRAY_LENGTH(data), digest) != 0) {
+        qiq_throwf(QIQ_RUNTIME_EXCEPTION, "%s: hashing failed", function);
+    }
+}
+
+QIQ_GUARDED(void *, qiq_stdlib___key_sign, NULL, (void *der, void *data), (der, data)) {
+    unsigned char digest[32];
+    qiq_sha256("sign", data, digest);
+    mbedtls_pk_context pk;
+    mbedtls_pk_init(&pk);
+    qiq_key_open("sign", &pk, der, true);
+    bool ec = mbedtls_pk_get_type(&pk) != MBEDTLS_PK_RSA;
+    unsigned char signature[MBEDTLS_PK_SIGNATURE_MAX_SIZE];
+    size_t length = 0;
+    int error = mbedtls_pk_sign(&pk, MBEDTLS_MD_SHA256, digest, sizeof digest, signature, sizeof signature, &length,
+                                qiq_crypto_random, NULL);
+    mbedtls_pk_free(&pk);
+    if (error == 0 && ec) {
+        unsigned char raw[64];
+        size_t raw_length = 0;
+        error = mbedtls_ecdsa_der_to_raw(256, signature, length, raw, sizeof raw, &raw_length);
+        memcpy(signature, raw, raw_length);
+        length = raw_length;
+    }
+    if (error != 0) qiq_throw(QIQ_RUNTIME_EXCEPTION, "sign: signing failed");
+    void *result = qiq_array_create((int64_t)length, 1, 0);
+    memcpy(QIQ_ARRAY_DATA(result), signature, length);
+    return result;
+}
+
+QIQ_GUARDED(bool, qiq_stdlib___key_verify, false, (void *der, void *data, void *signature), (der, data, signature)) {
+    unsigned char digest[32];
+    qiq_sha256("verify", data, digest);
+    if (signature == NULL) qiq_throw(QIQ_RUNTIME_EXCEPTION, "verify: the signature is null (declared without a value)");
+    mbedtls_pk_context pk;
+    mbedtls_pk_init(&pk);
+    qiq_key_open("verify", &pk, der, false);
+    const unsigned char *given = QIQ_ARRAY_DATA(signature);
+    size_t length = (size_t)QIQ_ARRAY_LENGTH(signature);
+    bool valid = false;
+    if (mbedtls_pk_get_type(&pk) == MBEDTLS_PK_RSA) {
+        valid = length > 0 && mbedtls_pk_verify(&pk, MBEDTLS_MD_SHA256, digest, sizeof digest, given, length) == 0;
+    } else if (length == 64) {
+        unsigned char encoded[MBEDTLS_ECDSA_MAX_LEN];
+        size_t encoded_length = 0;
+        valid = mbedtls_ecdsa_raw_to_der(256, given, length, encoded, sizeof encoded, &encoded_length) == 0
+             && mbedtls_pk_verify(&pk, MBEDTLS_MD_SHA256, digest, sizeof digest, encoded, encoded_length) == 0;
+    }
+    mbedtls_pk_free(&pk);
+    return valid;
 }

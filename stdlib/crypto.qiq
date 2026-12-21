@@ -1,5 +1,7 @@
-// Hashing and encoding: message digests, HMACs, hex, base64, and password hashing, implemented in C
-// (stdlib/runtime/crypto.c) with Mbed TLS.
+// Hashing, encoding, and encryption: message digests, HMACs, hex, base64,
+// password hashing, random bytes, AES-256-GCM encryption, and signatures
+// with private and public keys, implemented in C (stdlib/runtime/crypto.c)
+// with Mbed TLS.
 //
 //   import sha1, hash, hash_hmac from "std/crypto";
 //
@@ -8,6 +10,8 @@
 // InvalidArgumentException. Digests come back as lowercase hex, except from
 // hash_bytes. MD5 and SHA-1 are fine for checksums and cache keys, but not
 // for passwords or signatures that must resist attack.
+
+import str_replace, string_to_bytes, bytes_to_string from "string";
 
 // The MD5 digest of `text`'s UTF-8 bytes, in hex: md5("abc") is
 // "900150983cd24fb0d6963f7d28e17f72".
@@ -60,3 +64,147 @@ extern function bcrypt_hash(string password, int cost = 12): string;
 // PHP's, or any "$2y$", "$2b$", or "$2a$" bcrypt hash). False for a hash
 // that isn't one.
 extern function bcrypt_verify(string password, string hash): bool;
+
+// ---------------------------------------------------------------------------
+// Random bytes and comparing secrets.
+
+// `length` random bytes from the operating system, suitable for keys,
+// tokens, and salts, as PHP's random_bytes: random_bytes(32) is a key for
+// encrypt. Throws InvalidArgumentException for a negative length.
+extern function random_bytes(int length): byte[];
+
+// Whether `known` and `given` are equal, taking the same time however much
+// of them matches, as PHP's hash_equals: for checking an HMAC or token
+// someone sent, where == would let them guess it a character at a time by
+// timing the answers. The time depends only on `given`'s length.
+extern function hash_equals(string known, string given): bool;
+
+// ---------------------------------------------------------------------------
+// Encryption: AES-256-GCM, with a 32-byte key. encrypt both hides the data
+// and seals it, so decrypt detects any change: it throws CryptoException
+// for the wrong key or changed data, rather than returning garbage. Each
+// call picks a random nonce, so encrypting the same data twice gives
+// different results. The result is 29 bytes longer than the data:
+// a version byte (1), the nonce (12 bytes), the ciphertext, and the tag
+// (16 bytes).
+
+// `data` encrypted with `key`, 32 bytes such as random_bytes(32).
+extern function encrypt(byte[] key, byte[] data): byte[];
+
+// The data `sealed` was made from by encrypt with `key`. Throws
+// CryptoException if the key is wrong or `sealed` was changed.
+extern function decrypt(byte[] key, byte[] sealed): byte[];
+
+// `text` encrypted with `key`, as URL-safe base64 without padding, for
+// cookies, URLs, and form fields.
+function encrypt_text(byte[] key, string text): string {
+    string encoded = base64_encode_bytes(encrypt(key, string_to_bytes(text)));
+    // '=' only appears as padding.
+    return str_replace("=", "", str_replace("/", "_", str_replace("+", "-", encoded)));
+}
+
+// The text encrypt_text encrypted. Throws CryptoException if the key is
+// wrong or `sealed` was changed, and InvalidArgumentException if it isn't
+// base64.
+function decrypt_text(byte[] key, string sealed): string {
+    return bytes_to_string(decrypt(key, base64_decode_bytes(sealed)));
+}
+
+// ---------------------------------------------------------------------------
+// Signatures with private and public keys. A key is an elliptic curve key
+// on P-256 or an RSA key of 2048 bits or more, and it decides the
+// algorithm, always with SHA-256: ECDSA (JWT's ES256) or RSA PKCS#1 v1.5
+// (RS256). Keys are read and written as PEM, the "-----BEGIN ..." text
+// that OpenSSL, PHP, and most other tools use.
+
+extern function __key_generate(): byte[];
+extern function __key_private_from_pem(string pem): byte[];
+extern function __key_public_from_pem(string pem): byte[];
+extern function __key_private_pem(byte[] der): string;
+extern function __key_public_pem(byte[] der): string;
+extern function __key_public(byte[] der): byte[];
+extern function __key_type(byte[] der, bool privateKey): string;
+extern function __key_sign(byte[] der, byte[] data): byte[];
+extern function __key_verify(byte[] der, byte[] data, byte[] signature): bool;
+
+// A private key, which signs data; its public key checks the signatures.
+// Keep it secret: anyone with it can sign as you.
+final class PrivateKey {
+    private byte[] der;
+
+    private function __construct(byte[] der) {
+        this->der = der;
+    }
+
+    // A new random P-256 elliptic curve key.
+    static function generate(): PrivateKey {
+        return new PrivateKey(__key_generate());
+    }
+
+    // The key in `pem`, such as "-----BEGIN PRIVATE KEY-----" from
+    // `openssl genpkey`, or "-----BEGIN EC PRIVATE KEY-----" or "RSA PRIVATE
+    // KEY". Throws InvalidArgumentException if it isn't a private key, is
+    // encrypted with a password, or isn't a P-256 or RSA key.
+    static function fromPem(string pem): PrivateKey {
+        return new PrivateKey(__key_private_from_pem(pem));
+    }
+
+    // The key as PEM, to store it: "-----BEGIN EC PRIVATE KEY-----" or
+    // "-----BEGIN RSA PRIVATE KEY-----".
+    function toPem(): string {
+        return __key_private_pem(this->der);
+    }
+
+    // The public key that checks this key's signatures, to give to others.
+    function publicKey(): PublicKey {
+        return PublicKey::__fromDer(__key_public(this->der));
+    }
+
+    // "EC" or "RSA".
+    function type(): string {
+        return __key_type(this->der, true);
+    }
+
+    // The signature of `data`: 64 bytes (r then s) for an EC key, which
+    // signs the same data the same way every time (RFC 6979), or the key's
+    // size in bytes for RSA.
+    function sign(byte[] data): byte[] {
+        return __key_sign(this->der, data);
+    }
+}
+
+// A public key, which checks signatures made by its private key.
+final class PublicKey {
+    private byte[] der;
+
+    private function __construct(byte[] der) {
+        this->der = der;
+    }
+
+    static function __fromDer(byte[] der): PublicKey {
+        return new PublicKey(der);
+    }
+
+    // The key in `pem`: "-----BEGIN PUBLIC KEY-----". Throws
+    // InvalidArgumentException if it isn't one, or isn't a P-256 or RSA key.
+    static function fromPem(string pem): PublicKey {
+        return new PublicKey(__key_public_from_pem(pem));
+    }
+
+    // The key as PEM: "-----BEGIN PUBLIC KEY-----".
+    function toPem(): string {
+        return __key_public_pem(this->der);
+    }
+
+    // "EC" or "RSA".
+    function type(): string {
+        return __key_type(this->der, false);
+    }
+
+    // Whether `signature` is this key's private key's signature of `data`.
+    // False for a signature of other data, by another key, or that isn't
+    // one at all.
+    function verify(byte[] data, byte[] signature): bool {
+        return __key_verify(this->der, data, signature);
+    }
+}

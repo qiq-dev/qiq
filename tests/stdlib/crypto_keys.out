@@ -1,0 +1,39 @@
+32 1 0 false
+random_bytes: the length must be 0 or more, found -1
+true false false false true false true
+29 true false 0
+sealed by python
+changes detected: 43 of 43
+decrypt: the key is wrong, or the data was changed
+decrypt: this isn't data from encrypt
+encrypt: the key must be 32 bytes, such as random_bytes(32), found 16
+decrypt: the key must be 32 bytes, such as random_bytes(32), found 0
+39 false true
+40 false true
+64 false true
+1372 false true
+decrypt: the key is wrong, or the data was changed
+base64_decode_bytes: a character that isn't base64 at position 10
+EC efd48b2aacb6a8fd1140dd9cd45e81d69d2c877b56aaf991c34d0ea84eaf3716f7cb1c942d657c41d436c7a1b6e29f65f3e900dbb9aff4064dc4ab2f843acda8 true
+EC true false
+-----BEGIN EC PRIVATE KEY-----
+MHcCAQEEIMmvqdhFunUWa1whV2ex1pNOUMPbNuibEnuKYisSD2choAoGCCqGSM49
+AwEHoUQDQgAEYP7UuiVanTHJYet0xjVtaMBJuJI7Yfps5mliLmDyn7Z5A/4QCLi8
+maQa6elWKLxk8vGyDC1+n1F3o8KU1EYimQ==
+-----END EC PRIVATE KEY-----
+-----BEGIN PUBLIC KEY-----
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEYP7UuiVanTHJYet0xjVtaMBJuJI7
+Yfps5mliLmDyn7Z5A/4QCLi8maQa6elWKLxk8vGyDC1+n1F3o8KU1EYimQ==
+-----END PUBLIC KEY-----
+true false false false false
+EC 64 true true false true
+RSA RSA 256 d509c4273546064c71b3c9ab0d75ffc9b317c25dbf008cd0a12d79e1ec98d37c
+true true false false true false
+PrivateKey::fromPem: this isn't a private key in PEM ("-----BEGIN PRIVATE KEY-----", or EC or RSA PRIVATE KEY)
+PrivateKey::fromPem: this isn't a private key in PEM ("-----BEGIN PRIVATE KEY-----", or EC or RSA PRIVATE KEY)
+PrivateKey::fromPem: this isn't a private key in PEM ("-----BEGIN PRIVATE KEY-----", or EC or RSA PRIVATE KEY)
+PrivateKey::fromPem: only P-256 (prime256v1) elliptic curve keys are supported
+PrivateKey::fromPem: RSA keys must have at least 2048 bits
+PrivateKey::fromPem: only elliptic curve (P-256) and RSA keys are supported
+PrivateKey::fromPem: the key is encrypted with a password; decrypt it first, e.g. with openssl pkey
+PublicKey::fromPem: this isn't a public key in PEM ("-----BEGIN PUBLIC KEY-----")

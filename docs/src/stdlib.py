@@ -51,7 +51,7 @@ OVERVIEW = (
     "<tr><td><code>std/net</code></td><td>The <a href=\"class.socket.html\">Socket</a> and <a href=\"class.url.html\">Url</a> classes</td></tr>"
     "<tr><td><code>std/net/http</code></td><td>The <a href=\"ref.http.html\">HTTP client</a> and URL encoding</td></tr>"
     "<tr><td><code>std/net/http/server</code></td><td>The <a href=\"ref.http-server.html\">HTTP server</a></td></tr>"
-    "<tr><td><code>std/crypto</code></td><td><a href=\"ref.crypto.html\">Hashing and encoding</a>: MD5, SHA-1, SHA-2, HMAC, hex, base64, and password hashing</td></tr>"
+    "<tr><td><code>std/crypto</code></td><td><a href=\"ref.crypto.html\">Hashing and encryption</a>: MD5, SHA-1, SHA-2, HMAC, hex, base64, password hashing, random bytes, AES-256-GCM encryption, and signatures with the <a href=\"class.privatekey.html\">PrivateKey and PublicKey</a> classes</td></tr>"
     "<tr><td><code>std/async</code></td><td><a href=\"tasks.html\">Tasks</a>: <a href=\"ref.async.html\">spawn and launch</a>, the <a href=\"class.task.html\">Task and Job</a> classes, and <a href=\"class.channel.html\">Channel</a></td></tr>"
     "<tr><td><code>std/collections</code></td><td><a href=\"class.collection.html\">Collections</a>: the <a href=\"class.arraylist.html\">ArrayList</a>, <a href=\"class.hashmap.html\">HashMap</a>, <a href=\"class.set.html\">Set</a>, <a href=\"class.deque.html\">Deque</a>, and <a href=\"class.priorityqueue.html\">PriorityQueue</a> classes, alongside the built-in arrays and maps</td></tr>"
     "<tr><td><code>std/csv</code></td><td><a href=\"ref.csv.html\">CSV</a>: reading and writing CSV as rows, by column name, as objects, or a row at a time</td></tr>"
@@ -2740,13 +2740,14 @@ UNKNOWN_ALGORITHM = "<code>InvalidArgumentException</code> for an unknown algori
 
 CRYPTO = {
     "slug": "crypto",
-    "title": "Hashing and encoding",
+    "title": "Hashing and encryption",
     "intro": (
-        "Message digests, HMACs, hex, base64, and password hashing, from <code>std/crypto</code>, with PHP's names and results: <code>sha1(\"abc\")</code> "
+        "Message digests, HMACs, hex, base64, password hashing, random bytes, and encryption, from <code>std/crypto</code>, with PHP's names and results where PHP has the function: <code>sha1(\"abc\")</code> "
         "and <code>base64_encode(\"abc\")</code> give what they give in PHP. Text is hashed and encoded as its UTF-8 bytes. "
         "Because a qiq string must be UTF-8 text, binary data, such as a file read with <code>file_get_bytes</code>, goes "
         "through the <code>_bytes</code> functions, which take or return a <code>byte[]</code>. "
-        "The hashing is done by Mbed TLS, which every qiq program already includes for HTTPS."
+        "Signatures use the <a href=\"class.privatekey.html\">PrivateKey and PublicKey</a> classes. "
+        "The work is done by Mbed TLS, which qiq already includes for HTTPS."
     ),
     "details": """<h2>Choosing an algorithm</h2>
 <table>
@@ -2758,7 +2759,11 @@ CRYPTO = {
 <tr><td><code>sha384</code>, <code>sha512</code></td><td>48 and 64 bytes</td><td>The same, with longer digests.</td></tr>
 </tbody>
 </table>
-<div class="note"><strong>Note:</strong> None of these is a way to store passwords: they're fast, which makes guessing quick. Use <a href="function.bcrypt-hash.html">bcrypt_hash</a> and <a href="function.bcrypt-verify.html">bcrypt_verify</a>, which are slow on purpose.</div>""",
+<div class="note"><strong>Note:</strong> None of these is a way to store passwords: they're fast, which makes guessing quick. Use <a href="function.bcrypt-hash.html">bcrypt_hash</a> and <a href="function.bcrypt-verify.html">bcrypt_verify</a>, which are slow on purpose.</div>
+<h2>Encryption</h2>
+<p><a href="function.encrypt.html">encrypt</a> and <a href="function.decrypt.html">decrypt</a> use AES-256-GCM with a 32-byte key from <a href="function.random-bytes.html">random_bytes</a>. That's the only choice on purpose: there are no cipher modes, IVs, or padding to get wrong. Encryption both hides the data and seals it, so <code>decrypt</code> throws <code>CryptoException</code> for the wrong key or changed data instead of returning garbage. Each call picks a random nonce, so the same data never encrypts the same way twice.</p>
+<p>What <code>encrypt</code> returns is 29 bytes longer than the data, so other languages can decrypt it: a version byte (<code>1</code>), the 12-byte nonce, the ciphertext, and the 16-byte tag, with the version byte as GCM's associated data.</p>
+<div class="note"><strong>Note:</strong> Keep keys out of the code: generate one once with <code>base64_encode_bytes(random_bytes(32))</code>, put it in an environment variable, and read it with <code>base64_decode_bytes(getenv("APP_KEY"))</code>. With random nonces, a key is good for about 4 billion messages.</div>""",
     "functions": [
         {
             "name": "md5",
@@ -2824,7 +2829,7 @@ CRYPTO = {
                     "output": "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843",
                 }
             ],
-            "notes": ["To check a signature, compute it again and compare it with <code>==</code>."],
+            "notes": ["To check a signature someone sent, compute it again and compare the two with <a href=\"function.hash-equals.html\">hash_equals</a>, not <code>==</code>, which can leak through its timing how much of a guess was right."],
             "see_also": ["hash", "sha1"],
         },
         {
@@ -2966,6 +2971,132 @@ CRYPTO = {
                 "As bcrypt does, only the first 72 bytes of <code>password</code> count, so hashes PHP made from longer passwords still verify.",
             ],
             "see_also": ["bcrypt_hash"],
+        },
+        {
+            "name": "random_bytes",
+            "purpose": "Random bytes for keys and tokens",
+            "params": [param("length", "int", "How many bytes: 0 or more.")],
+            "returns": "byte[]",
+            "description": "Returns <code>length</code> random bytes from the operating system's secure random number generator, like PHP's <code>random_bytes</code>. Use them for encryption keys, session tokens, and anything else someone mustn't guess.",
+            "return_description": "The bytes.",
+            "errors": ["<code>InvalidArgumentException</code> for a negative length."],
+            "examples": [
+                {
+                    "title": "A key and a token",
+                    "code": 'byte[] key = random_bytes(32);\nstring token = bin2hex(random_bytes(16));\nprintln(len(key), len(token), random_bytes(16) == random_bytes(16));',
+                    "output": "32 32 false",
+                }
+            ],
+            "notes": ["For a random number in a range, use <a href=\"function.random-int.html\">random_int</a>, which comes from the same source."],
+            "see_also": ["encrypt", "random_int", "bin2hex"],
+        },
+        {
+            "name": "hash_equals",
+            "purpose": "Compare secrets without leaking them through timing",
+            "params": [
+                param("known", "string", "The value you computed, such as the HMAC you expect."),
+                param("given", "string", "The value someone sent."),
+            ],
+            "returns": "bool",
+            "description": "Returns whether <code>known</code> and <code>given</code> are equal, like PHP's <code>hash_equals</code>, taking the same time however much of them matches. <code>==</code> stops at the first difference, so someone who can time the answers could guess a signature or token a character at a time. The time depends only on the length of <code>given</code>.",
+            "return_description": "<code>true</code> if they're equal.",
+            "errors": [NULL_STRING],
+            "examples": [
+                {
+                    "title": "Checking a webhook's signature",
+                    "code": 'string body = "{\\"event\\":\\"paid\\"}";\nstring sent = hash_hmac("sha256", body, "webhook secret");\nprintln(hash_equals(hash_hmac("sha256", body, "webhook secret"), sent), hash_equals(hash_hmac("sha256", body, "other"), sent));',
+                    "output": "true false",
+                }
+            ],
+            "see_also": ["hash_hmac", "bcrypt_verify"],
+        },
+        {
+            "name": "encrypt",
+            "purpose": "Encrypt bytes with AES-256-GCM",
+            "params": [
+                param("key", "byte[]", "The key: 32 bytes, such as <code>random_bytes(32)</code>."),
+                param("data", "byte[]", "The data to encrypt."),
+            ],
+            "returns": "byte[]",
+            "description": "Returns <code>data</code> encrypted and sealed with <code>key</code>, which <a href=\"function.decrypt.html\">decrypt</a> turns back into the data. Anyone without the key can't read it, and can't change it without <code>decrypt</code> noticing. A random nonce is chosen for each call, so encrypting the same data twice gives different results. See <a href=\"ref.crypto.html\">Encryption</a> for the format.",
+            "return_description": "The encrypted data: 29 bytes longer than <code>data</code>.",
+            "errors": ["<code>InvalidArgumentException</code> if the key isn't 32 bytes."],
+            "examples": [
+                {
+                    "title": "Encrypting a file's contents",
+                    "code": 'byte[] key = random_bytes(32);\nbyte[] secret = string_to_bytes("the launch code is 1234");\nbyte[] sealed = encrypt(key, secret);\nprintln(len(sealed) - len(secret), decrypt(key, sealed) == secret, encrypt(key, secret) == sealed);',
+                    "output": "29 true false",
+                }
+            ],
+            "notes": ["For text, such as a value for a cookie or a URL, <a href=\"function.encrypt-text.html\">encrypt_text</a> returns a string."],
+            "see_also": ["decrypt", "encrypt_text", "random_bytes"],
+        },
+        {
+            "name": "decrypt",
+            "purpose": "Decrypt what encrypt made",
+            "params": [
+                param("key", "byte[]", "The key it was encrypted with: 32 bytes."),
+                param("sealed", "byte[]", "What <code>encrypt</code> returned."),
+            ],
+            "returns": "byte[]",
+            "description": "Returns the data <code>sealed</code> was made from by <a href=\"function.encrypt.html\">encrypt</a> with <code>key</code>. It checks the seal first, so data that was changed, even by one bit, or encrypted with another key, throws <code>CryptoException</code> rather than decrypting to garbage.",
+            "return_description": "The original data.",
+            "errors": [
+                "<code>CryptoException</code> if the key is wrong, <code>sealed</code> was changed, or it isn't something <code>encrypt</code> made.",
+                "<code>InvalidArgumentException</code> if the key isn't 32 bytes.",
+            ],
+            "examples": [
+                {
+                    "title": "Detecting changes",
+                    "code": 'byte[] key = random_bytes(32);\nbyte[] sealed = encrypt(key, string_to_bytes("pay Ada 10"));\nsealed[20] = to_byte((to_int(sealed[20]) + 1) % 256);\ntry {\n    decrypt(key, sealed);\n} catch (CryptoException e) {\n    println(e->getMessage());\n}',
+                    "output": "decrypt: the key is wrong, or the data was changed",
+                }
+            ],
+            "see_also": ["encrypt", "decrypt_text"],
+        },
+        {
+            "name": "encrypt_text",
+            "purpose": "Encrypt text into a string",
+            "params": [
+                param("key", "byte[]", "The key: 32 bytes, such as <code>random_bytes(32)</code>."),
+                param("text", "string", "The text to encrypt."),
+            ],
+            "returns": "string",
+            "description": "Returns <code>text</code> encrypted with <a href=\"function.encrypt.html\">encrypt</a>, as URL-safe base64 without padding (<code>-</code> and <code>_</code> instead of <code>+</code> and <code>/</code>), so it can go in a cookie, a URL, or a form field as it is. <a href=\"function.decrypt-text.html\">decrypt_text</a> turns it back into the text.",
+            "return_description": "The encrypted text, in base64.",
+            "errors": ["<code>InvalidArgumentException</code> if the key isn't 32 bytes.", NULL_STRING],
+            "examples": [
+                {
+                    "title": "A value for a cookie",
+                    "code": 'byte[] key = random_bytes(32);\nstring cookie = encrypt_text(key, "user=42");\nprintln(str_contains(cookie, "user"), decrypt_text(key, cookie));',
+                    "output": "false user=42",
+                }
+            ],
+            "see_also": ["decrypt_text", "encrypt"],
+        },
+        {
+            "name": "decrypt_text",
+            "purpose": "Decrypt what encrypt_text made",
+            "params": [
+                param("key", "byte[]", "The key it was encrypted with: 32 bytes."),
+                param("sealed", "string", "What <code>encrypt_text</code> returned."),
+            ],
+            "returns": "string",
+            "description": "Returns the text <a href=\"function.encrypt-text.html\">encrypt_text</a> encrypted into <code>sealed</code> with <code>key</code>.",
+            "return_description": "The original text.",
+            "errors": [
+                "<code>CryptoException</code> if the key is wrong or <code>sealed</code> was changed.",
+                "<code>InvalidArgumentException</code> if <code>sealed</code> isn't base64, or the key isn't 32 bytes.",
+                NULL_STRING,
+            ],
+            "examples": [
+                {
+                    "title": "Rejecting a cookie that was tampered with",
+                    "code": 'byte[] key = random_bytes(32);\nstring cookie = encrypt_text(key, "user=42");\nstring tampered = (cookie[0] == \'A\' ? "B" : "A") + cookie[1:];\ntry {\n    println(decrypt_text(key, tampered));\n} catch (CryptoException e) {\n    println("rejected");\n}',
+                    "output": "rejected",
+                }
+            ],
+            "see_also": ["encrypt_text", "decrypt"],
         },
     ],
 }
@@ -3804,6 +3935,7 @@ EXCEPTION_CLASSES = """<h1>Exception classes</h1>
 ├── JsonException
 ├── RegexException
 ├── CsvException
+├── CryptoException
 └── HttpException</pre>
 <h2>The Exception class</h2>
 <div class="synopsis"><code><span class="kw">class</span> <span class="cls">Exception</span> {<br>
@@ -3842,6 +3974,7 @@ EXCEPTION_CLASSES = """<h1>Exception classes</h1>
 <tr><td><code>InvalidArgumentException</code></td><td>A standard library function was given an argument it can't accept, such as a negative <code>str_repeat</code> count.</td></tr>
 <tr><td><code>RegexException</code></td><td>A <a href="ref.regex.html">regular expression</a> is malformed, its replacement refers to a group it doesn't have, or it needs too much backtracking on its text.</td></tr>
 <tr><td><code>CsvException</code></td><td><a href="ref.csv.html">CSV</a> is malformed (a quoted field that's never closed), or doesn't fit what it's read into: a record with the wrong number of fields, a missing column, or a value that isn't a number where one is needed. The message names the line.</td></tr>
+<tr><td><code>CryptoException</code></td><td><a href="function.decrypt.html">decrypt</a> was given the wrong key, data that was changed after <code>encrypt</code> made it, or data <code>encrypt</code> didn't make.</td></tr>
 <tr><td><code>JsonException</code></td><td><code>json_decode</code> was given text that isn't JSON or doesn't match the type it decodes into, or <code>json_encode</code> was given a value JSON can't represent.</td></tr>
 <tr><td><code>NetworkException</code></td><td>A network connection failed: the host couldn't be found, refused the connection, timed out, closed it early, or failed the TLS certificate check. A subclass of <code>IOException</code>.</td></tr>
 <tr><td><code>HttpException</code></td><td><code>Response::raiseForStatus()</code> found a 4xx or 5xx status (the status is the exception's code), or a request was redirected more than 10 times.</td></tr>
@@ -5116,6 +5249,62 @@ foreach (numbers as n) {
 ```
 """
 
+KEYS_CLASS = r"""<h1>The PrivateKey and PublicKey classes</h1>
+<p>Signatures with a pair of keys: the private key signs data, and anyone with its public key can check that a signature came from it and that the data wasn't changed. Unlike an HMAC, the key that checks can't sign, so the public key can be shared freely: for signed tokens such as JWTs, licences, webhooks, and updates. Import them from <code>std/crypto</code>.</p>
+<p>A key is an elliptic curve key on P-256, or an RSA key of 2048 bits or more, and its type decides the algorithm, always with SHA-256:</p>
+<table>
+<thead><tr><th>Key</th><th>Algorithm</th><th>JWT name</th><th>Signature</th></tr></thead>
+<tbody>
+<tr><td><code>EC</code> (P-256)</td><td>ECDSA, deterministic (RFC 6979)</td><td><code>ES256</code></td><td>64 bytes: <code>r</code> then <code>s</code>, as JWT and WebCrypto use them</td></tr>
+<tr><td><code>RSA</code></td><td>RSA PKCS#1 v1.5</td><td><code>RS256</code></td><td>The key's size: 256 bytes for 2048 bits</td></tr>
+</tbody>
+</table>
+<p><code>PrivateKey::generate()</code> makes P-256 keys, which are small and fast. RSA keys can be read, for systems that use them.</p>
+<h2>Class synopsis</h2>
+""" + _synopsis("final class PrivateKey", [
+    "static function generate(): PrivateKey",
+    "static function fromPem(string pem): PrivateKey",
+    "function toPem(): string",
+    "function publicKey(): PublicKey",
+    "function type(): string",
+    "function sign(byte[] data): byte[]",
+]) + "\n" + _synopsis("final class PublicKey", [
+    "static function fromPem(string pem): PublicKey",
+    "function toPem(): string",
+    "function type(): string",
+    "function verify(byte[] data, byte[] signature): bool",
+]) + "\n" + _method_table([
+    ("PrivateKey::generate()", "A new random P-256 key."),
+    ("PrivateKey::fromPem(pem)", "The private key in <code>pem</code>: <code>-----BEGIN PRIVATE KEY-----</code>, as <code>openssl genpkey</code> writes it, or <code>EC PRIVATE KEY</code> or <code>RSA PRIVATE KEY</code>. Throws <code>InvalidArgumentException</code> if it isn't one, is encrypted with a password, or isn't a P-256 or RSA key of 2048 bits or more."),
+    ("PublicKey::fromPem(pem)", "The public key in <code>pem</code>: <code>-----BEGIN PUBLIC KEY-----</code>. Throws <code>InvalidArgumentException</code> as <code>PrivateKey::fromPem</code> does."),
+    ("toPem()", "The key as PEM, to store or share it. A private key is written as <code>EC PRIVATE KEY</code> or <code>RSA PRIVATE KEY</code>, which OpenSSL, PHP, and other tools read."),
+    ("publicKey()", "The private key's public key."),
+    ("type()", "<code>\"EC\"</code> or <code>\"RSA\"</code>."),
+    ("sign(data)", "The signature of <code>data</code>. An EC key signs the same data the same way every time."),
+    ("verify(data, signature)", "Whether <code>signature</code> is the private key's signature of <code>data</code>: <code>false</code> for other data, another key's signature, or bytes that aren't a signature."),
+]) + r"""
+<div class="note"><strong>Note:</strong> Keep a private key secret, as you would a password: anyone with it can sign as you. Store its PEM outside the code, in a file or an environment variable.</div>
+<h2>Example</h2>
+```qiq
+import PrivateKey, PublicKey from "std/crypto";
+
+PrivateKey key = PrivateKey::generate();
+string shared = key->publicKey()->toPem();
+
+byte[] licence = string_to_bytes("licensed to Ada until 2030");
+byte[] signature = key->sign(licence);
+
+// Elsewhere, with only the public key:
+PublicKey checker = PublicKey::fromPem(shared);
+println(checker->type(), len(signature));
+println(checker->verify(licence, signature), checker->verify(string_to_bytes("licensed to Ada until 2099"), signature));
+```
+```output
+EC 64
+true false
+```
+"""
+
 CLASS_PAGES = [
     ("class.file.html", "The File class", "Reading and writing files a line or a chunk at a time, including standard input and output.", FILE_CLASS),
     ("class.response.html", "The Response class", "The result of an HTTP request: status, headers, and body.", RESPONSE_CLASS),
@@ -5132,6 +5321,7 @@ CLASS_PAGES = [
     ("class.csvreader.html", "The CsvReader class", "Reads a CSV file a record at a time.", CSVREADER_CLASS),
     ("class.csvwriter.html", "The CsvWriter class", "Writes a CSV file a row at a time.", CSVWRITER_CLASS),
     ("class.regexmatch.html", "The RegexMatch class", "A match of a regular expression: its text, position, and groups.", REGEXMATCH_CLASS),
+    ("class.privatekey.html", "The PrivateKey and PublicKey classes", "Signing data with a private key and checking signatures with its public key: ECDSA P-256 and RSA, with keys as PEM.", KEYS_CLASS),
     ("class.processresult.html", "The ProcessResult class", "The exit status and output of a command run by exec or shell.", PROCESSRESULT_CLASS),
     ("class.test.html", "The Test class", "What a test receives from qiq test: assertions, skipping, and logging.", TEST_CLASS),
     ("class.collection.html", "The Collection interface", "What every collection in std/collections has, and AbstractCollection for making your own.", COLLECTION_INTERFACE),
