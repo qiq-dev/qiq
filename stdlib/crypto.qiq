@@ -1,7 +1,7 @@
 // Hashing, encoding, and encryption: message digests, HMACs, hex, base64,
-// password hashing, random bytes, AES-256-GCM encryption, and signatures
-// with private and public keys, implemented in C (stdlib/runtime/crypto.c)
-// with Mbed TLS.
+// password hashing, random bytes, AES-256-GCM encryption, signatures with
+// private and public keys, and sealed boxes, implemented in C
+// (stdlib/runtime/crypto.c) with Mbed TLS and mlkem-native.
 //
 //   import sha1, hash, hash_hmac from "std/crypto";
 //
@@ -12,6 +12,7 @@
 // for passwords or signatures that must resist attack.
 
 import str_replace, string_to_bytes, bytes_to_string from "string";
+import InvalidArgumentException from "exceptions";
 
 // The MD5 digest of `text`'s UTF-8 bytes, in hex: md5("abc") is
 // "900150983cd24fb0d6963f7d28e17f72".
@@ -98,9 +99,7 @@ extern function decrypt(byte[] key, byte[] sealed): byte[];
 // `text` encrypted with `key`, as URL-safe base64 without padding, for
 // cookies, URLs, and form fields.
 function encrypt_text(byte[] key, string text): string {
-    string encoded = base64_encode_bytes(encrypt(key, string_to_bytes(text)));
-    // '=' only appears as padding.
-    return str_replace("=", "", str_replace("/", "_", str_replace("+", "-", encoded)));
+    return __base64url(encrypt(key, string_to_bytes(text)));
 }
 
 // The text encrypt_text encrypted. Throws CryptoException if the key is
@@ -206,5 +205,109 @@ final class PublicKey {
     // one at all.
     function verify(byte[] data, byte[] signature): bool {
         return __key_verify(this->der, data, signature);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Sealed boxes: data encrypted to a public key, which only its private key
+// can open, as with libsodium's crypto_box_seal. They're HPKE (RFC 9180)
+// with X-Wing, the hybrid of X25519 and ML-KEM-768, so they stay safe
+// against a quantum computer as long as either holds: data sealed today
+// can't be recorded now and decrypted later. Each sealed box is 1137 bytes
+// longer than its data: a version byte (1), the X-Wing ciphertext (1120
+// bytes), and the AES-256-GCM tag (16 bytes) after the ciphertext.
+
+extern function __box_public(byte[] seed): byte[];
+extern function __box_public_valid(byte[] publicKey): bool;
+extern function __box_seal(byte[] publicKey, byte[] data): byte[];
+extern function __box_open(byte[] seed, byte[] sealed): byte[];
+
+// URL-safe base64 without padding, for sealText and encrypt_text.
+function __base64url(byte[] data): string {
+    // '=' only appears as padding.
+    return str_replace("=", "", str_replace("/", "_", str_replace("+", "-", base64_encode_bytes(data))));
+}
+
+// A private key for opening sealed boxes. Keep it secret: anyone with it
+// can read what was sealed to its public key.
+final class SealingKey {
+    private byte[] seed;
+
+    private function __construct(byte[] seed) {
+        this->seed = seed;
+    }
+
+    // A new random key.
+    static function generate(): SealingKey {
+        return new SealingKey(random_bytes(32));
+    }
+
+    // The key toBytes() gave: 32 bytes. Throws InvalidArgumentException
+    // for any other length.
+    static function fromBytes(byte[] bytes): SealingKey {
+        if (bytes == null || len(bytes) != 32) {
+            throw new InvalidArgumentException("SealingKey::fromBytes: a sealing key is 32 bytes, found "
+                + (bytes == null ? "null" : to_string(len(bytes))));
+        }
+        return new SealingKey(bytes[:]);
+    }
+
+    // The key as 32 bytes (X-Wing's seed), to store it.
+    function toBytes(): byte[] {
+        return this->seed[:];
+    }
+
+    // The public key that seals data for this key, to give to others.
+    function publicKey(): SealingPublicKey {
+        return SealingPublicKey::__fromValidBytes(__box_public(this->seed));
+    }
+
+    // The data in `sealed`, from SealingPublicKey's seal. Throws
+    // CryptoException if it was sealed for another key, or changed.
+    function open(byte[] sealed): byte[] {
+        return __box_open(this->seed, sealed);
+    }
+
+    // The text in `sealed`, from sealText.
+    function openText(string sealed): string {
+        return bytes_to_string(__box_open(this->seed, base64_decode_bytes(sealed)));
+    }
+}
+
+// A public key, which seals data so that only its private key can open it.
+final class SealingPublicKey {
+    private byte[] bytes;
+
+    private function __construct(byte[] bytes) {
+        this->bytes = bytes;
+    }
+
+    static function __fromValidBytes(byte[] bytes): SealingPublicKey {
+        return new SealingPublicKey(bytes);
+    }
+
+    // The key toBytes() gave: 1216 bytes. Throws InvalidArgumentException if
+    // it isn't one.
+    static function fromBytes(byte[] bytes): SealingPublicKey {
+        if (bytes == null || !__box_public_valid(bytes)) {
+            throw new InvalidArgumentException("SealingPublicKey::fromBytes: this isn't a sealing public key (1216 bytes from toBytes)");
+        }
+        return new SealingPublicKey(bytes[:]);
+    }
+
+    // The key as 1216 bytes: ML-KEM-768's public key, then X25519's.
+    function toBytes(): byte[] {
+        return this->bytes[:];
+    }
+
+    // `data` sealed so that only this key's private key can open it. The
+    // same data seals differently every time.
+    function seal(byte[] data): byte[] {
+        return __box_seal(this->bytes, data);
+    }
+
+    // `text` sealed, as URL-safe base64 without padding.
+    function sealText(string text): string {
+        return __base64url(__box_seal(this->bytes, string_to_bytes(text)));
     }
 }

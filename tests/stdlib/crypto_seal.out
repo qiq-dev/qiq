@@ -1,0 +1,15 @@
+true
+sealed by Python, héllo 世界 0
+32 1216 1137 true false 0
+true true
+1516 false true
+1542 false true
+4183 false true
+changes detected: 9 of 9
+open: the key is wrong, or the data was changed
+open: this isn't data from seal
+open: the key is wrong, or the data was changed
+SealingKey::fromBytes: a sealing key is 32 bytes, found 31
+SealingPublicKey::fromBytes: this isn't a sealing public key (1216 bytes from toBytes)
+SealingPublicKey::fromBytes: this isn't a sealing public key (1216 bytes from toBytes)
+SealingPublicKey::fromBytes: this isn't a sealing public key (1216 bytes from toBytes)

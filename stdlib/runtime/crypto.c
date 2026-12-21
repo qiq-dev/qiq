@@ -893,3 +893,290 @@ QIQ_GUARDED(bool, qiq_stdlib___key_verify, false, (void *der, void *data, void *
     mbedtls_pk_free(&pk);
     return valid;
 }
+
+// ---------------------------------------------------------------------------
+// Sealed boxes, for SealingKey and SealingPublicKey (stdlib/crypto.qiq):
+// data encrypted to a public key, so only the private key can read it,
+// safe against quantum computers as well as today's. It's HPKE (RFC 9180)
+// in base mode with
+//
+//   KEM:  X-Wing (draft-connolly-cfrg-xwing-kem, HPKE KEM 0x647a), the
+//         hybrid of X25519 and ML-KEM-768 (FIPS 203): as secure as the
+//         stronger of the two;
+//   KDF:  HKDF-SHA256 (0x0001);
+//   AEAD: AES-256-GCM (0x0002);
+//
+// with an empty info and the version byte as the associated data. What
+// seal returns is
+//
+//   version (1 byte, 1) | X-Wing ciphertext (1120 bytes) | ciphertext | tag (16 bytes)
+//
+// A private key is X-Wing's 32-byte seed, and a public key its 1216 bytes
+// (ML-KEM-768's 1184, then X25519's 32).
+
+#include "mbedtls/ecp.h"
+#include "mbedtls/hkdf.h"
+#include "mlkem/qiq_mlkem.h"
+
+#define QIQ_XWING_SEED 32
+#define QIQ_XWING_PUBLIC (QIQ_MLKEM768_PUBLIC + 32)
+#define QIQ_XWING_CIPHERTEXT (QIQ_MLKEM768_CIPHERTEXT + 32)
+#define QIQ_BOX_VERSION 1
+#define QIQ_BOX_OVERHEAD (1 + QIQ_XWING_CIPHERTEXT + 16)
+
+// X25519(scalar, point) (RFC 7748), into `out`; false for a point Mbed TLS
+// rejects (one of small order, whose result would be all zeros).
+static bool qiq_x25519(unsigned char out[32], const unsigned char scalar[32], const unsigned char point[32]) {
+    mbedtls_ecp_group group;
+    mbedtls_ecp_point input, result;
+    mbedtls_mpi k;
+    mbedtls_ecp_group_init(&group);
+    mbedtls_ecp_point_init(&input);
+    mbedtls_ecp_point_init(&result);
+    mbedtls_mpi_init(&k);
+    unsigned char clamped[32];
+    memcpy(clamped, scalar, 32);
+    clamped[0] &= 248;
+    clamped[31] &= 127;
+    clamped[31] |= 64;
+    size_t length = 0;
+    int error = mbedtls_ecp_group_load(&group, MBEDTLS_ECP_DP_CURVE25519);
+    if (error == 0) error = mbedtls_mpi_read_binary_le(&k, clamped, 32);
+    // Reading the point ignores its top bit, as RFC 7748 says to.
+    if (error == 0) error = mbedtls_ecp_point_read_binary(&group, &input, point, 32);
+    if (error == 0) error = mbedtls_ecp_mul(&group, &result, &k, &input, qiq_crypto_random, NULL);
+    if (error == 0) error = mbedtls_ecp_point_write_binary(&group, &result, MBEDTLS_ECP_PF_UNCOMPRESSED, &length, out, 32);
+    mbedtls_platform_zeroize(clamped, sizeof clamped);
+    mbedtls_mpi_free(&k);
+    mbedtls_ecp_point_free(&result);
+    mbedtls_ecp_point_free(&input);
+    mbedtls_ecp_group_free(&group);
+    return error == 0 && length == 32;
+}
+
+static const unsigned char qiq_x25519_base[32] = {9};
+
+// X-Wing's keys, expanded from the seed: ML-KEM-768's secret key, X25519's
+// secret key, and the public key (ML-KEM-768's, then X25519's).
+typedef struct {
+    unsigned char mlkem_secret[QIQ_MLKEM768_SECRET];
+    unsigned char x25519_secret[32];
+    unsigned char public_key[QIQ_XWING_PUBLIC];
+} QiqXWingKey;
+
+static bool qiq_xwing_expand(QiqXWingKey *key, const unsigned char seed[QIQ_XWING_SEED]) {
+    unsigned char expanded[96];
+    qiq_shake256(expanded, sizeof expanded, seed, QIQ_XWING_SEED);
+    bool ok = qiq_mlkem768_keypair_derand(key->public_key, key->mlkem_secret, expanded) == 0;
+    memcpy(key->x25519_secret, expanded + 64, 32);
+    ok = ok && qiq_x25519(key->public_key + QIQ_MLKEM768_PUBLIC, key->x25519_secret, qiq_x25519_base);
+    mbedtls_platform_zeroize(expanded, sizeof expanded);
+    return ok;
+}
+
+static void qiq_xwing_key_free(QiqXWingKey *key) {
+    mbedtls_platform_zeroize(key, sizeof *key);
+}
+
+// SHA3-256(ss_M | ss_X | ct_X | pk_X | XWingLabel).
+static void qiq_xwing_combine(unsigned char shared[32], const unsigned char mlkem_shared[32],
+                              const unsigned char x25519_shared[32], const unsigned char x25519_ciphertext[32],
+                              const unsigned char x25519_public[32]) {
+    static const unsigned char label[6] = {0x5c, 0x2e, 0x2f, 0x2f, 0x5e, 0x5c};
+    unsigned char input[32 * 4 + sizeof label];
+    memcpy(input, mlkem_shared, 32);
+    memcpy(input + 32, x25519_shared, 32);
+    memcpy(input + 64, x25519_ciphertext, 32);
+    memcpy(input + 96, x25519_public, 32);
+    memcpy(input + 128, label, sizeof label);
+    qiq_sha3_256(shared, input, sizeof input);
+    mbedtls_platform_zeroize(input, sizeof input);
+}
+
+// X-Wing's EncapsulateDerand: the shared secret and ciphertext for
+// `public_key`, from 64 random bytes. False if the key isn't valid.
+static bool qiq_xwing_encapsulate(unsigned char shared[32], unsigned char ciphertext[QIQ_XWING_CIPHERTEXT],
+                                  const unsigned char public_key[QIQ_XWING_PUBLIC], const unsigned char seed[64]) {
+    const unsigned char *x25519_public = public_key + QIQ_MLKEM768_PUBLIC;
+    unsigned char *x25519_ciphertext = ciphertext + QIQ_MLKEM768_CIPHERTEXT;
+    unsigned char mlkem_shared[32], x25519_shared[32];
+    bool ok = qiq_mlkem768_enc_derand(ciphertext, mlkem_shared, public_key, seed) == 0
+           && qiq_x25519(x25519_ciphertext, seed + 32, qiq_x25519_base)
+           && qiq_x25519(x25519_shared, seed + 32, x25519_public);
+    if (ok) qiq_xwing_combine(shared, mlkem_shared, x25519_shared, x25519_ciphertext, x25519_public);
+    mbedtls_platform_zeroize(mlkem_shared, sizeof mlkem_shared);
+    mbedtls_platform_zeroize(x25519_shared, sizeof x25519_shared);
+    return ok;
+}
+
+// X-Wing's Decapsulate. False only for an X25519 part Mbed TLS rejects: a
+// changed ML-KEM part gives a different secret, which the AEAD then
+// rejects.
+static bool qiq_xwing_decapsulate(unsigned char shared[32], const unsigned char ciphertext[QIQ_XWING_CIPHERTEXT],
+                                  const QiqXWingKey *key) {
+    const unsigned char *x25519_ciphertext = ciphertext + QIQ_MLKEM768_CIPHERTEXT;
+    unsigned char mlkem_shared[32], x25519_shared[32];
+    bool ok = qiq_mlkem768_dec(mlkem_shared, ciphertext, key->mlkem_secret) == 0
+           && qiq_x25519(x25519_shared, key->x25519_secret, x25519_ciphertext);
+    if (ok) qiq_xwing_combine(shared, mlkem_shared, x25519_shared, x25519_ciphertext, key->public_key + QIQ_MLKEM768_PUBLIC);
+    mbedtls_platform_zeroize(mlkem_shared, sizeof mlkem_shared);
+    mbedtls_platform_zeroize(x25519_shared, sizeof x25519_shared);
+    return ok;
+}
+
+// HPKE's suite: KEM X-Wing, KDF HKDF-SHA256, AEAD AES-256-GCM.
+static const unsigned char qiq_hpke_suite[10] = {'H', 'P', 'K', 'E', 0x64, 0x7a, 0x00, 0x01, 0x00, 0x02};
+
+// LabeledExtract(salt, label, ikm), into `out` (32 bytes).
+static int qiq_hpke_extract(unsigned char out[32], const unsigned char *salt, size_t salt_length, const char *label,
+                            const unsigned char *ikm, size_t ikm_length) {
+    unsigned char input[7 + sizeof qiq_hpke_suite + 32 + 32];
+    size_t label_length = strlen(label), length = 0;
+    memcpy(input, "HPKE-v1", 7);
+    length += 7;
+    memcpy(input + length, qiq_hpke_suite, sizeof qiq_hpke_suite);
+    length += sizeof qiq_hpke_suite;
+    memcpy(input + length, label, label_length);
+    length += label_length;
+    if (ikm_length > 0) memcpy(input + length, ikm, ikm_length);
+    length += ikm_length;
+    int error = mbedtls_hkdf_extract(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), salt, salt_length, input, length, out);
+    mbedtls_platform_zeroize(input, sizeof input);
+    return error;
+}
+
+// LabeledExpand(prk, label, info, length), into `out`.
+static int qiq_hpke_expand(unsigned char *out, size_t out_length, const unsigned char prk[32], const char *label,
+                           const unsigned char *info, size_t info_length) {
+    unsigned char input[2 + 7 + sizeof qiq_hpke_suite + 32 + 65];
+    size_t label_length = strlen(label), length = 0;
+    input[length++] = (unsigned char)(out_length >> 8);
+    input[length++] = (unsigned char)out_length;
+    memcpy(input + length, "HPKE-v1", 7);
+    length += 7;
+    memcpy(input + length, qiq_hpke_suite, sizeof qiq_hpke_suite);
+    length += sizeof qiq_hpke_suite;
+    memcpy(input + length, label, label_length);
+    length += label_length;
+    memcpy(input + length, info, info_length);
+    length += info_length;
+    return mbedtls_hkdf_expand(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), prk, 32, input, length, out, out_length);
+}
+
+// HPKE's KeyScheduleS/R in base mode, with an empty info: the AEAD's key
+// and its nonce for the first (and only) message.
+static bool qiq_hpke_key_schedule(unsigned char key[32], unsigned char nonce[12], const unsigned char shared[32]) {
+    unsigned char context[1 + 32 + 32], secret[32];
+    context[0] = 0x00;   // mode_base
+    int error = qiq_hpke_extract(context + 1, NULL, 0, "psk_id_hash", NULL, 0);
+    if (error == 0) error = qiq_hpke_extract(context + 33, NULL, 0, "info_hash", NULL, 0);
+    if (error == 0) error = qiq_hpke_extract(secret, shared, 32, "secret", NULL, 0);
+    if (error == 0) error = qiq_hpke_expand(key, 32, secret, "key", context, sizeof context);
+    if (error == 0) error = qiq_hpke_expand(nonce, 12, secret, "base_nonce", context, sizeof context);
+    mbedtls_platform_zeroize(secret, sizeof secret);
+    return error == 0;
+}
+
+static bool qiq_gcm(int mode, const unsigned char key[32], const unsigned char nonce[12], const unsigned char *aad,
+                    size_t aad_length, const unsigned char *in, size_t length, unsigned char *out, unsigned char tag[16]) {
+    mbedtls_gcm_context gcm;
+    mbedtls_gcm_init(&gcm);
+    int error = mbedtls_gcm_setkey(&gcm, MBEDTLS_CIPHER_ID_AES, key, 256);
+    if (error == 0 && mode == MBEDTLS_GCM_ENCRYPT) {
+        error = mbedtls_gcm_crypt_and_tag(&gcm, MBEDTLS_GCM_ENCRYPT, length, nonce, 12, aad, aad_length, in, out, 16, tag);
+    } else if (error == 0) {
+        error = mbedtls_gcm_auth_decrypt(&gcm, length, nonce, 12, aad, aad_length, tag, 16, in, out);
+    }
+    mbedtls_gcm_free(&gcm);
+    return error == 0;
+}
+
+static const unsigned char *qiq_box_seed(const char *function, void *seed) {
+    if (seed == NULL) qiq_throwf(QIQ_RUNTIME_EXCEPTION, "%s: the key is null", function);
+    if (QIQ_ARRAY_LENGTH(seed) != QIQ_XWING_SEED) {
+        qiq_throwf(QIQ_INVALID_ARGUMENT_EXCEPTION, "%s: a sealing key is %d bytes, found %lld", function, QIQ_XWING_SEED,
+                   (long long)QIQ_ARRAY_LENGTH(seed));
+    }
+    return QIQ_ARRAY_DATA(seed);
+}
+
+// The public key of the private key `seed`.
+QIQ_GUARDED(void *, qiq_stdlib___box_public, NULL, (void *seed), (seed)) {
+    const unsigned char *bytes = qiq_box_seed("SealingKey::publicKey", seed);
+    QiqXWingKey *key = malloc(sizeof *key);
+    if (key == NULL) qiq_fatal("out of memory");
+    bool ok = qiq_xwing_expand(key, bytes);
+    void *result = NULL;
+    if (ok) {
+        result = qiq_array_create(QIQ_XWING_PUBLIC, 1, 0);
+        memcpy(QIQ_ARRAY_DATA(result), key->public_key, QIQ_XWING_PUBLIC);
+    }
+    qiq_xwing_key_free(key);
+    free(key);
+    if (!ok) qiq_throw(QIQ_RUNTIME_EXCEPTION, "SealingKey::publicKey: the key couldn't be made");
+    return result;
+}
+
+// Whether `public_key` is an X-Wing public key: the right length, an
+// ML-KEM-768 key that passes FIPS 203's check, and an X25519 key Mbed TLS
+// accepts (not of small order).
+QIQ_GUARDED(bool, qiq_stdlib___box_public_valid, false, (void *public_key), (public_key)) {
+    if (public_key == NULL) qiq_throw(QIQ_RUNTIME_EXCEPTION, "SealingPublicKey::fromBytes: the key is null");
+    if (QIQ_ARRAY_LENGTH(public_key) != QIQ_XWING_PUBLIC) return false;
+    const unsigned char *bytes = QIQ_ARRAY_DATA(public_key);
+    unsigned char scalar[32] = {1}, out[32];
+    return qiq_mlkem768_check_public(bytes) == 0 && qiq_x25519(out, scalar, bytes + QIQ_MLKEM768_PUBLIC);
+}
+
+QIQ_GUARDED(void *, qiq_stdlib___box_seal, NULL, (void *public_key, void *data), (public_key, data)) {
+    if (public_key == NULL || QIQ_ARRAY_LENGTH(public_key) != QIQ_XWING_PUBLIC) {
+        qiq_throw(QIQ_INVALID_ARGUMENT_EXCEPTION, "seal: this isn't a sealing public key");
+    }
+    if (data == NULL) qiq_throw(QIQ_RUNTIME_EXCEPTION, "seal: the data is null (declared without a value)");
+    size_t length = (size_t)QIQ_ARRAY_LENGTH(data);
+    void *sealed = qiq_array_create((int64_t)(length + QIQ_BOX_OVERHEAD), 1, 0);
+    unsigned char *out = QIQ_ARRAY_DATA(sealed);
+    out[0] = QIQ_BOX_VERSION;
+    unsigned char seed[64], shared[32], key[32], nonce[12];
+    bool random = qiq_try_random_bytes(seed, sizeof seed);
+    bool ok = random && qiq_xwing_encapsulate(shared, out + 1, QIQ_ARRAY_DATA(public_key), seed)
+           && qiq_hpke_key_schedule(key, nonce, shared)
+           && qiq_gcm(MBEDTLS_GCM_ENCRYPT, key, nonce, out, 1, QIQ_ARRAY_DATA(data), length, out + 1 + QIQ_XWING_CIPHERTEXT,
+                      out + 1 + QIQ_XWING_CIPHERTEXT + length);
+    mbedtls_platform_zeroize(seed, sizeof seed);
+    mbedtls_platform_zeroize(shared, sizeof shared);
+    mbedtls_platform_zeroize(key, sizeof key);
+    if (!ok) {
+        qiq_release(sealed);
+        if (!random) qiq_throw(QIQ_RUNTIME_EXCEPTION, "seal: no source of random numbers");
+        qiq_throw(QIQ_INVALID_ARGUMENT_EXCEPTION, "seal: this isn't a valid sealing public key");
+    }
+    return sealed;
+}
+
+QIQ_GUARDED(void *, qiq_stdlib___box_open, NULL, (void *seed, void *sealed), (seed, sealed)) {
+    const unsigned char *bytes = qiq_box_seed("open", seed);
+    if (sealed == NULL) qiq_throw(QIQ_RUNTIME_EXCEPTION, "open: the data is null (declared without a value)");
+    size_t length = (size_t)QIQ_ARRAY_LENGTH(sealed);
+    const unsigned char *in = QIQ_ARRAY_DATA(sealed);
+    if (length < QIQ_BOX_OVERHEAD || in[0] != QIQ_BOX_VERSION) qiq_throw(QIQ_CRYPTO_EXCEPTION, "open: this isn't data from seal");
+    size_t plain = length - QIQ_BOX_OVERHEAD;
+    void *result = qiq_array_create((int64_t)plain, 1, 0);
+    QiqXWingKey *key = malloc(sizeof *key);
+    if (key == NULL) qiq_fatal("out of memory");
+    unsigned char shared[32], aead_key[32], nonce[12];
+    bool expanded = qiq_xwing_expand(key, bytes);
+    bool ok = expanded && qiq_xwing_decapsulate(shared, in + 1, key) && qiq_hpke_key_schedule(aead_key, nonce, shared)
+           && qiq_gcm(MBEDTLS_GCM_DECRYPT, aead_key, nonce, in, 1, in + 1 + QIQ_XWING_CIPHERTEXT, plain,
+                      QIQ_ARRAY_DATA(result), (unsigned char *)in + 1 + QIQ_XWING_CIPHERTEXT + plain);
+    qiq_xwing_key_free(key);
+    free(key);
+    mbedtls_platform_zeroize(shared, sizeof shared);
+    mbedtls_platform_zeroize(aead_key, sizeof aead_key);
+    if (!ok) {
+        qiq_release(result);
+        if (!expanded) qiq_throw(QIQ_RUNTIME_EXCEPTION, "open: the key couldn't be used");
+        qiq_throw(QIQ_CRYPTO_EXCEPTION, "open: the key is wrong, or the data was changed");
+    }
+    return result;
+}

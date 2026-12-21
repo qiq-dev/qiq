@@ -1,0 +1,90 @@
+// Sealed boxes with std/crypto: HPKE (RFC 9180) with X-Wing, the hybrid of
+// X25519 and ML-KEM-768. The fixtures come from an independent Python
+// implementation (X-Wing from its draft's Python spec, over kyber-py's
+// ML-KEM; HPKE written from RFC 9180 and checked against its test
+// vectors): the first test vector of draft-connolly-cfrg-xwing-kem-11,
+// and boxes Python sealed to that vector's public key.
+import SealingKey, SealingPublicKey, random_bytes, bin2hex, hash_bytes, base64_decode_bytes from "std/crypto";
+
+string VECTOR_SEED = "f5wrpOiPgn1hYEVQdgWFPtc7gJP277yI6xpurPpm7yY=";
+string VECTOR_PUBLIC_SHA256 = "2e816deebcd76c5c80d0cd2d174478871658e8e2ff42bc9d4a6e486372e856bb";
+string PYTHON_SEALED = "AZBekrofLFfnqT16WkwFOLYPT9hhs1cHA+BfAnm4xyGiE8CyKFH4N35BAyQxhSSEurIGflHx8v7XiH9RjywmELrv6eJ6mFL6AvD3BH5cYHYZlD0QAjK7oiRqT/NUOQc4Q5MXu5h4lsJsTzfyiuGlMOoxKr6mjv+D2Ea0ZUH2VhCzNNBy/KI020o6/w+1zSmTw863IxH9caUFY2Cgi4NlM2g3exbkxuPJFB/n/oAMZ3CkldWxkN2BemwBQ7sxCGGuI7NaWc8xkExPXCUguZFoHnoeGi3jrYDH4SS46RRm7j5S5kuNW+7tnAW4CatF3WYOxdYHScLcC07aclbyfFuYh2q7edtl+pBBBN6+R9zvXezQpjBrUHr2dK9h3HVST8enJICsbXkz1FixQeCQNgPGeSkUmFvrb2viMdS/e7YqQZnznE1lAMghwUQner/5MpsF9btyyeLgaxr4ZZnuKfh4esNmTyJtwOh1cx/66PmE1ByDUIsVdC9MUTX9iqs7KkkpxmYt0AjgTo2Yg1eOAJlhyGBa3Avd11iG4E9YEN58M06zCJxkYrwR9cjYMdEtTVvNoZoyqGzwbkOvQZlU6XNFXfwvqkYChVkX72mlPCv5jTEeO2C7mFgt2HSPGH+SVlwoktBF7xC12AslAK7AKhrqJCc+M+6RlL3yDgTzQ6Ddr/fq2g4fBIse/Sr9iB94ZXE3Io0QGO7zOe1Xa5YLV4EJq/YfNOasiGY6yLcVDLx8HL32zHunwEdE7HS/QWdu1ZQ5ZbNrxJhQ7Sl7TVK2BoCfIWjr5bA5eeFpc3vrsHY7Esfw6Pha4fTpil3vlM3FPwYkwwkX5JnsQPcF7aX3+QtdWXOHx7+yCxZ4u44TjcqdNFPpmifVBqSSdzDJheGIpvwl+522ScwVCCVVzRKIqRBlnfQQrZ56/besgTWa97HyfrHcUm4d+00/HiKPcQUYTqD95B0Bemym0syHXjvXuyubyZE+/y4h9qCnkywl9mQyy10xIhpiWcIE056sZf5Q0uu2Er7tGyugIndwr4jsm5fPIp6PnYxjyz8I7Im27DXRibCGXQJwy6pTDMu6S7YaCE5vSxmy+SqFmiM95kfmXr/aARntc0rTjyCObvxRKu6uWhBl+iIotzsAbqE+194fGmpmrOan0D4zZaSEj+fbmd3fkgIePMklWPOi64qqUSRgKvW6HILSAE+GgGJdTwTyjrAfo7did4nlpix0XSfdV+3DFjnspT5OkBmO9pVpe46iLynw3eIGUX0FPW5OqmY2Em9UmKGpajLJrvE3pLGr3kH+hUl8xHpfwdJ0FPlU75GuNhJzCoaqIHH99BwGRAtMnbNOAe3//ihYMQfRQwtSbgkkNm57Zab3sq9yuvWKTe9SII7GflbpshIppRblDOXXNZlpZV1HjjSTzSYBZ8YqM592Ob/w3nRJsCiBx/82N/bJqOlGOcGGDbr0VNFdGbSL9uJvbz1YuijdrSfBmWeZrEgqtBUvexqDzcfEGxfTVXV8wmCQ9dCEkxZl5Ep5UFUn9+wPM09/kfndhHeJP4CwXICDcw==";
+string PYTHON_SEALED_EMPTY = "ARCnH02i8aswQV3qnNX607CH97nbV9dfxaDuZeFZNVfb9XfUWHFFWDoy5A0brkptezTmWniap+BI/ZQp1o5dJJAGKwMMTbO/3a5LkayJxae0qznViHQwRwke+Qb5Wqbqe3RJDr1mGO72Hvie63l33+ykP6/DvD7fMFhYAH7Vt+bM2nLObfvqj/iIDXrf/c3nxqm5VcLjKKyUZndUHVU7Iftfg3PJsPrVaN7jypwWRp/05RA42//Rm7xO9cLy7tyq0WgGqNDE7fbWkEmrq1i8FGATR5bEhAx09lsQzJyFjGbDs430Lw99McxgoLE2dIDafXf6kLZ3SgY8b/cjKnvykToV646j9gsJm4b278mR9PeTTo+ZlYDdaJ2QBdHC4FnhE1Hju+txmy75q0X7mCmfhBgr31JHmb4/KVqe0Q0LnRf97ewBbbBiQow0QmtIj5S5l76KBV5m9PBiyjy0Ii+YK8QSXRN9SrRU9sUrIy3U+AYombFLTXVtm3t77jsko+vI2sOLfQ8DpBOUzomglcgQfDfNevGD22IH1RODvOW0AQqSOI8LKM6UJPegX8+BNDSgPP7koSBh+IPqUQlp24WZeEltIPhO7ocf8VAN+ooQ/m0BlOwpnPbcpllzseDmH42oWLjqaeQFeMoz3yRQHGx4ySXLUWs3C+B4/pH9HxdDmSkk9ltnqmvFUcu7ALrv48MuUzBqzVBwimmM1uJ2ThLQ79XU1wezuNqWHimTbiOV/Loc2Gu+diYEHsGzkB9A48DqYoecGpX5ECg+0lGKWSd2Io5z+MfOHH8AVsj10HPdaSZmvVu5pbeqkSmMjOi8KPFYLZzYooq8CKNBCq+7ckEezXhpvHPxTIyYmUJHeuJycHnBIFaIAcInspQJW6VVLNGup/Mt25bLxOTwXr2oO2lVNNQ+b8k8nGguAhBcaUNDoxjUS5emP/LpGgZc+8rfm89NzufqIb3hYSjuarmyTqKnoxbkgNVs207aUL3o/ZDsk4A+lEaG9h9bJMQ3dkGGgYie7HNtrUfGM/BEdcXJfREybYGXSGnCku/1I/MSLfflnE1WxJ1ptOfQx3uMJtg0IgzF/MZdXpGhLTrF+20LjrXSy7lANlOVgz7Oup82pNeCQRUpSBVjaeB4bvOevjt5Vtjek+LmmtPTEfikuLsx1sOIXcBdjVHOK9VkZUOmNIK6/5NQqTAp2cJNzQn+OW03mMnCFLFu33bLo1VJWyCgw2waXSdvwkbjyTw6IRldSFJAqPwoRa4muaajKL5/wOFzpVt/krTFmgl5SxRT5SAT9wIyd3RumB7lSffyUN1QsDS/FWKBWqy5N5o9W5RH+a03nWNcpeSGcTdJnoVG7VDiYBqh6dlb8RjA10e8lTpIsY2PFh69evwfo8LTzREZEJC1dAFyxZYJkttR7NWeuccBniBNUppVig9ooc8J5m84JXYOD6J5Z/N8Rc7IJCZKvX8KU0Q/c8HQXuxQyjiUuA0F7qKjBy/r0ur6EUtR0yycxE5Cv4gH";
+
+// The draft's key: its public key, and boxes sealed by Python.
+SealingKey vector = SealingKey::fromBytes(base64_decode_bytes(VECTOR_SEED));
+println(bin2hex(hash_bytes("sha256", vector->publicKey()->toBytes())) == VECTOR_PUBLIC_SHA256);
+println(bytes_to_string(vector->open(base64_decode_bytes(PYTHON_SEALED))),
+    len(vector->open(base64_decode_bytes(PYTHON_SEALED_EMPTY))));
+
+// Sizes, a round trip, and sealing that differs every time.
+SealingKey key = SealingKey::generate();
+SealingPublicKey publicKey = key->publicKey();
+byte[] data = string_to_bytes("the vault code is 4242");
+byte[] sealed = publicKey->seal(data);
+println(len(key->toBytes()), len(publicKey->toBytes()), len(sealed) - len(data), key->open(sealed) == data,
+    publicKey->seal(data) == sealed, len(key->open(publicKey->seal([]))));
+// Keys survive their bytes.
+SealingKey restored = SealingKey::fromBytes(key->toBytes());
+SealingPublicKey shared = SealingPublicKey::fromBytes(publicKey->toBytes());
+println(restored->open(shared->seal(data)) == data, restored->publicKey()->toBytes() == publicKey->toBytes());
+// Text, as URL-safe base64.
+foreach (["", "héllo, 世界 😀", str_repeat("long text ", 200)] as text) {
+    string token = publicKey->sealText(text);
+    println(len(token), str_contains(token, "+") || str_contains(token, "/") || str_contains(token, "="),
+        key->openText(token) == text);
+}
+
+// A change anywhere is detected: the version byte, the ML-KEM and X25519
+// parts of the X-Wing ciphertext, the ciphertext, and the tag.
+int detected = 0;
+foreach ([0, 1, 600, 1088, 1100, 1120, 1121, 1130, len(sealed) - 1] as i) {
+    byte[] changed = sealed[:];
+    changed[i] = to_byte((to_int(changed[i]) + 1) % 256);
+    try {
+        key->open(changed);
+    } catch (CryptoException e) {
+        detected++;
+    }
+}
+println("changes detected:", detected, "of 9");
+try {
+    SealingKey::generate()->open(sealed);
+} catch (CryptoException e) {
+    println(e->getMessage());
+}
+try {
+    key->open(sealed[:1136]);
+} catch (CryptoException e) {
+    println(e->getMessage());
+}
+try {
+    vector->openText(publicKey->sealText("not for you"));
+} catch (CryptoException e) {
+    println(e->getMessage());
+}
+
+// What isn't a key.
+try {
+    SealingKey::fromBytes(random_bytes(31));
+} catch (InvalidArgumentException e) {
+    println(e->getMessage());
+}
+byte[] tooHigh = publicKey->toBytes();
+foreach (range(1183) as i) {
+    tooHigh[i] = to_byte(255);
+}
+byte[] smallOrder = publicKey->toBytes();
+foreach (range(1184, 1215) as i) {
+    smallOrder[i] = to_byte(0);
+}
+// The wrong length; ML-KEM coefficients outside the modulus (FIPS 203's
+// check); and an X25519 point of small order.
+foreach ([publicKey->toBytes()[:1215], tooHigh, smallOrder] as bytes) {
+    try {
+        SealingPublicKey::fromBytes(bytes);
+        println("accepted");
+    } catch (InvalidArgumentException e) {
+        println(e->getMessage());
+    }
+}

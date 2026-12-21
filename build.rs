@@ -16,6 +16,11 @@
 //!   53c156e1ba416a20da8e65395daa132da0d80e76910424caca3fcdae7831d384, signed
 //!   by the release key in PCRE2's SECURITY.md) as a static library for
 //!   programs using std/regex;
+//! - mlkem-native, built from `vendor/mlkem-native-2.1.0.tar.gz` (sha256
+//!   ae8d178cc14c15721644898cbe36234a434568306e8d5e3000e36b538f41d598,
+//!   GitHub's archive of the v2.1.0 tag) with `stdlib/runtime/mlkem/qiq_mlkem.c`
+//!   as a static library of ML-KEM-768 for programs that seal data with
+//!   std/crypto's SealingPublicKey;
 //! - compiler-rt's builtins, built from `vendor/compiler-rt-18.1.8.src.tar.xz`
 //!   (sha256 e054e99a9c9240720616e927cb52363abbc8b4f1ef0286bad3df79ec8fdf892f,
 //!   LLVM's release) for arm64 only, where musl's `long double` is 128 bits
@@ -37,6 +42,7 @@ const COMPILER_RT: &str = "compiler-rt-18.1.8.src";
 const MBEDTLS: &str = "mbedtls-3.6.8";
 const SQLITE: &str = "sqlite-autoconf-3540100";
 const PCRE2: &str = "pcre2-10.49";
+const MLKEM: &str = "mlkem-native-2.1.0";
 /// PCRE2's options for the programs qiq builds: UTF-8 with Unicode
 /// properties, and the JIT compiler, which regex.c uses when the system
 /// allows executable memory.
@@ -336,6 +342,43 @@ fn build_sqlite(out: &Path, clang: &str, musl: &Path, arch: &Arch) -> (PathBuf, 
     (archive, source)
 }
 
+/// Builds ML-KEM-768 into `out/libmlkem.a`: qiq's wrapper,
+/// `stdlib/runtime/mlkem/qiq_mlkem.c`, which includes all of mlkem-native
+/// as one unit (its portable C, without the assembly backends). Rebuilt when
+/// the wrapper changes. Returns the archive.
+fn build_mlkem(out: &Path, clang: &str, musl: &Path, arch: &Arch) -> PathBuf {
+    let source = out.join(MLKEM).join("mlkem");
+    let archive = out.join("libmlkem.a");
+    let wrapper = Path::new("stdlib/runtime/mlkem/qiq_mlkem.c");
+    let stamp = out.join("mlkem-wrapper.c");
+    let current = std::fs::read(wrapper).unwrap();
+    if archive.exists() && std::fs::read(&stamp).ok().as_deref() == Some(current.as_slice()) {
+        return archive;
+    }
+    if !source.exists() {
+        let tarball = Path::new("vendor").join(format!("{MLKEM}.tar.gz"));
+        run(Command::new("tar").arg("xzf").arg(&tarball).arg("-C").arg(out).arg(format!("{MLKEM}/mlkem")).arg(format!("{MLKEM}/LICENSE")));
+    }
+    let object = out.join("qiq_mlkem.o");
+    run(Command::new(clang)
+        .args(arch.flags())
+        .args(["-O2", "-ffunction-sections", "-fdata-sections"])
+        .args(["-fno-stack-protector", "-nostdlibinc", "-isystem"])
+        .arg(musl.join("include"))
+        .arg("-I")
+        .arg(&source)
+        .arg("-c")
+        .arg(wrapper)
+        .arg("-o")
+        .arg(&object));
+    if archive.exists() {
+        std::fs::remove_file(&archive).unwrap();
+    }
+    run(Command::new(tool("LLVM_AR", "llvm-ar-18")).arg("rcs").arg(&archive).arg(&object));
+    std::fs::write(&stamp, current).unwrap();
+    archive
+}
+
 /// Builds PCRE2 into `out/libpcre2.a` once (again when PCRE2_OPTIONS
 /// change), compiled for Linux with musl. Returns the archive and the
 /// directory of pcre2.h.
@@ -500,6 +543,7 @@ fn main() {
     println!("cargo:rerun-if-changed=vendor/{MBEDTLS}.tar.bz2");
     println!("cargo:rerun-if-changed=vendor/{SQLITE}.tar.gz");
     println!("cargo:rerun-if-changed=vendor/{PCRE2}.tar.bz2");
+    println!("cargo:rerun-if-changed=vendor/{MLKEM}.tar.gz");
     println!("cargo:rerun-if-changed=vendor/tzdata.bin");
     println!("cargo:rerun-if-changed=stdlib/runtime");
 
@@ -531,6 +575,7 @@ fn main() {
          \x20   pub mbedtls: &'static [u8],\n\
          \x20   pub sqlite: &'static [u8],\n\
          \x20   pub pcre2: &'static [u8],\n\
+         \x20   pub mlkem: &'static [u8],\n\
          \x20   /// compiler-rt's builtins: empty where nothing needs them.\n\
          \x20   pub builtins: &'static [u8],\n\
          }\n",
@@ -546,6 +591,8 @@ fn main() {
         let (sqlite, sqlite_include) = build_sqlite(&dir, &clang, &musl, arch);
         // PCRE2 for std/regex.
         let (pcre2, pcre2_include) = build_pcre2(&dir, &clang, &musl, arch);
+        // ML-KEM-768 for std/crypto's sealed boxes.
+        let mlkem = build_mlkem(&dir, &clang, &musl, arch);
         let builtins = (arch.name == "aarch64").then(|| build_builtins(&dir, &clang, &musl, arch));
 
         // The C runtime, as bitcode. On arm64, where C's char is unsigned,
@@ -579,7 +626,7 @@ fn main() {
         let bytes = |path: &Path| format!("include_bytes!({:?})", path.display().to_string());
         let lib = musl.join("lib");
         embedded.push_str(&format!(
-            "\npub const {}: Platform = Platform {{\n    runtime: &[\n{runtime}    ],\n    crt1: {},\n    crti: {},\n    crtn: {},\n    libc: {},\n    mbedtls: {},\n    sqlite: {},\n    pcre2: {},\n    builtins: {},\n}};\n",
+            "\npub const {}: Platform = Platform {{\n    runtime: &[\n{runtime}    ],\n    crt1: {},\n    crti: {},\n    crtn: {},\n    libc: {},\n    mbedtls: {},\n    sqlite: {},\n    pcre2: {},\n    mlkem: {},\n    builtins: {},\n}};\n",
             arch.name.to_uppercase(),
             bytes(&lib.join("crt1.o")),
             bytes(&lib.join("crti.o")),
@@ -588,6 +635,7 @@ fn main() {
             bytes(&mbedtls),
             bytes(&sqlite),
             bytes(&pcre2),
+            bytes(&mlkem),
             builtins.as_deref().map_or("&[]".to_string(), bytes),
         ));
     }
