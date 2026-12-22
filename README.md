@@ -166,7 +166,9 @@ The `qiq` binary includes:
 - [Wild](https://github.com/davidlattimore/wild), under MIT or Apache-2.0
 - [musl libc](https://musl.libc.org/) 1.2.5, under the MIT license (`vendor/musl-1.2.5.tar.gz`, file `COPYRIGHT`)
 - [Mbed TLS](https://github.com/Mbed-TLS/mbedtls) 3.6.8, under Apache-2.0 or GPL-2.0-or-later (`vendor/mbedtls-3.6.8.tar.bz2`, file `LICENSE`)
+- [SQLite](https://sqlite.org/) 3.54.1, in the public domain (`vendor/sqlite-autoconf-3540100.tar.gz`, the notice at the top of `sqlite3.c`)
+- [PCRE2](https://github.com/PCRE2Project/pcre2) 10.49, under BSD-3-Clause with the PCRE2 exception, and its JIT compiler under BSD-2-Clause (`vendor/pcre2-10.49.tar.bz2`, file `LICENCE.md`)
 - [mlkem-native](https://github.com/pq-code-package/mlkem-native) 2.1.0, under Apache-2.0, ISC, or MIT (`vendor/mlkem-native-2.1.0.tar.gz`, file `LICENSE`)
 - the Rust crates listed in `Cargo.lock`, each under its own license
 
-Programs built with qiq are statically linked against musl. Programs that use sockets or `std/crypto` also include Mbed TLS, and programs that seal data with `SealingPublicKey` include mlkem-native. All three licenses are permissive. If you distribute such a program, their notices apply to it, just as glibc's do to an ordinary C program.
+Programs built with qiq are statically linked against musl. Programs that use sockets or `std/crypto` also include Mbed TLS, programs that use `std/sql` include SQLite, programs that use `std/regex` include PCRE2, and programs that seal data with `SealingPublicKey` include mlkem-native. All of these licenses are permissive, and SQLite has none at all. If you distribute such a program, their notices apply to it, just as glibc's do to an ordinary C program.
