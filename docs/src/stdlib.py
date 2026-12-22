@@ -38,34 +38,14 @@ def _ctype(name, purpose, characters, code, output):
 
 
 OVERVIEW = (
-    "The everyday parts of the standard library are available in every file without an <code>import</code>, "
-    "like PHP's built-in functions: the general functions (<code>len</code>, <code>print</code>, the conversions, "
-    "and the array, map, and JSON functions), the string functions, the exception classes, and the <code>Iterator</code> and <code>Iterable</code> interfaces that let <a href=\"control-structures.html#iterating-objects\">foreach loop over your own types</a>. They can't be "
-    "redeclared: declaring your own <code>substr</code> is a compile error. The rest is in modules that you "
-    "import by name, like Go's packages:</p>\n"
-    "<table><thead><tr><th>Import path</th><th>Contents</th></tr></thead><tbody>"
-    "<tr><td><code>std/file</code></td><td><a href=\"ref.files.html\">Files</a> (reading and writing them, paths, and directories) and the <a href=\"class.file.html\">File</a> class</td></tr>"
-    "<tr><td><code>std/time</code></td><td><a href=\"ref.datetime.html\">Date and time</a>, and the <a href=\"class.datetime.html\">DateTime</a> and <a href=\"class.duration.html\">Duration</a> classes</td></tr>"
-    "<tr><td><code>std/os</code></td><td>The <a href=\"ref.program.html\">program</a>: arguments, exit status, environment, and running other commands</td></tr>"
-    "<tr><td><code>std/memory</code></td><td><a href=\"function.gc-collect-cycles.html\">gc_collect_cycles</a></td></tr>"
-    "<tr><td><code>std/net</code></td><td>The <a href=\"class.socket.html\">Socket</a> and <a href=\"class.url.html\">Url</a> classes</td></tr>"
-    "<tr><td><code>std/net/http</code></td><td>The <a href=\"ref.http.html\">HTTP client</a> and URL encoding</td></tr>"
-    "<tr><td><code>std/net/http/server</code></td><td>The <a href=\"ref.http-server.html\">HTTP server</a></td></tr>"
-    "<tr><td><code>std/net/websocket</code></td><td><a href=\"ref.websocket.html\">WebSockets</a>: a client, and the server side for <code>http_serve</code>, with the <a href=\"class.websocket.html\">WebSocket</a> class</td></tr>"
-    "<tr><td><code>std/compress</code></td><td><a href=\"ref.compress.html\">Compression</a>: gzip, zlib, and raw deflate</td></tr>"
-    "<tr><td><code>std/crypto</code></td><td><a href=\"ref.crypto.html\">Hashing and encryption</a>: MD5, SHA-1, SHA-2, HMAC, hex, base64, password hashing, random bytes, AES-256-GCM encryption, signatures with the <a href=\"class.privatekey.html\">PrivateKey and PublicKey</a> classes, and post-quantum sealed boxes with the <a href=\"class.sealingkey.html\">SealingKey and SealingPublicKey</a> classes</td></tr>"
-    "<tr><td><code>std/async</code></td><td><a href=\"tasks.html\">Tasks</a>: <a href=\"ref.async.html\">spawn and launch</a>, the <a href=\"class.task.html\">Task and Job</a> classes, and <a href=\"class.channel.html\">Channel</a></td></tr>"
-    "<tr><td><code>std/collections</code></td><td><a href=\"class.collection.html\">Collections</a>: the <a href=\"class.arraylist.html\">ArrayList</a>, <a href=\"class.hashmap.html\">HashMap</a>, <a href=\"class.set.html\">Set</a>, <a href=\"class.deque.html\">Deque</a>, and <a href=\"class.priorityqueue.html\">PriorityQueue</a> classes, alongside the built-in arrays and maps</td></tr>"
-    "<tr><td><code>std/csv</code></td><td><a href=\"ref.csv.html\">CSV</a>: reading and writing CSV as rows, by column name, as objects, or a row at a time</td></tr>"
-    "<tr><td><code>std/testing</code></td><td>The <a href=\"class.test.html\"><code>Test</code></a> class that <a href=\"testing.html\">tests</a> take, for <code>qiq test</code></td></tr>"
-    "<tr><td><code>std/math</code></td><td><a href=\"ref.math.html\">Math</a>: rounding, roots, logarithms, trigonometry, <code>number_format</code>, and secure random numbers</td></tr>"
-    "<tr><td><code>std/regex</code></td><td><a href=\"ref.regex.html\">Regular expressions</a>, with PHP's <code>preg_*</code> functions, and the <a href=\"class.regexmatch.html\">RegexMatch</a> class</td></tr>"
-    "<tr><td><code>std/sql</code></td><td>SQL databases (SQLite, PostgreSQL, MySQL, and MariaDB): the <a href=\"class.database.html\">Database</a>, <a href=\"class.row.html\">Row</a>, and <a href=\"class.cursor.html\">Cursor</a> classes</td></tr>"
-    "</tbody></table>\n"
+    "The standard library's modules, which you import by name, like Go's packages. The everyday parts, such as "
+    "<code>len</code>, the string, array, and map functions, and the exception classes, need no import: they're "
+    "the <a href=\"globals.html\">globals</a>. Import what you use from a module by its path:</p>\n"
     "<pre class=\"code\">import File, file_get_contents from \"std/file\";\nimport date from \"std/time\";</pre>\n"
-    "<p>Names from these modules are free for your own code when you don't import them: a program can declare its "
-    "own <code>File</code> class or <code>time</code> function. Each function's page shows its import line. "
-    "Strings are UTF-8, and every position and length counts characters, not bytes."
+    "<p>Names from these modules are free for your own code when you don't import them: a program can declare its own "
+    "<code>File</code> class or <code>time</code> function. Each function's and class's page shows its import line. "
+    "Modules nest by their paths: <code>std/net/http</code> is part of <code>std/net</code>, but each is imported by its "
+    "own path."
 )
 
 STRINGS = {
@@ -1099,7 +1079,7 @@ OUTPUT = {
 GENERAL = {
     "slug": "general",
     "title": "General",
-    "intro": "<code>len</code> works on several types, so like <code>to_int</code> and the other conversions it's part of the compiler rather than declared in <code>stdlib/</code>. <code>gc_collect_cycles</code> controls memory management.",
+    "intro": "<code>len</code> works on several types, so like <code>to_int</code> and the other conversions it's part of the compiler rather than declared in <code>stdlib/</code>.",
     "functions": [
         {
             "name": "len",
@@ -4180,6 +4160,41 @@ string again = bytes_to_string(gzdecode(file_get_bytes("access.log.gz"), maxLeng
             "see_also": ["gzdeflate", "gzdecode"],
         },
     ],
+}
+
+# Modules that have no category of their own (their functions, if any, are
+# in a category of globals, as gc_collect_cycles is in General): a title and
+# an introduction for their pages. Every other module's page is its
+# category's.
+MODULE_PAGES = {
+    "std/collections": (
+        "Collections",
+        "Collection classes with methods, alongside the built-in arrays and maps: <a href=\"class.arraylist.html\">ArrayList</a>, "
+        "<a href=\"class.hashmap.html\">HashMap</a>, <a href=\"class.set.html\">Set</a>, <a href=\"class.deque.html\">Deque</a>, "
+        "and <a href=\"class.priorityqueue.html\">PriorityQueue</a>, which all share the <a href=\"class.collection.html\">Collection</a> "
+        "interface, so code can take any of them and chain <code>filter</code> and <code>map</code> over them.",
+    ),
+    "std/memory": (
+        "Memory",
+        "qiq frees memory by itself, with reference counting and a collector for reference cycles (see "
+        "<a href=\"memory.html\">Memory management</a>). This module has the one function for steering it.",
+    ),
+    "std/net": (
+        "Networking",
+        "TCP connections, optionally encrypted with TLS, with the <a href=\"class.socket.html\">Socket</a> class, and URLs with "
+        "<a href=\"class.url.html\">Url</a>. HTTP, its server, and WebSockets are in modules below it.",
+    ),
+    "std/sql": (
+        "SQL databases",
+        "SQLite, PostgreSQL, MySQL, and MariaDB, through one <a href=\"class.database.html\">Database</a> class: statements with "
+        "values for their placeholders, queries read as <a href=\"class.row.html\">Rows</a> or straight into objects, "
+        "<a href=\"class.cursor.html\">Cursors</a> for results too big for memory, and transactions.",
+    ),
+    "std/testing": (
+        "Testing",
+        "The <a href=\"class.test.html\">Test</a> class that every test receives from <code>qiq test</code>, with its assertions. "
+        "See <a href=\"testing.html\">Testing</a> for how tests are written and run.",
+    ),
 }
 
 CATEGORIES = [GENERAL, STRINGS, REGEX, MATH, ARRAYS, MAPS, FILES, CSV, DATES, JSON, HTTP, HTTP_SERVER, WEBSOCKET, COMPRESS, CRYPTO, PROGRAM, ASYNC, CONVERSIONS, OUTPUT]
