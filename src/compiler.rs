@@ -13960,10 +13960,15 @@ impl Emitter {
         // defaults: json_decode builds objects without
         // their constructors, but with their defaults, as `new` does, so a
         // property the JSON doesn't mention keeps the default its class gives.
+        // Only for the classes the program creates (used_classes, which has
+        // every class a decode can reach): an entry here keeps the function
+        // in the program, so listing every class would keep the defaults of
+        // the whole standard library in any program that decodes JSON.
+        let used: HashSet<u32> = self.used_classes.iter().copied().collect();
         let defaults: Vec<String> = (0..self.classes.len())
             .map(|class_id| {
                 let class = &self.classes[class_id];
-                if !class.is_interface && self.has_property_defaults(class_id as u32) {
+                if !class.is_interface && used.contains(&(class_id as u32)) && self.has_property_defaults(class_id as u32) {
                     format!("ptr @qiq_defaults.{}", class.symbol)
                 } else {
                     "ptr null".to_string()
@@ -19294,6 +19299,18 @@ mod tests {
         }
         // A format that isn't a literal is checked when the program runs.
         assert!(compile_source("string f = \"%s %s\"; string s = sprintf(f, 1);").is_ok());
+    }
+
+    #[test]
+    fn class_defaults_table_lists_only_classes_the_program_creates() {
+        // json_decode reads defaults from @qiq_class_defaults, so whatever it
+        // lists stays in the program: only classes the program can create,
+        // not every standard library class with defaults.
+        let ir = compile_source("class Point { public int x = 1; public Inner inner; } class Inner { public int[] tags = []; } \
+            class Unused { public int n = 5; } Point p = json_decode(\"{}\"); println(p->x);").unwrap();
+        let table = ir.lines().find(|line| line.starts_with("@qiq_class_defaults = ")).expect("the defaults table");
+        assert!(table.contains("@qiq_defaults.Point") && table.contains("@qiq_defaults.Inner"), "{table}");
+        assert!(!table.contains("@qiq_defaults.Unused") && !table.contains("Channel") && !table.contains("CsvReader"), "{table}");
     }
 
     #[test]
