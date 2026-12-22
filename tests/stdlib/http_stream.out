@@ -1,0 +1,20 @@
+HTTP/1.1 200 OK | true | no Content-Length: true | not gzipped: true
+chunk 7 = tick 1 | on time: true
+chunk 7 = tick 2 | on time: true
+chunk 7 = tick 3 | on time: true
+chunk 5 = done | on time: true
+last chunk: 0 | end: true
+again on the same connection: HTTP/1.1 200 OK
+first
+ | ResponseWriter::header: the status and headers were sent by flush()
+http_get /big: 960000
+http_get /ticks: tick 1
+tick 2
+tick 3
+done
+
+HTTP/1.0: true true true
+event: data: event 1
+server stopped in under a second: true
+the stream ended properly: true
+["events: ended because the client went away", "events: ended because the server is stopping"]

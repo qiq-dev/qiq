@@ -16,7 +16,7 @@
 // SIGTERM stop the server once the requests in progress finish. Functions
 // whose names start with "__" are internal to the standard library.
 
-import Exception, InvalidArgumentException, NetworkException, InvalidUtf8Exception from "exceptions";
+import Exception, RuntimeException, InvalidArgumentException, NetworkException, InvalidUtf8Exception from "exceptions";
 import File, is_dir, is_file, file_get_bytes, scandir from "file";
 import gmdate, date, time, microtime, usleep from "date";
 import exit from "program";
@@ -26,7 +26,8 @@ import strtolower, strtoupper, substr, strpos, str_contains, str_starts_with, st
 import urldecode, rawurldecode, rawurlencode, __http_hex from "http";
 import Url from "net";
 import gzencode, gzdecode from "compress";
-import __socket_write, __socket_write_more, __socket_write_bytes, __socket_read_line, __socket_read_exactly,
+import __socket_write, __socket_write_more, __socket_write_more_bytes, __socket_write_bytes, __socket_read_line,
+    __socket_read_exactly,
     __socket_close, __socket_peer, __socket_set_timeout, __server_listen, __server_listen_unix, __server_close,
     __server_next, __server_keep, __server_close_idle, __server_count_request, __server_stopping, __server_cpu_count,
     __server_start, __server_file_info, __socket_send_file from "net";
@@ -152,6 +153,14 @@ final class ResponseWriter {
     // WebSockets.
     private function(): void release;
     private __ServerWebSockets sockets = null;
+    // Streaming (flush): the request's protocol and method, whether the
+    // connection may stay open afterwards, and whether the head has been
+    // sent, with the body in chunks (HTTP/1.1) or until the connection
+    // closes (HTTP/1.0).
+    private string protocol = "HTTP/1.1";
+    private string method = "GET";
+    private bool keepAlive = false;
+    private bool streaming = false;
 
     function __construct() {
         this->release = function(): void {};
@@ -163,6 +172,7 @@ final class ResponseWriter {
 
     // Sets the status code (200 by default).
     function status(int code): void {
+        this->__notStreamed("status");
         if (code < 100 || code > 999) {
             throw new InvalidArgumentException("invalid HTTP status code " + to_string(code));
         }
@@ -175,6 +185,7 @@ final class ResponseWriter {
 
     // Sets a header, replacing any with the same name in any case.
     function header(string name, string value): void {
+        this->__notStreamed("header");
         foreach (map_keys(this->fields) as existing) {
             if (strtolower(existing) == strtolower(name)) {
                 unset(this->fields[existing]);
@@ -222,7 +233,73 @@ final class ResponseWriter {
         this->header("Content-Type", "text/plain; charset=utf-8");
     }
 
-    // The body written so far.
+    // Sends the response so far: the status and headers the first time, then
+    // the body written since the last flush, so the client gets it now
+    // rather than when the handler returns. For Server-Sent Events, progress
+    // reports, and large or slow responses. The body goes in chunks
+    // (Transfer-Encoding: chunked), or to an HTTP/1.0 client until the
+    // connection closes. Afterwards the status and headers can't change.
+    // Throws NetworkException if the client has gone away. With a
+    // ResponseWriter made by hand (not by http_serve), it does nothing.
+    function flush(): void {
+        if (this->connection < 0) {
+            return;
+        }
+        if (this->takenOver) {
+            throw new RuntimeException("flush: the connection belongs to a WebSocket");
+        }
+        // The head, the first time, then a chunk of what's been written.
+        string prefix = "";
+        if (!this->streaming) {
+            this->streaming = true;
+            if (this->protocol != "HTTP/1.1") {
+                this->keepAlive = false;
+            }
+            prefix = __server_head(this->protocol, this, this->keepAlive, -1) + "\r\n";
+        }
+        byte[] data = this->bytes();
+        this->body = [];
+        if (len(data) == 0 || this->method == "HEAD" || __server_bodyless(this->code)) {
+            if (prefix != "") {
+                __socket_write(this->connection, prefix);
+            }
+            return;
+        }
+        if (this->protocol == "HTTP/1.1") {
+            __socket_write_more(this->connection, prefix + sprintf("%x\r\n", len(data)));
+            __socket_write_more_bytes(this->connection, data);
+            __socket_write(this->connection, "\r\n");
+        } else {
+            __socket_write_more(this->connection, prefix);
+            __socket_write_bytes(this->connection, data);
+        }
+    }
+
+    // Whether flush has sent the head.
+    function __streaming(): bool {
+        return this->streaming;
+    }
+
+    function __keepAlive(): bool {
+        return this->keepAlive;
+    }
+
+    // After the handler of a streamed response: the rest of the body, then
+    // the last chunk.
+    function __finishStream(): void {
+        this->flush();
+        if (this->protocol == "HTTP/1.1" && this->method != "HEAD" && !__server_bodyless(this->code)) {
+            __socket_write(this->connection, "0\r\n\r\n");
+        }
+    }
+
+    function __notStreamed(string method): void {
+        if (this->streaming) {
+            throw new RuntimeException("ResponseWriter::" + method + ": the status and headers were sent by flush()");
+        }
+    }
+
+    // The body written so far (since the last flush).
     function bytes(): byte[] {
         this->__loadFile();
         return this->body;
@@ -257,7 +334,11 @@ final class ResponseWriter {
         this->body = body;
     }
 
-    function __attach(int connection, function(): void release, __ServerWebSockets sockets): void {
+    function __attach(int connection, function(): void release, __ServerWebSockets sockets, string protocol,
+        string method, bool keepAlive): void {
+        this->protocol = protocol;
+        this->method = method;
+        this->keepAlive = keepAlive;
         this->connection = connection;
         this->concurrent = sockets != null;
         this->release = release;
@@ -807,7 +888,8 @@ function http_gzip(function(Request, ResponseWriter): void handler, int minLengt
             unset(r->headers["content-length"]);
         }
         handler(r, w);
-        if (w->__takenOver()) {
+        if (w->__takenOver() || w->__streaming()) {
+            // Sent already (a WebSocket, or a response streamed with flush).
             return;
         }
         string vary = w->getHeader("Vary");
@@ -889,6 +971,13 @@ function __server_log(Request r, int status, double started): void {
     double millis = (microtime() - started) * 1000.0;
     File::stderr()->write(sprintf("[%s] %s [%d]: %s %s (%.1f ms)\n", date("D M j H:i:s Y"), r->remoteAddress, status,
         r->method, target, millis));
+}
+
+// Whether the server has been asked to stop (SIGINT or SIGTERM): for a
+// handler that streams for a long time, such as Server-Sent Events, to end
+// its response, since the server waits for requests in progress to finish.
+function http_stopping(): bool {
+    return __server_stopping();
 }
 
 // Serves HTTP on `address`, calling `handler` for each request:
@@ -1277,31 +1366,37 @@ function __server_request(int connection, string line, string peer, function(Req
         return __ServerNext::CLOSE;
     }
     ResponseWriter writer = new ResponseWriter();
-    writer->__attach(connection, release, sockets);
+    writer->__attach(connection, release, sockets, protocol, method, keepAlive);
     try {
         handler(request, writer);
-    } catch (Exception e) {
-        // As an uncaught exception is reported: where it was thrown, and
-        // the functions it passed through.
-        string where = e->getLine() > 0 ? e->getFile() + ":" + to_string(e->getLine()) + ": " : "";
-        string report = "qiq: 500 " + method + " " + target + ": " + where + e->getMessage() + "\n";
-        string[] trace = e->getTrace();
-        if (len(trace) > 1) {
-            foreach (trace as frame) {
-                report = report + "    at " + frame + "\n";
-            }
+    } catch (NetworkException e) {
+        // A streamed response whose client went away: nothing to report.
+        if (writer->__streaming()) {
+            return __ServerNext::CLOSE;
         }
-        File::stderr()->write(report);
+        __server_report(method, target, e);
+        writer->__reset();
+        writer->error(500);
+    } catch (Exception e) {
+        __server_report(method, target, e);
         if (writer->__takenOver()) {
             // A WebSocket's handler failed: there's no response to send.
             __socket_close(connection);
             return __ServerNext::TAKEN;
+        }
+        if (writer->__streaming()) {
+            // The status was sent: all there is to do is stop.
+            return __ServerNext::CLOSE;
         }
         writer->__reset();
         writer->error(500);
     }
     if (writer->__takenOver()) {
         return __ServerNext::TAKEN;
+    }
+    if (writer->__streaming()) {
+        writer->__finishStream();
+        return writer->__keepAlive() && !__server_stopping() ? __ServerNext::KEEP : __ServerNext::CLOSE;
     }
     if (__server_stopping()) {
         keepAlive = false;
@@ -1316,33 +1411,48 @@ function __server_reply_error(int connection, int code, string protocol): void {
     __server_send(connection, protocol, "GET", writer, false);
 }
 
-function __server_send(int connection, string protocol, string method, ResponseWriter writer, bool keepAlive): void {
-    int code = writer->statusCode();
-    // A file body is sent from the file; anything else from `body`.
-    string file = writer->__file();
-    byte[] body = [];
-    int length = writer->__fileLength();
-    if (file == null) {
-        body = writer->bytes();
-        length = len(body);
+// Reports an exception a handler threw, as an uncaught exception is reported:
+// where it was thrown, and the functions it passed through.
+function __server_report(string method, string target, Exception e): void {
+    string where = e->getLine() > 0 ? e->getFile() + ":" + to_string(e->getLine()) + ": " : "";
+    string report = "qiq: 500 " + method + " " + target + ": " + where + e->getMessage() + "\n";
+    string[] trace = e->getTrace();
+    if (len(trace) > 1) {
+        foreach (trace as frame) {
+            report = report + "    at " + frame + "\n";
+        }
     }
+    File::stderr()->write(report);
+}
+
+// Whether a status never has a body: 1xx, 204, and 304.
+function __server_bodyless(int code): bool {
+    return code == 204 || code == 304 || code < 200;
+}
+
+// The status line and headers (without the blank line after them), with a
+// Content-Length of `length`, or for -1 (a streamed body) chunked on
+// HTTP/1.1 and nothing on HTTP/1.0, which reads to the connection's end.
+function __server_head(string protocol, ResponseWriter writer, bool keepAlive, int length): string {
+    int code = writer->statusCode();
     string head = protocol + " " + to_string(code) + " " + __server_reason(code) + "\r\n";
-    map[string, string] fields = writer->__fields();
     if (writer->getHeader("Date") == null) {
         head = head + "Date: " + gmdate("D, d M Y H:i:s") + " GMT\r\n";
     }
-    bool bodyless = code == 204 || code == 304 || code < 200;
+    bool bodyless = __server_bodyless(code);
     if (writer->getHeader("Content-Type") == null && !bodyless) {
         head = head + "Content-Type: text/plain; charset=utf-8\r\n";
     }
-    foreach (fields as name => value) {
+    foreach (writer->__fields() as name => value) {
         string lower = strtolower(name);
         if (lower != "content-length" && lower != "connection" && lower != "transfer-encoding") {
             head = head + name + ": " + value + "\r\n";
         }
     }
-    if (!bodyless) {
+    if (!bodyless && length >= 0) {
         head = head + "Content-Length: " + to_string(length) + "\r\n";
+    } else if (!bodyless && protocol == "HTTP/1.1") {
+        head = head + "Transfer-Encoding: chunked\r\n";
     }
     if (keepAlive) {
         if (protocol == "HTTP/1.0") {
@@ -1351,7 +1461,20 @@ function __server_send(int connection, string protocol, string method, ResponseW
     } else {
         head = head + "Connection: close\r\n";
     }
-    bool sendBody = method != "HEAD" && !bodyless && length > 0;
+    return head;
+}
+
+function __server_send(int connection, string protocol, string method, ResponseWriter writer, bool keepAlive): void {
+    // A file body is sent from the file; anything else from `body`.
+    string file = writer->__file();
+    byte[] body = [];
+    int length = writer->__fileLength();
+    if (file == null) {
+        body = writer->bytes();
+        length = len(body);
+    }
+    string head = __server_head(protocol, writer, keepAlive, length);
+    bool sendBody = method != "HEAD" && !__server_bodyless(writer->statusCode()) && length > 0;
     if (!sendBody) {
         __socket_write(connection, head + "\r\n");
         return;

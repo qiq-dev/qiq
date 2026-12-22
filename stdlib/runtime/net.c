@@ -490,6 +490,13 @@ QIQ_GUARDED_VOID(qiq_stdlib___socket_write_more, (int64_t handle, const char *te
     qiq_send_flagged(socket, (const unsigned char *)text, strlen(text), true);
 }
 
+// Bytes, with more to follow straight after (a streamed chunk's data).
+QIQ_GUARDED_VOID(qiq_stdlib___socket_write_more_bytes, (int64_t handle, void *data), (handle, data)) {
+    QiqSocket *socket = qiq_socket(handle);
+    if (data == NULL) qiq_throw(QIQ_RUNTIME_EXCEPTION, "cannot write a null array");
+    qiq_send_flagged(socket, QIQ_ARRAY_DATA(data), (size_t)QIQ_ARRAY_LENGTH(data), true);
+}
+
 QIQ_GUARDED_VOID(qiq_stdlib___socket_write, (int64_t handle, const char *text), (handle, text)) {
     QiqSocket *socket = qiq_socket(handle);
     if (text == NULL) qiq_throw(QIQ_RUNTIME_EXCEPTION, "cannot write a null string");

@@ -1,0 +1,130 @@
+// Streaming responses: ResponseWriter::flush sends what's been written so
+// far, in chunks, and http_stopping lets a long stream end when the server
+// stops. Raw sockets check when each piece arrives and what's on the wire.
+import launch, spawn, Job, Task from "std/async";
+import http_serve, http_gzip, http_stopping, Router, Request, ResponseWriter from "std/net/http/server";
+import http_get from "std/net/http";
+import Socket from "std/net";
+import exec, getpid from "std/os";
+import usleep, hrtime from "std/time";
+
+string[] log = [];
+Router router = new Router();
+// Three pieces, 300 ms apart.
+router->handle("GET /ticks", function(Request r, ResponseWriter w): void {
+    w->header("Content-Type", "text/plain");
+    foreach (range(1, 3) as n) {
+        w->write("tick " + to_string(n) + "\n");
+        w->flush();
+        usleep(300000);
+    }
+    w->write("done\n");
+});
+// Server-Sent Events until the client goes or the server stops.
+router->handle("GET /events", function(Request r, ResponseWriter w): void {
+    w->header("Content-Type", "text/event-stream");
+    w->header("Cache-Control", "no-cache");
+    int n = 0;
+    try {
+        while (!http_stopping()) {
+            n++;
+            w->write("data: event " + to_string(n) + "\n\n");
+            w->flush();
+            usleep(100000);
+        }
+        log[] = "events: ended because the server is stopping";
+    } catch (NetworkException e) {
+        log[] = "events: ended because the client went away";
+        throw e;
+    }
+});
+router->handle("GET /late-header", function(Request r, ResponseWriter w): void {
+    w->write("first");
+    w->flush();
+    try {
+        w->header("X-Late", "1");
+    } catch (RuntimeException e) {
+        w->write(" | " + e->getMessage());
+    }
+});
+router->handle("GET /big", function(Request r, ResponseWriter w): void {
+    w->header("Content-Type", "text/plain");
+    foreach (range(100) as i) {
+        w->write(str_repeat("line of a big streamed response\n", 300));
+        w->flush();
+    }
+});
+Job server = launch(function(): void {
+    http_serve("127.0.0.1:18769", http_gzip(router->handler()), workers: 1, concurrency: 20);
+});
+usleep(100000);
+
+// When each piece arrives, over a raw connection.
+Socket s = Socket::connect("127.0.0.1", 18769);
+s->write("GET /ticks HTTP/1.1\r\nHost: x\r\nAccept-Encoding: gzip\r\n\r\n");
+int start = hrtime();
+string[] head = [];
+string line = s->readLine();
+while (line != "") {
+    head[] = line;
+    line = s->readLine();
+}
+println(head[0], "|", in_array("Transfer-Encoding: chunked", head), "| no Content-Length:",
+    !in_array("Content-Length", head),
+    "| not gzipped:", !in_array("Content-Encoding: gzip", head));
+foreach (range(4) as i) {
+    string size = s->readLine();
+    string data = s->readLine();
+    s->readLine();
+    int at = (hrtime() - start) / 1000000;
+    println("chunk", size, "=", data, "| on time:", at >= i * 300 - 50 && at < i * 300 + 250);
+}
+println("last chunk:", s->readLine(), "| end:", s->readLine() == "");
+// The connection stays open for another request.
+s->write("GET /late-header HTTP/1.1\r\nHost: x\r\n\r\n");
+line = s->readLine();
+println("again on the same connection:", line);
+while (line != "") {
+    line = s->readLine();
+}
+// A chunk's data and its CRLF read as one line here.
+s->readLine();
+println(s->readLine());
+s->readLine();
+println(s->readLine());
+s->close();
+
+// http_get reads a chunked response whole.
+println("http_get /big:", len(http_get("http://127.0.0.1:18769/big")->bytes));
+println("http_get /ticks:", http_get("http://127.0.0.1:18769/ticks")->text());
+
+// HTTP/1.0: no chunks; the body runs to the end of the connection.
+Socket old = Socket::connect("127.0.0.1", 18769);
+old->write("GET /ticks HTTP/1.0\r\n\r\n");
+string all = bytes_to_string(old->readAll());
+println("HTTP/1.0:", str_contains(all, "Connection: close"), !str_contains(all, "chunked"),
+    str_ends_with(all, "tick 3\ndone\n"));
+
+// A client that leaves an event stream: its handler ends.
+Socket leaving = Socket::connect("127.0.0.1", 18769);
+leaving->write("GET /events HTTP/1.1\r\nHost: x\r\n\r\n");
+line = leaving->readLine();
+while (line != "") {
+    line = leaving->readLine();
+}
+leaving->readLine();
+println("event:", leaving->readLine());
+leaving->close();
+usleep(500000);
+
+// One that stays until the server stops.
+Socket staying = Socket::connect("127.0.0.1", 18769);
+staying->write("GET /events HTTP/1.1\r\nHost: x\r\n\r\n");
+usleep(300000);
+start = hrtime();
+exec(["kill", "-TERM", to_string(getpid())]);
+server->join();
+println("server stopped in under a second:", (hrtime() - start) / 1000000 < 1000);
+string rest = bytes_to_string(staying->readAll());
+println("the stream ended properly:", str_ends_with(rest, "0\r\n\r\n"));
+println(log);
