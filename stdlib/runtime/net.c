@@ -1313,3 +1313,50 @@ QIQ_GUARDED(bool, qiq_stdlib___websocket_valid_utf8, false, (void *data), (data)
     }
     return true;
 }
+
+// Waits up to `milliseconds` (or forever, if negative) for data to read:
+// true when there is some, or the connection has ended or failed (the read
+// that follows says which); false if the time ran out. For std/net/websocket,
+// which waits for the next frame this way so that a quiet connection can be
+// pinged. Over TLS, a record that carries no data (such as a TLS 1.3 session
+// ticket) is read and doesn't count, and data it reads is kept for the read.
+QIQ_GUARDED(bool, qiq_stdlib___socket_wait_readable, false, (int64_t handle, int64_t milliseconds), (handle, milliseconds)) {
+    QiqSocket *socket = qiq_socket(handle);
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    int64_t deadline = (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000 + milliseconds;
+    for (;;) {
+        if (socket->start < socket->end || socket->eof) return true;
+        if (socket->tls && mbedtls_ssl_get_bytes_avail(&socket->ssl) > 0) return true;
+        int wait_ms = -1;
+        if (milliseconds >= 0) {
+            clock_gettime(CLOCK_MONOTONIC, &now);
+            int64_t left = deadline - ((int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000);
+            if (left <= 0) return false;
+            wait_ms = left > 2000000000 ? 2000000000 : (int)left;
+        }
+        struct pollfd poller = {.fd = socket->fd, .events = POLLIN};
+        int ready = qiq_poll(&poller, 1, wait_ms);
+        if (ready < 0) {
+            if (errno == EINTR) continue;
+            return true;
+        }
+        if (ready == 0) return false;
+        if (!socket->tls) return true;
+        // Read the record: data is kept in the buffer, and a record without
+        // any means waiting on.
+        socket->start = socket->end = 0;
+        int code = mbedtls_ssl_read(&socket->ssl, socket->buffer, QIQ_SOCKET_BUFFER);
+        if (code > 0) {
+            socket->end = (size_t)code;
+            return true;
+        }
+        if (code == MBEDTLS_ERR_SSL_WANT_READ || code == MBEDTLS_ERR_SSL_WANT_WRITE) continue;
+#ifdef MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET
+        if (code == MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET) continue;
+#endif
+        if (code == 0 || code == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY || code == MBEDTLS_ERR_NET_CONN_RESET) socket->eof = true;
+        // Anything else: the read that follows reports it.
+        return true;
+    }
+}

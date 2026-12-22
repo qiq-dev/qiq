@@ -34,8 +34,8 @@ import strtolower, strpos, substr, str_contains, explode, implode, trim, string_
     from "string";
 import base64_encode_bytes, base64_decode_bytes, hash_bytes, random_bytes from "crypto";
 import Url, __socket_connect, __socket_write, __socket_write_bytes, __socket_read_line, __socket_read_exactly,
-    __socket_close, __socket_set_timeout, __websocket_mask, __websocket_valid_utf8 from "net";
-import Request, ResponseWriter from "server";
+    __socket_close, __socket_set_timeout, __socket_wait_readable, __websocket_mask, __websocket_valid_utf8 from "net";
+import Request, ResponseWriter, __ServerWebSockets from "server";
 
 // A message received on a WebSocket: text or binary.
 final class WebSocketMessage {
@@ -78,8 +78,10 @@ final class WebSocketMessage {
 // so `foreach (ws as message)` reads them until the connection closes.
 //
 // One task should read messages; any task can send them at the same time,
-// since sends wait their turn. Waiting for a message never times out, so a
-// connection can stay idle for as long as both ends keep it open.
+// since sends wait their turn. While it waits, a connection that's been
+// quiet for `pingInterval` seconds is pinged, and closed as lost (1006) if
+// nothing comes back in as long again, so a peer that vanished is noticed.
+// With a pingInterval of 0, waiting for a message never times out.
 final class WebSocket implements Iterator<WebSocketMessage> {
     private int handle;
     // A server's WebSocket reads masked frames and writes unmasked ones; a
@@ -101,30 +103,49 @@ final class WebSocket implements Iterator<WebSocketMessage> {
     private string reason = "";
     // A message hasNext read for next to return.
     private WebSocketMessage pending = null;
+    private int pingInterval;
+    // Called once, when the connection closes: for a server's WebSocket,
+    // to stop counting it (http_serve's maxWebSockets).
+    private function(): void whenClosed;
 
-    private function __construct(int handle, bool server, string agreed, int maxMessageSize) {
+    private function __construct(int handle, bool server, string agreed, int maxMessageSize, int pingInterval) {
         this->handle = handle;
         this->server = server;
         this->agreed = agreed;
         this->maxMessageSize = maxMessageSize;
+        this->pingInterval = pingInterval;
         this->turn = new Channel<bool>(1);
+        this->whenClosed = function(): void {};
     }
 
-    static function __open(int handle, bool server, string agreed, int maxMessageSize): WebSocket {
-        return new WebSocket(handle, server, agreed, maxMessageSize);
+    static function __open(int handle, bool server, string agreed, int maxMessageSize, int pingInterval): WebSocket {
+        return new WebSocket(handle, server, agreed, maxMessageSize, pingInterval);
+    }
+
+    function __onClose(function(): void action): void {
+        this->whenClosed = action;
+    }
+
+    // When the server stops: closes with 1001 (going away).
+    function __shutdown(): void {
+        if (this->isOpen()) {
+            this->close(1001, "the server is shutting down");
+        }
     }
 
     // Connects to `url` ("ws://" or "wss://", encrypted with TLS) and does
     // the opening handshake, sending `headers` too, such as Authorization or
     // Cookie. `protocols` are the subprotocols to offer, in order of
     // preference; protocol() says which the server chose. `timeout` is how
-    // many seconds connecting and the handshake may take. Throws
+    // many seconds connecting and the handshake may take, and afterwards the
+    // most each frame may take to send or arrive once it's begun. See the
+    // class for `pingInterval`. Throws
     // NetworkException if the connection fails, HttpException (with the
     // status as its code) if the server answers without switching to
     // WebSocket, and InvalidArgumentException for a URL that isn't ws:// or
     // wss://.
     static function connect(string url, map[string, string] headers = null, string[] protocols = null, int timeout = 30,
-        int maxMessageSize = 1048576): WebSocket {
+        int maxMessageSize = 1048576, int pingInterval = 30): WebSocket {
         Url parsed = Url::parse(url);
         string scheme = strtolower(parsed->scheme() ?? "");
         if (scheme != "ws" && scheme != "wss") {
@@ -133,7 +154,7 @@ final class WebSocket implements Iterator<WebSocketMessage> {
         if (parsed->host() == null || parsed->host() == "") {
             throw new InvalidArgumentException("WebSocket::connect: the URL has no host: " + url);
         }
-        __websocket_check_size("WebSocket::connect", maxMessageSize);
+        __websocket_check_size("WebSocket::connect", maxMessageSize, pingInterval);
         bool tls = scheme == "wss";
         int port = parsed->port() > 0 ? parsed->port() : (tls ? 443 : 80);
         string host = str_contains(parsed->host(), ":") ? "[" + parsed->host() + "]" : parsed->host();
@@ -220,8 +241,7 @@ final class WebSocket implements Iterator<WebSocketMessage> {
                 throw new NetworkException("WebSocket::connect: " + url + " chose a subprotocol that wasn't offered: "
                     + agreed);
             }
-            __socket_set_timeout(handle, 2000001);
-            return new WebSocket(handle, false, agreed, maxMessageSize);
+            return new WebSocket(handle, false, agreed, maxMessageSize, pingInterval);
         } catch (Exception e) {
             __socket_close(handle);
             throw e;
@@ -383,6 +403,14 @@ final class WebSocket implements Iterator<WebSocketMessage> {
         int kind = -1;
         byte[] data = [];
         while (true) {
+            if (!this->__waitForFrame()) {
+                if (this->code == 0 || !this->closeSent) {
+                    this->code = 1006;
+                    this->reason = "no answer to a ping";
+                }
+                this->__finish();
+                return null;
+            }
             byte[] head = __socket_read_exactly(this->handle, 2);
             int first = to_int(head[0]);
             int second = to_int(head[1]);
@@ -465,6 +493,25 @@ final class WebSocket implements Iterator<WebSocketMessage> {
         }
     }
 
+    // Waits for the next frame to start: false if the connection is lost.
+    // Once this end has sent a close, the other end has five seconds to
+    // answer. Otherwise a quiet connection is pinged after `pingInterval`
+    // seconds, and lost if nothing comes in as long again.
+    function __waitForFrame(): bool {
+        if (this->closeSent) {
+            return __socket_wait_readable(this->handle, 5000);
+        }
+        if (this->pingInterval <= 0) {
+            return __socket_wait_readable(this->handle, -1);
+        }
+        int wait = this->pingInterval * 1000;
+        if (__socket_wait_readable(this->handle, wait)) {
+            return true;
+        }
+        this->__write(9, []);
+        return __socket_wait_readable(this->handle, wait);
+    }
+
     // The other end's close frame, with `payload`: answers it (unless this
     // end started closing) and closes the connection.
     function __closed(byte[] payload): WebSocketMessage {
@@ -542,6 +589,9 @@ final class WebSocket implements Iterator<WebSocketMessage> {
             this->closed = true;
             this->finishLater = false;
             __socket_close(this->handle);
+            function(): void action = this->whenClosed;
+            this->whenClosed = function(): void {};
+            action();
         }
     }
 }
@@ -558,8 +608,11 @@ final class WebSocket implements Iterator<WebSocketMessage> {
 // A WebSocket keeps its connection open, so the server must run requests
 // as tasks: http_serve's concurrency above 1. Otherwise it throws
 // RuntimeException, as it does for a ResponseWriter not from http_serve.
-function websocket_accept(Request r, ResponseWriter w, string[] protocols = null,
-    int maxMessageSize = 1048576): WebSocket {
+// The request's concurrency slot is given back, and the WebSocket counts
+// against http_serve's maxWebSockets instead: past that, the answer is 503
+// Service Unavailable (and null). See WebSocket for `pingInterval`.
+function websocket_accept(Request r, ResponseWriter w, string[] protocols = null, int maxMessageSize = 1048576,
+    int pingInterval = 30): WebSocket {
     if (w->__connection() < 0) {
         throw new RuntimeException("websocket_accept: this ResponseWriter isn't from http_serve");
     }
@@ -567,7 +620,7 @@ function websocket_accept(Request r, ResponseWriter w, string[] protocols = null
         throw new RuntimeException("websocket_accept: a WebSocket keeps its connection open, so http_serve must "
             + "run requests as tasks: give it a concurrency above 1");
     }
-    __websocket_check_size("websocket_accept", maxMessageSize);
+    __websocket_check_size("websocket_accept", maxMessageSize, pingInterval);
     if ((r->header("Sec-WebSocket-Version") ?? "") != "13" && r->header("Sec-WebSocket-Key") != null) {
         w->error(426, "426 Upgrade Required: this server speaks WebSocket version 13");
         w->header("Sec-WebSocket-Version", "13");
@@ -608,11 +661,25 @@ function websocket_accept(Request r, ResponseWriter w, string[] protocols = null
             head = head + name + ": " + value + "\r\n";
         }
     }
+    __ServerWebSockets sockets = w->__sockets();
+    if (sockets->open >= sockets->limit) {
+        w->error(503, "503 Service Unavailable: this server has as many WebSockets open as it can take");
+        w->header("Retry-After", "5");
+        return null;
+    }
     int connection = w->__connection();
     w->__takeOver();
     __socket_write(connection, head + "\r\n");
-    __socket_set_timeout(connection, 2000001);
-    return WebSocket::__open(connection, true, agreed, maxMessageSize);
+    __socket_set_timeout(connection, 30);
+    WebSocket ws = WebSocket::__open(connection, true, agreed, maxMessageSize, pingInterval);
+    int id = sockets->add(function(): void {
+        ws->__shutdown();
+    });
+    ws->__onClose(function(): void {
+        sockets->remove(id);
+    });
+    w->__release();
+    return ws;
 }
 
 // Sec-WebSocket-Accept for `key`: SHA-1 of it and the protocol's GUID, in
@@ -639,9 +706,12 @@ function __websocket_valid_code(int code): bool {
     return code >= 1000 && code <= 1014 && code != 1004 && code != 1005 && code != 1006;
 }
 
-function __websocket_check_size(string caller, int maxMessageSize): void {
+function __websocket_check_size(string caller, int maxMessageSize, int pingInterval): void {
     if (maxMessageSize < 1) {
         throw new InvalidArgumentException(caller + ": maxMessageSize must be at least 1");
+    }
+    if (pingInterval < 0) {
+        throw new InvalidArgumentException(caller + ": pingInterval can't be negative");
     }
 }
 

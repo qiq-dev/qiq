@@ -1,0 +1,89 @@
+// WebSockets on http_serve, past one request: they give their concurrency
+// slot back (so ordinary requests still get one), count against
+// maxWebSockets, are pinged when quiet and dropped when they don't answer,
+// and are closed with 1001 when the server stops.
+import launch, spawn, Job, Task from "std/async";
+import http_serve, Request, ResponseWriter from "std/net/http/server";
+import http_get from "std/net/http";
+import Socket from "std/net";
+import WebSocket, WebSocketMessage, websocket_accept from "std/net/websocket";
+import base64_encode_bytes, random_bytes from "std/crypto";
+import exec, getpid from "std/os";
+import usleep, hrtime from "std/time";
+
+string[] closes = [];
+Job server = launch(function(): void {
+    http_serve("127.0.0.1:18765", function(Request r, ResponseWriter w): void {
+        if (r->path == "/plain") {
+            w->write("plain");
+            return;
+        }
+        WebSocket ws = websocket_accept(r, w, pingInterval: 1);
+        if (ws == null) {
+            return;
+        }
+        foreach (ws as message) {
+            ws->sendMessage(message);
+        }
+        closes[] = r->path + " " + to_string(ws->closeCode()) + " " + ws->closeReason();
+    }, workers: 1, concurrency: 2, maxWebSockets: 4);
+});
+usleep(100000);
+string base = "ws://127.0.0.1:18765";
+
+// Three WebSockets, each with a task reading, on a server with only two
+// slots: a plain request still gets one.
+WebSocket[] sockets = [];
+Task<string>[] readers = [];
+foreach (range(3) as n) {
+    WebSocket ws = WebSocket::connect(base + "/ws" + to_string(n), pingInterval: 0);
+    sockets[] = ws;
+    readers[] = spawn(function(): string {
+        string seen = "";
+        foreach (ws as m) {
+            seen = m->text();
+        }
+        return seen + " | closed " + to_string(ws->closeCode()) + " " + ws->closeReason();
+    });
+}
+println("plain request with 3 WebSockets open and 2 slots:", http_get("http://127.0.0.1:18765/plain")->text());
+
+// A client that never answers: pinged after a second, dropped after two.
+Socket raw = Socket::connect("127.0.0.1", 18765);
+raw->write("GET /silent HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: "
+    + base64_encode_bytes(random_bytes(16)) + "\r\nSec-WebSocket-Version: 13\r\n\r\n");
+println(raw->readLine());
+while (raw->readLine() != "") {}
+try {
+    WebSocket::connect(base + "/fifth");
+} catch (HttpException e) {
+    println("fifth, past maxWebSockets:", e->getCode());
+}
+int start = hrtime();
+byte[] got = raw->readAll();
+int took = (hrtime() - start) / 1000000;
+println("silent client got a ping:", len(got) >= 2 && to_int(got[0]) == 137, "and was dropped after about 2 s:",
+    took > 1500 && took < 3500);
+raw->close();
+// Its place is free again: this one is the fourth open.
+WebSocket again = WebSocket::connect(base + "/again", pingInterval: 0);
+println("another after the silent one was dropped:", again->isOpen());
+again->close();
+
+// The readers stay open through 2.5 quiet seconds: they answer the
+// server's pings.
+usleep(2500000);
+foreach (range(3) as n) {
+    sockets[n]->send("still here " + to_string(n));
+}
+usleep(200000);
+
+// Stopping the server closes the WebSockets with 1001.
+start = hrtime();
+exec(["kill", "-TERM", to_string(getpid())]);
+server->join();
+println("server stopped in under 2 s:", (hrtime() - start) / 1000000 < 2000);
+foreach (readers as reader) {
+    println(reader->await());
+}
+println(sort(closes));

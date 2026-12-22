@@ -18,7 +18,7 @@
 
 import Exception, InvalidArgumentException, NetworkException, InvalidUtf8Exception from "exceptions";
 import File, is_dir, is_file, file_get_bytes, scandir from "file";
-import gmdate, date, time, microtime from "date";
+import gmdate, date, time, microtime, usleep from "date";
 import exit from "program";
 import launch, Channel from "async";
 import strtolower, strtoupper, substr, strpos, str_contains, str_starts_with, str_ends_with, explode, implode, trim,
@@ -146,8 +146,14 @@ final class ResponseWriter {
     private int connection = -1;
     private bool concurrent = false;
     private bool takenOver = false;
+    // With concurrency: gives the request's slot back (for a WebSocket,
+    // which then counts against `sockets` instead), and the worker's
+    // WebSockets.
+    private function(): void release;
+    private __ServerWebSockets sockets = null;
 
     function __construct() {
+        this->release = function(): void {};
         this->code = 200;
         this->fields = {};
         this->body = [];
@@ -244,9 +250,20 @@ final class ResponseWriter {
         return this->file;
     }
 
-    function __attach(int connection, bool concurrent): void {
+    function __attach(int connection, function(): void release, __ServerWebSockets sockets): void {
         this->connection = connection;
-        this->concurrent = concurrent;
+        this->concurrent = sockets != null;
+        this->release = release;
+        this->sockets = sockets;
+    }
+
+    function __release(): void {
+        function(): void release = this->release;
+        release();
+    }
+
+    function __sockets(): __ServerWebSockets {
+        return this->sockets;
     }
 
     function __connection(): int {
@@ -779,11 +796,17 @@ function __server_log(Request r, int status, double started): void {
 // server is behind a proxy such as nginx, and Request::remoteAddress and
 // Request::scheme come from the proxy's X-Forwarded-For (or X-Real-IP) and
 // X-Forwarded-Proto headers. Returns after SIGINT or SIGTERM, once the
-// workers have finished their requests.
+// workers have finished their requests. With concurrency, each worker also
+// holds up to `maxWebSockets` WebSockets (std/net/websocket), which don't
+// count against `concurrency`; when the server stops, they're closed with
+// code 1001, waiting up to 5 seconds for them.
 function http_serve(string address, function(Request, ResponseWriter): void handler, int workers = 0,
-    bool trustProxy = false, int concurrency = 1): void {
+    bool trustProxy = false, int concurrency = 1, int maxWebSockets = 1000): void {
     if (concurrency < 1) {
         throw new InvalidArgumentException("http_serve: concurrency must be at least 1");
+    }
+    if (maxWebSockets < 0) {
+        throw new InvalidArgumentException("http_serve: maxWebSockets can't be negative");
     }
     int listener = __server_open(address);
     int count = workers;
@@ -806,10 +829,10 @@ function http_serve(string address, function(Request, ResponseWriter): void hand
             if (connection < 0) {
                 break;
             }
-            __server_finish(connection, __server_serve_one(connection, handler, trustProxy, false));
+            __server_finish(connection, __server_serve_one(connection, handler, trustProxy, function(): void {}, null));
         }
     } else {
-        __server_serve_concurrently(listener, handler, trustProxy, concurrency);
+        __server_serve_concurrently(listener, handler, trustProxy, concurrency, maxWebSockets);
     }
     __server_close_idle();
     if (count > 1) {
@@ -823,6 +846,43 @@ function http_serve(string address, function(Request, ResponseWriter): void hand
 // What happens to a connection after its request (__server_serve_one's
 // result): closed, kept open for the next request, or left alone because a
 // WebSocket took it over.
+// A worker's open WebSockets (std/net/websocket), with concurrency: how
+// many, at most `limit`, and how to close each when the server stops.
+final class __ServerWebSockets {
+    public int limit;
+    public int open = 0;
+    private int nextId = 0;
+    private map[int, function(): void] closers;
+
+    function __construct(int limit) {
+        this->limit = limit;
+        this->closers = {};
+    }
+
+    // Counts a new WebSocket, which `closer` closes: its id, for remove.
+    function add(function(): void closer): int {
+        int id = this->nextId;
+        this->nextId++;
+        this->closers[id] = closer;
+        this->open++;
+        return id;
+    }
+
+    function remove(int id): void {
+        if (map_key_exists(id, this->closers)) {
+            unset(this->closers[id]);
+            this->open--;
+        }
+    }
+
+    // Starts closing every WebSocket, each in a task of its own.
+    function closeAll(): void {
+        foreach (map_values(this->closers) as closer) {
+            launch(closer);
+        }
+    }
+}
+
 final class __ServerNext {
     const int CLOSE = 0;
     const int KEEP = 1;
@@ -840,10 +900,14 @@ function __server_finish(int connection, int next): void {
 // http_serve with `concurrency` above 1, in a worker: each request a task,
 // at most `concurrency` at once (a channel of that many slots: a new
 // request takes one, and waits when there are none, until a request
-// ends). Returns once the server is stopping and every request has ended.
+// ends). A request that becomes a WebSocket gives its slot back and counts
+// against `maxWebSockets` instead. Once the server is stopping, closes the
+// WebSockets (waiting up to 5 seconds for them), then returns when every
+// request has ended.
 function __server_serve_concurrently(int listener, function(Request, ResponseWriter): void handler, bool trustProxy,
-    int concurrency): void {
+    int concurrency, int maxWebSockets): void {
     Channel<bool> slots = new Channel<bool>(concurrency);
+    __ServerWebSockets sockets = new __ServerWebSockets(maxWebSockets);
     while (true) {
         int connection = __server_next(listener, 30);
         if (connection < 0) {
@@ -851,14 +915,27 @@ function __server_serve_concurrently(int listener, function(Request, ResponseWri
         }
         slots->send(true);
         launch(function(): void {
+            bool released = false;
+            function(): void release = function(): void {
+                if (!released) {
+                    released = true;
+                    slots->receive();
+                }
+            };
             try {
-                __server_finish(connection, __server_serve_one(connection, handler, trustProxy, true));
+                __server_finish(connection, __server_serve_one(connection, handler, trustProxy, release, sockets));
             } catch (Exception e) {
                 // Sending the response failed: the connection is done.
                 __socket_close(connection);
             }
-            slots->receive();
+            release();
         });
+    }
+    sockets->closeAll();
+    int waited = 0;
+    while (sockets->open > 0 && waited < 5000) {
+        usleep(20000);
+        waited += 20;
     }
     // Wait for the requests still running: every slot free again.
     int free = 0;
@@ -922,9 +999,10 @@ function __server_apply_proxy(Request r): void {
 // what to do with the connection (__server_finish): keep it open for
 // another request, but not after "Connection: close", the 1000th request,
 // an error, or once the server is stopping; or leave it to the WebSocket
-// that took it over. `concurrent` says the request is a task.
+// that took it over. With concurrency, `release` gives the request's slot
+// back and `sockets` are the worker's WebSockets (otherwise null).
 function __server_serve_one(int connection, function(Request, ResponseWriter): void handler, bool trustProxy,
-    bool concurrent): int {
+    function(): void release, __ServerWebSockets sockets): int {
     try {
         string line = __socket_read_line(connection);
         if (line == null) {
@@ -939,7 +1017,7 @@ function __server_serve_one(int connection, function(Request, ResponseWriter): v
             }
         }
         int next = __server_request(connection, line, __socket_peer(connection), handler, trustProxy, served == 1000,
-            concurrent);
+            release, sockets);
         if (next == __ServerNext::KEEP && (served >= 1000 || __server_stopping())) {
             return __ServerNext::CLOSE;
         }
@@ -955,7 +1033,7 @@ function __server_serve_one(int connection, function(Request, ResponseWriter): v
 // connection's `last` request the response says "Connection: close", so the
 // client doesn't send another request on a connection about to close.
 function __server_request(int connection, string line, string peer, function(Request, ResponseWriter): void handler,
-    bool trustProxy, bool last, bool concurrent): int {
+    bool trustProxy, bool last, function(): void release, __ServerWebSockets sockets): int {
     string[] words = explode(" ", line);
     if (len(words) != 3 || (words[2] != "HTTP/1.1" && words[2] != "HTTP/1.0") || words[0] == "") {
         __server_reply_error(connection, 400, "HTTP/1.1");
@@ -1091,7 +1169,7 @@ function __server_request(int connection, string line, string peer, function(Req
         return __ServerNext::CLOSE;
     }
     ResponseWriter writer = new ResponseWriter();
-    writer->__attach(connection, concurrent);
+    writer->__attach(connection, release, sockets);
     try {
         handler(request, writer);
     } catch (Exception e) {

@@ -32,6 +32,7 @@ extern function __server_file_info(string path): int;
 extern function __socket_send_file(int handle, string path, int length): void;
 extern function __websocket_mask(byte[] data, byte[] key): byte[];
 extern function __websocket_valid_utf8(byte[] data): bool;
+extern function __socket_wait_readable(int handle, int milliseconds): bool;
 
 // A connection to a server. Every connect, read, and write waits at most
 // `timeout` seconds. With `tls`, the connection is encrypted and the

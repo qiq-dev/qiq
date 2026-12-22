@@ -1,0 +1,10 @@
+plain request with 3 WebSockets open and 2 slots: plain
+HTTP/1.1 101 Switching Protocols
+fifth, past maxWebSockets: 503
+silent client got a ping: true and was dropped after about 2 s: true
+another after the silent one was dropped: true
+server stopped in under 2 s: true
+still here 0 | closed 1001 the server is shutting down
+still here 1 | closed 1001 the server is shutting down
+still here 2 | closed 1001 the server is shutting down
+["/again 1000 ", "/silent 1006 no answer to a ping", "/ws0 1001 the server is shutting down", "/ws1 1001 the server is shutting down", "/ws2 1001 the server is shutting down"]
