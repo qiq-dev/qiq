@@ -3822,10 +3822,180 @@ ws.onopen = () =&gt; ws.send("hello");</pre>
 <li><strong>Keepalive.</strong> While a task waits for a message, a connection that has been quiet for <code>pingInterval</code> seconds (30 by default) is pinged, and closed as lost (code 1006) if nothing comes back within as long again. A client that went away without closing, such as a phone that lost its signal, is noticed within a minute, and the pings also keep proxies from closing quiet connections. A connection is only pinged while a task reads it, since the pongs are read with the messages.</li>
 <li><strong>Stopping.</strong> When the server stops (SIGINT or SIGTERM), each worker closes its WebSockets with code 1001 (going away) and waits up to five seconds for them to finish, so clients know to reconnect.</li>
 <li><strong>Reading and sending.</strong> The handler (or another task) reads messages with <code>foreach</code> or <code>receive()</code>, and any task can send at the same time: sends wait their turn, so messages never mix. Pings are answered, messages split into fragments are put back together, and the closing handshake is done for you.</li>
-<li><strong>Workers are separate processes.</strong> Each worker has its own WebSockets, so a chat room that sends every message to a list of connections reaches only those in its own worker. Run one worker with a high concurrency (<code>workers: 1, concurrency: 10000</code>) to keep every connection in one process, or pass messages between workers through something shared, such as Redis's publish and subscribe.</li>
+<li><strong>Workers are separate processes.</strong> Each worker has its own WebSockets, so a chat room that sends every message to a list of connections reaches only those in its own worker. Run one worker with a high concurrency (<code>workers: 1, concurrency: 10000</code>) to keep every connection in one process, or pass messages between workers through something shared, such as Redis's publish and subscribe: see <a href="#redis">Across workers, with Redis</a>.</li>
 <li><strong>Limits.</strong> A message larger than <code>maxMessageSize</code> (1 MB by default) closes the connection with code 1009, so a client can't make the server run out of memory. Text must be UTF-8: anything else closes it with 1007, and other breaks of the protocol with 1002.</li>
 <li>Once a frame has begun, its rest must arrive within 30 seconds, and a send that can't go out for 30 seconds fails, so a client that stops reading can't hold a sending task forever. Not supported: compression (permessage-deflate), which is optional, so it's never agreed to.</li>
 </ul>
+<h2 id="chat">A chat room</h2>
+<p>A whole chat room: the page at <code>/</code>, and a WebSocket at <code>/chat</code> that passes each message on to everyone in the room. Run it with <code>qiq run chat.qiq</code> and open <a href="http://localhost:8080/">localhost:8080</a> in two browser windows.</p>
+<p>Each member has an <em>outbox</em>, a <a href="class.channel.html">Channel</a> of messages waiting to be sent to them, and a task of their own that sends them. Passing a message on to the room only adds it to each outbox, so one member on a slow connection doesn't hold up everyone else. A member who falls 100 messages behind is dropped: their own task closes the connection with code 1008, since closing it from the task passing messages on could wait on their slow connection. Someone who stops reading altogether is gone within a minute or so: their send times out after 30 seconds, and the next ping finds the connection dead.</p>
+<pre class="code">import Request, ResponseWriter, Router, http_serve from "std/net/http/server";
+import WebSocket, websocket_accept from "std/net/websocket";
+import launch, Channel from "std/async";
+
+// Someone in the room: their WebSocket, and the messages waiting to be
+// sent to them. A task of their own sends those, so a slow connection
+// doesn't hold up everyone else.
+class Member {
+    public WebSocket ws;
+    public string name;
+    public Channel&lt;string&gt; outbox;
+    public bool dropped = false;
+
+    function __construct(WebSocket ws, string name) {
+        this-&gt;ws = ws;
+        this-&gt;name = name;
+        this-&gt;outbox = new Channel&lt;string&gt;(100);
+    }
+}
+
+map[int, Member] members = {};
+int nextId = 0;
+
+// Queues `text` for everyone. A member who has fallen 100 messages behind
+// is dropped rather than slowing the room down: their own task closes the
+// connection, since closing it here could wait on their slow socket.
+function broadcast(map[int, Member] members, string text): void {
+    foreach (members as member) {
+        if (member-&gt;dropped) {
+            continue;
+        }
+        if (member-&gt;outbox-&gt;size() &lt; 100) {
+            member-&gt;outbox-&gt;send(text);
+        } else {
+            member-&gt;dropped = true;
+            member-&gt;outbox-&gt;close();
+        }
+    }
+}
+
+Router router = new Router();
+router-&gt;handle("GET /{$}", function(Request r, ResponseWriter w): void {
+    w-&gt;header("Content-Type", "text/html; charset=utf-8");
+    w-&gt;write(page());
+});
+router-&gt;handle("GET /chat", function(Request r, ResponseWriter w): void {
+    WebSocket ws = websocket_accept(r, w);
+    if (ws == null) {
+        return;
+    }
+    Member member = new Member(ws, trim(r-&gt;query("name") ?? "") == "" ? "someone" : trim(r-&gt;query("name")));
+    int id = nextId;
+    nextId++;
+    members[id] = member;
+    // This member's messages, sent in a task of their own.
+    launch(function(): void {
+        try {
+            foreach (member-&gt;outbox as text) {
+                if (member-&gt;dropped) {
+                    break;
+                }
+                member-&gt;ws-&gt;send(text);
+            }
+            if (member-&gt;dropped) {
+                member-&gt;ws-&gt;close(1008, "too far behind");
+            }
+        } catch (NetworkException e) {
+            // The connection is gone; the handler below sees it end.
+        }
+    });
+    broadcast(members, member-&gt;name + " joined");
+    foreach (ws as message) {
+        broadcast(members, member-&gt;name + ": " + message-&gt;text());
+    }
+    unset(members[id]);
+    member-&gt;outbox-&gt;close();
+    broadcast(members, member-&gt;name + " left");
+});
+http_serve(":8080", router-&gt;handler(), workers: 1, concurrency: 100);
+
+function page(): string {
+    return `&lt;!doctype html&gt;
+&lt;meta charset="utf-8"&gt;
+&lt;title&gt;Chat&lt;/title&gt;
+&lt;ul id="log"&gt;&lt;/ul&gt;
+&lt;form id="form"&gt;&lt;input id="text" autocomplete="off" autofocus&gt; &lt;button&gt;Send&lt;/button&gt;&lt;/form&gt;
+&lt;script&gt;
+const name = prompt("Your name?") || "someone";
+const ws = new WebSocket((location.protocol == "https:" ? "wss://" : "ws://") + location.host + "/chat?name=" + encodeURIComponent(name));
+ws.onmessage = (event) =&gt; {
+    const item = document.createElement("li");
+    item.textContent = event.data;
+    document.getElementById("log").append(item);
+};
+ws.onclose = (event) =&gt; alert("Disconnected (" + event.code + "). Reload to rejoin.");
+document.getElementById("form").onsubmit = (event) =&gt; {
+    event.preventDefault();
+    const input = document.getElementById("text");
+    if (input.value != "") ws.send(input.value);
+    input.value = "";
+};
+&lt;/script&gt;
+`;
+}</pre>
+<p>The room is one worker's variables (<code>members</code>), so this runs one worker, <code>workers: 1</code>, whose tasks hold every connection. That's enough for thousands of people chatting; the next section spreads the room over several workers.</p>
+<h2 id="redis">Across workers, with Redis</h2>
+<p>With several workers, each has members of its own, and a message reaches only those in the worker it arrived at. To share a room between workers (or between servers), pass messages through Redis's publish and subscribe, with the <a href="https://github.com/qiq-dev/redis">github.com/qiq-dev/redis</a> module: a worker publishes what its members say, and passes on to them everything published. Add the module to the project:</p>
+<pre class="code">$ qiq get github.com/qiq-dev/redis</pre>
+<p>Then change the chat room above in four places. Import the client:</p>
+<pre class="code">import getenv from "std/os";
+import Redis, Subscription from "github.com/qiq-dev/redis";</pre>
+<p>Connect to Redis, after <code>members</code>:</p>
+<pre class="code">// Every worker is a process of its own, with its own members, so messages
+// go through Redis: a worker publishes what its members say, and passes on
+// to them whatever is published. Each worker connects when its first member
+// joins (a connection made before http_serve starts the workers would be
+// shared by all of them); `setup` lets only one task do that at a time.
+Redis redis = null;
+Channel&lt;bool&gt; setup = new Channel&lt;bool&gt;(1);
+function(): Redis room = function(): Redis {
+    setup-&gt;send(true);
+    try {
+        if (redis == null) {
+            Redis connection = Redis::connect(getenv("REDIS_URL") ?? "redis://localhost:6379");
+            Subscription said = connection-&gt;subscribe("chat");
+            launch(function(): void {
+                foreach (said as message) {
+                    broadcast(members, message-&gt;payload());
+                }
+            });
+            redis = connection;
+        }
+    } finally {
+        setup-&gt;receive();
+    }
+    return redis;
+};
+
+// Queues `text` for everyone. A member who has fallen 100 messages behind
+// is dropped rather than slowing the room down: their own task closes the
+// connection, since closing it here could wait on their slow socket.
+function broadcast(map[int, Member] members, string text): void {
+    foreach (members as member) {
+        if (member-&gt;dropped) {
+            continue;
+        }
+        if (member-&gt;outbox-&gt;size() &lt; 100) {
+            member-&gt;outbox-&gt;send(text);
+        } else {
+            member-&gt;dropped = true;
+            member-&gt;outbox-&gt;close();
+        }
+    }
+}</pre>
+<p>In the <code>/chat</code> handler, publish instead of calling <code>broadcast</code>; the task listening to the subscription calls it for every worker's members:</p>
+<pre class="code">    Redis chat = room();
+    chat-&gt;publish("chat", member-&gt;name + " joined");
+    foreach (ws as message) {
+        chat-&gt;publish("chat", member-&gt;name + ": " + message-&gt;text());
+    }
+    unset(members[id]);
+    member-&gt;outbox-&gt;close();
+    chat-&gt;publish("chat", member-&gt;name + " left");</pre>
+<p>And let <code>http_serve</code> start its usual worker per CPU:</p>
+<pre class="code">// A worker per CPU, each holding up to 1000 members.
+http_serve(":8080", router-&gt;handler(), concurrency: 100);</pre>
+<p>Set <code>REDIS_URL</code> to say where Redis is, such as <code>redis://cache.internal:6379</code>. Every member of every worker then sees every message, in the order Redis received them.</p>
 <h2>Behind nginx</h2>
 <p>nginx passes WebSockets on only when told to, and closes a connection that's quiet for a minute unless its <code>proxy_read_timeout</code> is longer:</p>
 <pre class="code">location /echo {
