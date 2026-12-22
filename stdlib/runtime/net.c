@@ -583,11 +583,8 @@ static char *qiq_lenient_string(const unsigned char *bytes, size_t length) {
     size_t out = 0;
     size_t index = 0;
     while (index < length) {
-        unsigned char first = bytes[index];
-        size_t width = first < 0x80 ? 1 : (first & 0xe0) == 0xc0 ? 2 : (first & 0xf0) == 0xe0 ? 3 : (first & 0xf8) == 0xf0 ? 4 : 0;
-        bool valid = width > 0 && first != 0 && index + width <= length;
-        for (size_t offset = 1; valid && offset < width; offset++) valid = (bytes[index + offset] & 0xc0) == 0x80;
-        if (valid) {
+        size_t width = bytes[index] == 0 ? 0 : qiq_utf8_sequence(bytes + index, length - index);
+        if (width > 0) {
             memcpy(text + out, bytes + index, width);
             out += width;
             index += width;
@@ -1310,27 +1307,8 @@ QIQ_GUARDED(bool, qiq_stdlib___websocket_valid_utf8, false, (void *data), (data)
     const unsigned char *bytes = QIQ_ARRAY_DATA(data);
     size_t length = (size_t)QIQ_ARRAY_LENGTH(data), index = 0;
     while (index < length) {
-        unsigned char c = bytes[index];
-        if (c < 0x80) {
-            index++;
-            continue;
-        }
-        size_t width;
-        unsigned char low = 0x80, high = 0xbf;   // the range of the second byte
-        if (c >= 0xc2 && c <= 0xdf) width = 2;
-        else if (c >= 0xe0 && c <= 0xef) {
-            width = 3;
-            if (c == 0xe0) low = 0xa0;
-            if (c == 0xed) high = 0x9f;
-        } else if (c >= 0xf0 && c <= 0xf4) {
-            width = 4;
-            if (c == 0xf0) low = 0x90;
-            if (c == 0xf4) high = 0x8f;
-        } else return false;
-        if (index + width > length || bytes[index + 1] < low || bytes[index + 1] > high) return false;
-        for (size_t offset = 2; offset < width; offset++) {
-            if ((bytes[index + offset] & 0xc0) != 0x80) return false;
-        }
+        size_t width = qiq_utf8_sequence(bytes + index, length - index);
+        if (width == 0) return false;
         index += width;
     }
     return true;

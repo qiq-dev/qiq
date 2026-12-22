@@ -507,7 +507,7 @@ STRINGS = {
             "description": "Decodes <code>bytes</code> as UTF-8 text.",
             "return_description": "The decoded string.",
             "errors": [
-                "<code>InvalidUtf8Exception</code> if the bytes aren't valid UTF-8 or contain a <code>0</code> byte (qiq strings can't hold one).",
+                "<code>InvalidUtf8Exception</code> if the bytes aren't valid UTF-8 or contain a <code>0</code> byte (qiq strings can't hold one). Overlong forms, UTF-16 surrogates, and code points above U+10FFFF aren't valid.",
                 "<code>RuntimeException</code> if <code>bytes</code> is <code>null</code>.",
             ],
             "examples": [

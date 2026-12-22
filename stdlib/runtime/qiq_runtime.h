@@ -39,6 +39,39 @@ typedef enum {
 // code sees the pending exception right after the call.
 _Noreturn void qiq_throw(QiqExceptionKind kind, const char *message);
 
+// The length (1 to 4) of the UTF-8 character `bytes` starts with, if it's
+// valid by RFC 3629, or 0: no overlong forms (such as C0 AF for "/"), no
+// UTF-16 surrogates (U+D800 to U+DFFF), nothing above U+10FFFF, and the
+// whole character within `available` bytes. Every check of UTF-8 in the
+// runtime uses it, so all of them accept the same text. A 0 byte counts as
+// a character here; callers that make qiq strings reject it themselves. For
+// NUL-terminated text, pass SIZE_MAX: the terminator ends a character early,
+// so nothing past it is read.
+static inline size_t qiq_utf8_sequence(const unsigned char *bytes, size_t available) {
+    unsigned char first = bytes[0];
+    if (first < 0x80) return 1;
+    size_t width;
+    unsigned char low = 0x80, high = 0xbf;   // the second byte's range
+    if (first >= 0xc2 && first <= 0xdf) {
+        width = 2;
+    } else if (first >= 0xe0 && first <= 0xef) {
+        width = 3;
+        if (first == 0xe0) low = 0xa0;
+        else if (first == 0xed) high = 0x9f;
+    } else if (first >= 0xf0 && first <= 0xf4) {
+        width = 4;
+        if (first == 0xf0) low = 0x90;
+        else if (first == 0xf4) high = 0x8f;
+    } else {
+        return 0;
+    }
+    if (available < width || bytes[1] < low || bytes[1] > high) return 0;
+    for (size_t offset = 2; offset < width; offset++) {
+        if ((bytes[offset] & 0xc0) != 0x80) return 0;
+    }
+    return width;
+}
+
 // Time zones (tz.c): loaded by name ("Europe/London", "UTC", "+05:30")
 // from the system's zoneinfo files or the embedded copy, and kept.
 typedef struct QiqZone QiqZone;

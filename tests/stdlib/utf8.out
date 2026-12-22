@@ -1,0 +1,35 @@
+valid, at each boundary:
+  41: accepted
+  7f: accepted
+  c2 80: accepted
+  df bf: accepted
+  e0 a0 80: accepted
+  ed 9f bf: accepted
+  ee 80 80: accepted
+  ef bf bf: accepted
+  f0 90 80 80: accepted
+  f4 8f bf bf: accepted
+  61 c3 a9 62: accepted
+invalid:
+  c0 af: rejected
+  c1 bf: rejected
+  e0 80 af: rejected
+  e0 9f bf: rejected
+  f0 80 80 af: rejected
+  f0 8f bf bf: rejected
+  ed a0 80: rejected
+  ed bf bf: rejected
+  ed a0 bd ed b8 80: rejected
+  f4 90 80 80: rejected
+  f5 80 80 80: rejected
+  f8 88 80 80 80: rejected
+  fe: rejected
+  ff: rejected
+  80: rejected
+  bf: rejected
+  c2: rejected
+  e2 82: rejected
+  f0 9f 98: rejected
+  c2 41: rejected
+  e2 28 a1: rejected
+  61 c0 62: rejected

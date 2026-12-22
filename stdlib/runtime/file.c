@@ -19,17 +19,9 @@
 static bool qiq_is_text(const unsigned char *bytes, size_t length) {
     size_t index = 0;
     while (index < length) {
-        unsigned char first = bytes[index];
-        if (first == 0) return false;
-        size_t width = first < 0x80 ? 1
-            : (first & 0xe0) == 0xc0 ? 2
-            : (first & 0xf0) == 0xe0 ? 3
-            : (first & 0xf8) == 0xf0 ? 4
-            : 0;
-        if (width == 0 || index + width > length) return false;
-        for (size_t offset = 1; offset < width; offset++) {
-            if ((bytes[index + offset] & 0xc0) != 0x80) return false;
-        }
+        if (bytes[index] == 0) return false;
+        size_t width = qiq_utf8_sequence(bytes + index, length - index);
+        if (width == 0) return false;
         index += width;
     }
     return true;
@@ -63,19 +55,8 @@ static void qiq_check_text(const unsigned char *bytes, size_t length, const char
         if (first == 0) {
             qiq_throwf(QIQ_INVALID_UTF8_EXCEPTION, "%s contains a NUL byte, which qiq strings cannot hold", path);
         }
-        size_t width = first < 0x80 ? 1
-            : (first & 0xe0) == 0xc0 ? 2
-            : (first & 0xf0) == 0xe0 ? 3
-            : (first & 0xf8) == 0xf0 ? 4
-            : 0;
-        if (width == 0 || index + width > length) {
-            qiq_throwf(QIQ_INVALID_UTF8_EXCEPTION, "%s is not valid UTF-8", path);
-        }
-        for (size_t offset = 1; offset < width; offset++) {
-            if ((bytes[index + offset] & 0xc0) != 0x80) {
-                qiq_throwf(QIQ_INVALID_UTF8_EXCEPTION, "%s is not valid UTF-8", path);
-            }
-        }
+        size_t width = qiq_utf8_sequence(bytes + index, length - index);
+        if (width == 0) qiq_throwf(QIQ_INVALID_UTF8_EXCEPTION, "%s is not valid UTF-8", path);
         index += width;
     }
 }

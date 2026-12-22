@@ -21,16 +21,8 @@ void qiq_set_arguments(int32_t argc, char **argv) {
 // Whether the text is valid UTF-8, as every qiq string must be.
 static bool qiq_valid_utf8(const unsigned char *text) {
     while (*text != '\0') {
-        unsigned char first = *text;
-        size_t width = first < 0x80 ? 1
-            : (first & 0xe0) == 0xc0 ? 2
-            : (first & 0xf0) == 0xe0 ? 3
-            : (first & 0xf8) == 0xf0 ? 4
-            : 0;
+        size_t width = qiq_utf8_sequence(text, SIZE_MAX);
         if (width == 0) return false;
-        for (size_t offset = 1; offset < width; offset++) {
-            if ((text[offset] & 0xc0) != 0x80) return false;
-        }
         text += width;
     }
     return true;

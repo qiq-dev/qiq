@@ -285,11 +285,8 @@ bool qiq_is_utf8_text(const unsigned char *bytes, size_t length) {
             index++;
             continue;
         }
-        size_t width = (c & 0xe0) == 0xc0 ? 2 : (c & 0xf0) == 0xe0 ? 3 : (c & 0xf8) == 0xf0 ? 4 : 0;
-        if (width == 0 || index + width > length) return false;
-        for (size_t offset = 1; offset < width; offset++) {
-            if ((bytes[index + offset] & 0xc0) != 0x80) return false;
-        }
+        size_t width = qiq_utf8_sequence(bytes + index, length - index);
+        if (width == 0) return false;
         index += width;
     }
     return true;

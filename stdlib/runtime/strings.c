@@ -26,21 +26,11 @@ static const char *qiq_require_string(const char *text) {
     return text;
 }
 
-static size_t qiq_utf8_width(unsigned char first) {
-    if (first < 0x80) return 1;
-    if ((first & 0xe0) == 0xc0) return 2;
-    if ((first & 0xf0) == 0xe0) return 3;
-    if ((first & 0xf8) == 0xf0) return 4;
-    qiq_throw(QIQ_INVALID_UTF8_EXCEPTION, "invalid UTF-8 string");
-    return 0;
-}
-
-// Returns the width of the character at `cursor`, validating its continuation bytes.
+// Returns the width of the character at `cursor`, validating it
+// (qiq_utf8_sequence).
 static size_t qiq_utf8_char_width(const unsigned char *cursor) {
-    size_t width = qiq_utf8_width(*cursor);
-    for (size_t offset = 1; offset < width; offset++) {
-        if ((cursor[offset] & 0xc0) != 0x80) qiq_throw(QIQ_INVALID_UTF8_EXCEPTION, "invalid UTF-8 string");
-    }
+    size_t width = qiq_utf8_sequence(cursor, SIZE_MAX);
+    if (width == 0) qiq_throw(QIQ_INVALID_UTF8_EXCEPTION, "invalid UTF-8 string");
     return width;
 }
 
