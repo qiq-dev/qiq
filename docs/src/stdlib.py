@@ -51,6 +51,7 @@ OVERVIEW = (
     "<tr><td><code>std/net</code></td><td>The <a href=\"class.socket.html\">Socket</a> and <a href=\"class.url.html\">Url</a> classes</td></tr>"
     "<tr><td><code>std/net/http</code></td><td>The <a href=\"ref.http.html\">HTTP client</a> and URL encoding</td></tr>"
     "<tr><td><code>std/net/http/server</code></td><td>The <a href=\"ref.http-server.html\">HTTP server</a></td></tr>"
+    "<tr><td><code>std/net/websocket</code></td><td><a href=\"ref.websocket.html\">WebSockets</a>: a client, and the server side for <code>http_serve</code>, with the <a href=\"class.websocket.html\">WebSocket</a> class</td></tr>"
     "<tr><td><code>std/crypto</code></td><td><a href=\"ref.crypto.html\">Hashing and encryption</a>: MD5, SHA-1, SHA-2, HMAC, hex, base64, password hashing, random bytes, AES-256-GCM encryption, signatures with the <a href=\"class.privatekey.html\">PrivateKey and PublicKey</a> classes, and post-quantum sealed boxes with the <a href=\"class.sealingkey.html\">SealingKey and SealingPublicKey</a> classes</td></tr>"
     "<tr><td><code>std/async</code></td><td><a href=\"tasks.html\">Tasks</a>: <a href=\"ref.async.html\">spawn and launch</a>, the <a href=\"class.task.html\">Task and Job</a> classes, and <a href=\"class.channel.html\">Channel</a></td></tr>"
     "<tr><td><code>std/collections</code></td><td><a href=\"class.collection.html\">Collections</a>: the <a href=\"class.arraylist.html\">ArrayList</a>, <a href=\"class.hashmap.html\">HashMap</a>, <a href=\"class.set.html\">Set</a>, <a href=\"class.deque.html\">Deque</a>, and <a href=\"class.priorityqueue.html\">PriorityQueue</a> classes, alongside the built-in arrays and maps</td></tr>"
@@ -2534,7 +2535,7 @@ Hello, Ada!</pre>
 <li><strong>Errors.</strong> An exception thrown by a handler becomes a <code>500 Internal Server Error</code> response, logged to stderr as <code>qiq: 500 GET /path: file.qiq:12: message</code>, with its <a href=\"exceptions.html\">stack trace</a> on the lines after when it passed through more than one function; the worker carries on.</li>
 <li><strong>Connections.</strong> HTTP/1.1 with keep-alive (and HTTP/1.0). A worker closes an idle connection after 5 seconds, or sooner when another client is waiting for a worker. Request bodies can be sent with <code>Content-Length</code> or chunked, up to 64 MB; <code>Expect: 100-continue</code> is answered.</li>
 <li><strong>Responses</strong> are collected in memory and sent with a <code>Content-Length</code> when the handler returns, with a <code>Date</code> header and, unless the handler sets one, <code>Content-Type: text/plain; charset=utf-8</code>. Responses to <code>HEAD</code> requests have no body.</li>
-<li>Not supported yet: HTTPS (put a proxy such as Caddy or nginx in front), streaming responses, WebSockets, HTTP/2, and compression.</li>
+<li>Not supported yet: HTTPS (put a proxy such as Caddy or nginx in front), streaming responses, HTTP/2, and compression. For WebSockets, see <a href="ref.websocket.html">WebSockets</a>.</li>
 </ul>
 <h2 id="concurrency">Several requests per worker</h2>
 <p>By default a worker serves one request at a time, so while a handler waits (for a database query, another service's API, or a slow client) its worker waits too, and the next request waits for a worker. With 8 workers and handlers that wait 200 milliseconds for an API, the server serves at most 40 requests a second, however idle the processor is. A proxy such as nginx can't help: it can only queue the requests.</p>
@@ -3784,7 +3785,81 @@ ASYNC = {
     ],
 }
 
-CATEGORIES = [GENERAL, STRINGS, REGEX, MATH, ARRAYS, MAPS, FILES, CSV, DATES, JSON, HTTP, HTTP_SERVER, CRYPTO, PROGRAM, ASYNC, CONVERSIONS, OUTPUT]
+WEBSOCKET = {
+    "slug": "websocket",
+    "title": "WebSockets",
+    "intro": (
+        "WebSockets (RFC 6455) from <code>std/net/websocket</code>: a connection that stays open, over which both ends send "
+        "messages whenever they like, for chat, live updates, games, and anything else where the server has to tell the "
+        "browser something without being asked. <a href=\"class.websocket.html\">WebSocket::connect</a> is the client; on the "
+        "server, <a href=\"function.websocket-accept.html\">websocket_accept</a> turns a request to an "
+        "<a href=\"ref.http-server.html\">HTTP server</a> handler into a WebSocket."
+    ),
+    "details": """<h2>Example</h2>
+<pre class="code">import Request, ResponseWriter, Router, http_serve from "std/net/http/server";
+import WebSocket, websocket_accept from "std/net/websocket";
+
+Router router = new Router();
+router-&gt;handle("GET /echo", function(Request r, ResponseWriter w): void {
+    WebSocket ws = websocket_accept(r, w);
+    if (ws == null) {
+        return;   // not a WebSocket request: w has the error response
+    }
+    foreach (ws as message) {
+        ws-&gt;send("you said: " + message-&gt;text());
+    }
+});
+http_serve(":8080", router-&gt;handler(), concurrency: 1000);</pre>
+<p>In a browser:</p>
+<pre class="code">const ws = new WebSocket("ws://localhost:8080/echo");
+ws.onmessage = (event) =&gt; console.log(event.data);
+ws.onopen = () =&gt; ws.send("hello");</pre>
+<h2>How it works</h2>
+<ul>
+<li><strong>A task per connection.</strong> A WebSocket keeps its connection open for as long as both ends want, so <code>http_serve</code> must run requests as <a href="tasks.html">tasks</a>: give it a <code>concurrency</code> above 1, as large as the number of connections a worker should hold. Without it, <code>websocket_accept</code> throws <code>RuntimeException</code>, since each WebSocket would hold a whole worker. While a WebSocket's handler runs, it uses one of the worker's <code>concurrency</code> slots, like any request.</li>
+<li><strong>Reading and sending.</strong> The handler (or another task) reads messages with <code>foreach</code> or <code>receive()</code>, and any task can send at the same time: sends wait their turn, so messages never mix. Pings are answered, messages split into fragments are put back together, and the closing handshake is done for you.</li>
+<li><strong>Workers are separate processes.</strong> Each worker has its own WebSockets, so a chat room that sends every message to a list of connections reaches only those in its own worker. Run one worker with a high concurrency (<code>workers: 1, concurrency: 10000</code>) to keep every connection in one process, or pass messages between workers through something shared, such as Redis's publish and subscribe.</li>
+<li><strong>Limits.</strong> A message larger than <code>maxMessageSize</code> (1 MB by default) closes the connection with code 1009, so a client can't make the server run out of memory. Text must be UTF-8: anything else closes it with 1007, and other breaks of the protocol with 1002.</li>
+<li>Waiting for a message never times out, and nothing yet checks that an idle connection is still alive, or closes WebSockets when the server stops. Not supported: compression (permessage-deflate), which is optional, so it's never agreed to.</li>
+</ul>
+<h2>Behind nginx</h2>
+<p>nginx passes WebSockets on only when told to, and closes a connection that's quiet for a minute unless its <code>proxy_read_timeout</code> is longer:</p>
+<pre class="code">location /echo {
+    proxy_pass http://unix:/run/app/app.sock;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header Host $host;
+    proxy_read_timeout 1h;
+}</pre>
+<p>Browsers then connect with <code>wss://</code>, encrypted by nginx. <code>WebSocket::connect</code> also connects to <code>wss://</code> URLs itself, checking the server's certificate as <a href="ref.http.html">the HTTP client</a> does.</p>""",
+    "functions": [
+        {
+            "name": "websocket_accept",
+            "purpose": "Accept a WebSocket request in an HTTP handler",
+            "params": [
+                param("r", "Request", "The request, from <code>http_serve</code>."),
+                param("w", "ResponseWriter", "Its ResponseWriter. Headers set on it before the call, such as <code>Set-Cookie</code>, are sent with the handshake."),
+                param("protocols", "string[]", "The subprotocols this server speaks. Of those the client offers, the first that's in this list is chosen, and <code>protocol()</code> says which. By default, none is chosen.", "null"),
+                param("maxMessageSize", "int", "The largest message to accept, in bytes. A larger one closes the connection with code 1009.", "1048576"),
+            ],
+            "returns": "WebSocket",
+            "description": "Checks that <code>r</code> is a WebSocket handshake, sends <code>101 Switching Protocols</code>, and returns the <a href=\"class.websocket.html\">WebSocket</a>, which owns the connection from then on: the server sends no response of its own, and the WebSocket stays open after the handler returns, until one end closes it.",
+            "return_description": "The WebSocket, or <code>null</code> for a request that isn't a WebSocket handshake, with an error response in <code>w</code>: <code>400 Bad Request</code>, or <code>426 Upgrade Required</code> for a WebSocket version other than 13.",
+            "errors": ["<code>RuntimeException</code> if <code>http_serve</code> doesn't run requests as tasks (its <code>concurrency</code> is 1), or <code>w</code> isn't from <code>http_serve</code>.", "<code>InvalidArgumentException</code> if <code>maxMessageSize</code> is less than 1."],
+            "examples": [
+                {
+                    "title": "Choosing a subprotocol",
+                    "code": 'router->handle("GET /live", function(Request r, ResponseWriter w): void {\n    WebSocket ws = websocket_accept(r, w, ["chat.v2", "chat.v1"]);\n    if (ws == null) {\n        return;\n    }\n    println("speaking", ws->protocol());\n    foreach (ws as message) {\n        ws->send(message->text());\n    }\n    println("closed:", ws->closeCode(), ws->closeReason());\n});',
+                }
+            ],
+            "notes": ["The handler can return while the WebSocket stays open, for example after handing it to another task. Close it with <code>close()</code> when you're done with it."],
+            "see_also": ["http_serve"],
+        },
+    ],
+}
+
+CATEGORIES = [GENERAL, STRINGS, REGEX, MATH, ARRAYS, MAPS, FILES, CSV, DATES, JSON, HTTP, HTTP_SERVER, WEBSOCKET, CRYPTO, PROGRAM, ASYNC, CONVERSIONS, OUTPUT]
 
 FILE_CLASS = """<h1>The File class</h1>
 <p>A <code>File</code> reads or writes a file a piece at a time: a line, or a chunk of bytes. Use it for files too large to load at once, for files you build up gradually, and for standard input and output. To read or write a whole file in one call, the <a href="ref.files.html">file functions</a> are simpler.</p>
@@ -5363,12 +5438,58 @@ open: the key is wrong, or the data was changed
 ```
 """
 
+WEBSOCKET_CLASS = r"""<h1>The WebSocket and WebSocketMessage classes</h1>
+<p>A <code>WebSocket</code> is an open WebSocket connection: from <code>WebSocket::connect</code> as a client, or from <a href="function.websocket-accept.html">websocket_accept</a> in a server's handler. It's an <a href="class.iterator.html">Iterator</a> of the messages it receives, so <code>foreach</code> reads them until the connection closes. Each message is a <code>WebSocketMessage</code>: text or binary. Import them from <code>std/net/websocket</code>.</p>
+<h2>Class synopsis</h2>
+""" + _synopsis("final class WebSocket implements Iterator<WebSocketMessage>", [
+    "static function connect(string url, map[string, string] headers = null, string[] protocols = null, int timeout = 30, int maxMessageSize = 1048576): WebSocket",
+    "function send(string text): void",
+    "function sendBytes(byte[] data): void",
+    "function sendMessage(WebSocketMessage message): void",
+    "function receive(): WebSocketMessage",
+    "function close(int code = 1000, string reason = \"\"): void",
+    "function isOpen(): bool",
+    "function protocol(): string",
+    "function closeCode(): int",
+    "function closeReason(): string",
+]) + "\n" + _synopsis("final class WebSocketMessage", [
+    "function isText(): bool",
+    "function text(): string",
+    "function bytes(): byte[]",
+]) + "\n" + _method_table([
+    ("WebSocket::connect(url, headers, protocols, timeout, maxMessageSize)", "Connects to <code>url</code>, <code>ws://</code> or <code>wss://</code> (encrypted with TLS, the server's certificate checked against the system's CA certificates), and does the opening handshake, sending <code>headers</code> too, such as <code>Authorization</code> or <code>Cookie</code>. <code>protocols</code> are the subprotocols to offer, in order of preference. <code>timeout</code> is how many seconds connecting and the handshake may take. Throws <code>NetworkException</code> if the connection fails, <code>HttpException</code>, with the status as its code, if the server answers without switching to WebSocket, and <code>InvalidArgumentException</code> for a URL that isn't <code>ws://</code> or <code>wss://</code>."),
+    ("send(text)", "Sends a text message. Throws <code>NetworkException</code> if the connection is closed or fails."),
+    ("sendBytes(data)", "Sends a binary message."),
+    ("sendMessage(message)", "Sends a message received from a WebSocket as it is, text or binary, such as one to pass on to other clients."),
+    ("receive()", "The next message, waiting for it, or <code>null</code> once the connection has closed. Waiting never times out."),
+    ("close(code, reason)", "Starts the closing handshake with a status code (1000 is a normal close, and applications can use 3000 to 4999) and a reason of at most 123 bytes. If no task is reading, it waits up to five seconds for the other end to answer, then closes the connection; otherwise the task reading sees the answer and gets <code>null</code>. Closing again does nothing."),
+    ("isOpen()", "Whether the connection is open: <code>false</code> once either end has started closing it."),
+    ("protocol()", "The subprotocol the two ends agreed on, or <code>\"\"</code>."),
+    ("closeCode()", "Once the connection has closed: the code the other end sent (1000 for a normal close), 1005 if it sent none, 1006 if the connection was lost without one, or the code this end closed it with, such as 1002 for a broken protocol, 1007 for text that isn't UTF-8, or 1009 for a message over <code>maxMessageSize</code>. <code>0</code> while it's open."),
+    ("closeReason()", "The reason that came with <code>closeCode()</code>, or <code>\"\"</code>."),
+    ("WebSocketMessage::isText()", "Whether it's a text message; the other kind is binary."),
+    ("WebSocketMessage::text()", "The text. Throws <code>InvalidUtf8Exception</code> for binary data that isn't UTF-8, or for text with a 0 byte (U+0000), which WebSocket allows but a qiq string can't hold; <code>bytes()</code> has it."),
+    ("WebSocketMessage::bytes()", "The bytes: for text, its UTF-8."),
+]) + r"""
+<p>One task should read messages, with <code>foreach</code> or <code>receive()</code>. Any number of tasks can send at the same time: each message is sent whole, in turn.</p>
+<h2>Example</h2>
+<pre class="code">import WebSocket, WebSocketMessage from "std/net/websocket";
+
+WebSocket ws = WebSocket::connect("wss://example.com/live", headers: {"Authorization" =&gt; "Bearer " + token});
+ws-&gt;send("{\\"subscribe\\": \\"prices\\"}");
+foreach (ws as message) {
+    println(message-&gt;text());
+}
+println("closed:", ws-&gt;closeCode(), ws-&gt;closeReason());</pre>
+"""
+
 CLASS_PAGES = [
     ("class.file.html", "The File class", "Reading and writing files a line or a chunk at a time, including standard input and output.", FILE_CLASS),
     ("class.response.html", "The Response class", "The result of an HTTP request: status, headers, and body.", RESPONSE_CLASS),
     ("class.request.html", "The Request class", "A request received by the HTTP server: method, path, headers, and body.", REQUEST_CLASS),
     ("class.responsewriter.html", "The ResponseWriter class", "Builds the HTTP server's response to a request.", RESPONSEWRITER_CLASS),
     ("class.router.html", "The Router class", "Sends each HTTP request to a handler by method and path.", ROUTER_CLASS),
+    ("class.websocket.html", "The WebSocket and WebSocketMessage classes", "WebSocket connections: connecting, sending and receiving messages, and closing.", WEBSOCKET_CLASS),
     ("class.socket.html", "The Socket class", "TCP connections, optionally encrypted with TLS, for talking to network services.", SOCKET_CLASS),
     ("class.url.html", "The Url class", "URLs: reading them apart, building them with their parts escaped, and resolving links.", URL_CLASS),
     ("class.datetime.html", "The DateTime class", "An instant in a time zone: calendar arithmetic, zones and daylight saving, parsing, and formatting.", DATETIME_CLASS),

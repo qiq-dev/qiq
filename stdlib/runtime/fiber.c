@@ -31,6 +31,7 @@
 #include "qiq_runtime.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <setjmp.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -313,6 +314,10 @@ typedef struct {
     QiqFiber *fiber;
     uint64_t wait;
     bool registered;  // whether its descriptor is in the epoll instance
+    // The descriptor registered: the one waited on, or a dup() of it when
+    // another fiber already waits on that one (one reading a socket while
+    // another writes to it), since epoll holds each descriptor once.
+    int fd;
 } QiqIoWaiter;
 
 static int qiq_epoll = -1;
@@ -886,10 +891,19 @@ static int qiq_poll_with(struct pollfd *fds, nfds_t count, int timeout_ms, bool 
         nfds_t registered = 0;
         for (nfds_t index = 0; index < count; index++) {
             // Negative descriptors are ignored, as poll() ignores them.
-            waiters[index] = (QiqIoWaiter){qiq_current, wait, false};
+            waiters[index] = (QiqIoWaiter){qiq_current, wait, false, fds[index].fd};
             if (fds[index].fd < 0) continue;
             struct epoll_event event = {.events = qiq_epoll_events(fds[index].events), .data.ptr = &waiters[index]};
-            if (epoll_ctl(qiq_epoll, EPOLL_CTL_ADD, fds[index].fd, &event) == 0) {
+            int added = epoll_ctl(qiq_epoll, EPOLL_CTL_ADD, fds[index].fd, &event);
+            if (added != 0 && errno == EEXIST) {
+                int copy = fcntl(fds[index].fd, F_DUPFD_CLOEXEC, 0);
+                if (copy >= 0) {
+                    added = epoll_ctl(qiq_epoll, EPOLL_CTL_ADD, copy, &event);
+                    if (added == 0) waiters[index].fd = copy;
+                    else close(copy);
+                }
+            }
+            if (added == 0) {
                 waiters[index].registered = true;
                 registered++;
             }
@@ -904,7 +918,9 @@ static int qiq_poll_with(struct pollfd *fds, nfds_t count, int timeout_ms, bool 
         if (timeout_ms >= 0) qiq_timer_push(deadline, qiq_current, wait);
         qiq_wait();
         for (nfds_t index = 0; index < count; index++) {
-            if (waiters[index].registered) epoll_ctl(qiq_epoll, EPOLL_CTL_DEL, fds[index].fd, NULL);
+            if (!waiters[index].registered) continue;
+            epoll_ctl(qiq_epoll, EPOLL_CTL_DEL, waiters[index].fd, NULL);
+            if (waiters[index].fd != fds[index].fd) close(waiters[index].fd);
         }
         qiq_io_waiting -= (int64_t)registered;
         if (qiq_pending_exception != NULL) {

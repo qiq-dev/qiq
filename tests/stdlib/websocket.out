@@ -1,0 +1,15 @@
+protocol: v1 true
+true héllo, 世界
+false [0, 1, 2, 255]
+empty: 0
+200 messages from 8 tasks, intact and in order: true
+client: closed 1000 done false true
+WebSocket: the connection is closed
+other: true 4000 as asked true
+too big: true 1009 a message over 100000 bytes
+400 13
+200 WebSocket::connect: ws://127.0.0.1:18764/plain answered 200 OK instead of switching to WebSocket
+WebSocket::connect: the URL must start with ws:// or wss://: http://127.0.0.1:18764/
+HTTP/1.1 101 Switching Protocols | close frame: true 1002
+the server's WebSockets closed with: ["1000 done", "1002 a client's frame must be masked", "1009 a message over 100000 bytes", "4000 as asked"]
+the server stopped

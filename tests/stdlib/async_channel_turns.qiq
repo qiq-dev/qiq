@@ -1,0 +1,71 @@
+// A buffered channel used to take turns, as Go programs use one: each task
+// sends to take the turn and receives to give it back. Several tasks
+// waiting on a full channel go on one at a time as values are received,
+// rather than all waiting while it's full (a deadlock).
+import launch, Job, Channel from "std/async";
+import usleep from "std/time";
+import max from "std/math";
+
+Channel<bool> turn = new Channel<bool>(1);
+int inside = 0;
+int most = 0;
+string[] order = [];
+Job[] tasks = [];
+foreach (range(4) as t) {
+    tasks[] = launch(function(): void {
+        foreach (range(3) as i) {
+            turn->send(true);
+            inside++;
+            most = max(most, inside);
+            usleep(1000);
+            order[] = to_string(t);
+            inside--;
+            turn->receive();
+        }
+    });
+}
+foreach (tasks as task) {
+    task->join();
+}
+println("turns taken:", len(order), "most at once:", most);
+
+// Two slots: at most two at a time.
+Channel<int> slots = new Channel<int>(2);
+int busy = 0;
+int peak = 0;
+Job[] workers = [];
+foreach (range(5) as n) {
+    workers[] = launch(function(): void {
+        slots->send(n);
+        busy++;
+        peak = max(peak, busy);
+        usleep(2000);
+        busy--;
+        slots->receive();
+    });
+}
+foreach (workers as worker) {
+    worker->join();
+}
+println("with two slots, most at once:", peak);
+
+// Unbuffered: each send waits for its own value to be received.
+Channel<int> handoff = new Channel<int>();
+int[] got = [];
+Job receiver = launch(function(): void {
+    foreach (range(6) as i) {
+        got[] = handoff->receive();
+    }
+});
+Job[] senders = [];
+foreach (range(3) as s) {
+    senders[] = launch(function(): void {
+        handoff->send(s * 10);
+        handoff->send(s * 10 + 1);
+    });
+}
+foreach (senders as sender) {
+    sender->join();
+}
+receiver->join();
+println("handed over:", sort(got));

@@ -17587,6 +17587,7 @@ const STDLIB_MODULES: &[(&str, Option<&str>, &str)] = &[
     ("csv.qiq", Some("std/csv"), include_str!("../stdlib/csv.qiq")),
     ("collections.qiq", Some("std/collections"), include_str!("../stdlib/collections.qiq")),
     ("async.qiq", Some("std/async"), include_str!("../stdlib/async.qiq")),
+    ("websocket.qiq", Some("std/net/websocket"), include_str!("../stdlib/websocket.qiq")),
 ];
 
 /// Standard library modules that have moved, as (old path, new path), so

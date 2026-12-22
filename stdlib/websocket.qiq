@@ -1,0 +1,674 @@
+// WebSockets (RFC 6455): a client, and the server side for http_serve,
+// written in qiq on top of the sockets in stdlib/runtime/net.c.
+//
+//   import WebSocket, WebSocketMessage, websocket_accept from "std/net/websocket";
+//
+//   // Server: in a handler, with http_serve's concurrency above 1.
+//   router->handle("GET /echo", function(Request r, ResponseWriter w): void {
+//       WebSocket ws = websocket_accept(r, w);
+//       if (ws == null) {
+//           return;   // not a WebSocket request: w has the error response
+//       }
+//       foreach (ws as message) {
+//           ws->send(message->text());
+//       }
+//   });
+//
+//   // Client
+//   WebSocket ws = WebSocket::connect("wss://example.com/echo");
+//   ws->send("hello");
+//   println(ws->receive()->text());
+//   ws->close();
+//
+// Messages are text or binary, of any size up to `maxMessageSize`. Pings
+// are answered, messages split into fragments are put back together, and
+// the closing handshake is done for you. Compression (permessage-deflate)
+// isn't supported, so it's never agreed to. Functions whose names start
+// with "__" are internal to the standard library.
+
+import Exception, RuntimeException, InvalidArgumentException, NetworkException, InvalidUtf8Exception, HttpException
+    from "exceptions";
+import Channel from "async";
+import Iterator from "iterators";
+import strtolower, strpos, substr, str_contains, explode, implode, trim, string_to_bytes, bytes_to_string
+    from "string";
+import base64_encode_bytes, base64_decode_bytes, hash_bytes, random_bytes from "crypto";
+import Url, __socket_connect, __socket_write, __socket_write_bytes, __socket_read_line, __socket_read_exactly,
+    __socket_close, __socket_set_timeout, __websocket_mask, __websocket_valid_utf8 from "net";
+import Request, ResponseWriter from "server";
+
+// A message received on a WebSocket: text or binary.
+final class WebSocketMessage {
+    private bool binary;
+    private byte[] data;
+    private string content;
+
+    function __construct(bool binary, byte[] data, string content) {
+        this->binary = binary;
+        this->data = data;
+        this->content = content;
+    }
+
+    // Whether it's a text message (the other kind is binary).
+    function isText(): bool {
+        return !this->binary;
+    }
+
+    // The text of a text message. Throws InvalidUtf8Exception for a binary
+    // message that isn't UTF-8 text, or for text with a 0 byte (U+0000),
+    // which WebSocket allows but a qiq string can't hold: bytes() has it.
+    function text(): string {
+        if (this->content == null) {
+            this->content = bytes_to_string(this->data);
+        }
+        return this->content;
+    }
+
+    // The message's bytes: a text message's as UTF-8.
+    function bytes(): byte[] {
+        if (this->data == null) {
+            this->data = string_to_bytes(this->content);
+        }
+        return this->data;
+    }
+}
+
+// A WebSocket connection, from WebSocket::connect (a client) or
+// websocket_accept (a server). It's an Iterator of the messages received,
+// so `foreach (ws as message)` reads them until the connection closes.
+//
+// One task should read messages; any task can send them at the same time,
+// since sends wait their turn. Waiting for a message never times out, so a
+// connection can stay idle for as long as both ends keep it open.
+final class WebSocket implements Iterator<WebSocketMessage> {
+    private int handle;
+    // A server's WebSocket reads masked frames and writes unmasked ones; a
+    // client's the other way round (RFC 6455 section 5.3).
+    private bool server;
+    private string agreed;
+    private int maxMessageSize;
+    // A channel of one slot: the turn to write a frame, so that frames sent
+    // by different tasks don't interleave.
+    private Channel<bool> turn;
+    private bool closeSent = false;
+    private bool closed = false;
+    // Whether a task is reading (in receive): then only that task closes the
+    // socket, when it's done, since closing it under a read would free what
+    // the read is using. `finishLater` asks it to.
+    private bool reading = false;
+    private bool finishLater = false;
+    private int code = 0;
+    private string reason = "";
+    // A message hasNext read for next to return.
+    private WebSocketMessage pending = null;
+
+    private function __construct(int handle, bool server, string agreed, int maxMessageSize) {
+        this->handle = handle;
+        this->server = server;
+        this->agreed = agreed;
+        this->maxMessageSize = maxMessageSize;
+        this->turn = new Channel<bool>(1);
+    }
+
+    static function __open(int handle, bool server, string agreed, int maxMessageSize): WebSocket {
+        return new WebSocket(handle, server, agreed, maxMessageSize);
+    }
+
+    // Connects to `url` ("ws://" or "wss://", encrypted with TLS) and does
+    // the opening handshake, sending `headers` too, such as Authorization or
+    // Cookie. `protocols` are the subprotocols to offer, in order of
+    // preference; protocol() says which the server chose. `timeout` is how
+    // many seconds connecting and the handshake may take. Throws
+    // NetworkException if the connection fails, HttpException (with the
+    // status as its code) if the server answers without switching to
+    // WebSocket, and InvalidArgumentException for a URL that isn't ws:// or
+    // wss://.
+    static function connect(string url, map[string, string] headers = null, string[] protocols = null, int timeout = 30,
+        int maxMessageSize = 1048576): WebSocket {
+        Url parsed = Url::parse(url);
+        string scheme = strtolower(parsed->scheme() ?? "");
+        if (scheme != "ws" && scheme != "wss") {
+            throw new InvalidArgumentException("WebSocket::connect: the URL must start with ws:// or wss://: " + url);
+        }
+        if (parsed->host() == null || parsed->host() == "") {
+            throw new InvalidArgumentException("WebSocket::connect: the URL has no host: " + url);
+        }
+        __websocket_check_size("WebSocket::connect", maxMessageSize);
+        bool tls = scheme == "wss";
+        int port = parsed->port() > 0 ? parsed->port() : (tls ? 443 : 80);
+        string host = str_contains(parsed->host(), ":") ? "[" + parsed->host() + "]" : parsed->host();
+        if (parsed->port() > 0 && parsed->port() != (tls ? 443 : 80)) {
+            host = host + ":" + to_string(parsed->port());
+        }
+        string target = (parsed->rawPath() ?? "") == "" ? "/" : parsed->rawPath();
+        if ((parsed->rawQuery() ?? "") != "") {
+            target = target + "?" + parsed->rawQuery();
+        }
+        string key = base64_encode_bytes(random_bytes(16));
+        map[string, string] fields = {
+            "Host" => host,
+            "User-Agent" => "qiq-websocket/1.0",
+            "Upgrade" => "websocket",
+            "Connection" => "Upgrade",
+            "Sec-WebSocket-Key" => key,
+            "Sec-WebSocket-Version" => "13"
+        };
+        if (protocols != null && len(protocols) > 0) {
+            fields["Sec-WebSocket-Protocol"] = implode(", ", protocols);
+        }
+        if (headers != null) {
+            foreach (headers as name => value) {
+                if (str_contains(name, "\n") || str_contains(name, "\r") || str_contains(value, "\n")
+                    || str_contains(value, "\r")) {
+                    throw new InvalidArgumentException("WebSocket::connect: a header contains a line break");
+                }
+                fields[name] = value;
+            }
+        }
+        string request = "GET " + target + " HTTP/1.1\r\n";
+        foreach (fields as name => value) {
+            request = request + name + ": " + value + "\r\n";
+        }
+        int handle = __socket_connect(parsed->host(), port, tls, timeout);
+        try {
+            __socket_write(handle, request + "\r\n");
+            string status = __socket_read_line(handle);
+            if (status == null) {
+                throw new NetworkException("WebSocket::connect: " + url
+                    + " closed the connection during the handshake");
+            }
+            string[] words = explode(" ", status);
+            if (len(words) < 2 || !str_contains(words[0], "HTTP/")) {
+                throw new NetworkException("WebSocket::connect: " + url + " didn't answer with HTTP: " + status);
+            }
+            int code = 0;
+            try {
+                code = to_int(words[1]);
+            } catch (InvalidArgumentException e) {
+                throw new NetworkException("WebSocket::connect: " + url + " sent a malformed status line: " + status);
+            }
+            map[string, string] answer = {};
+            string line = __socket_read_line(handle);
+            while (line != null && line != "") {
+                int colon = strpos(line, ":");
+                if (colon > 0) {
+                    string name = strtolower(trim(substr(line, 0, colon)));
+                    string value = trim(substr(line, colon + 1));
+                    answer[name] = map_key_exists(name, answer) ? answer[name] + ", " + value : value;
+                }
+                line = __socket_read_line(handle);
+            }
+            if (code != 101) {
+                throw new HttpException("WebSocket::connect: " + url + " answered " + trim(implode(" ", words[1:]))
+                    + " instead of switching to WebSocket", code);
+            }
+            if (!__websocket_has_token(answer["upgrade"] ?? "", "websocket")
+                || !__websocket_has_token(answer["connection"] ?? "", "upgrade")) {
+                throw new NetworkException("WebSocket::connect: " + url
+                    + " answered 101 without upgrading to WebSocket");
+            }
+            if ((answer["sec-websocket-accept"] ?? "") != __websocket_accept_key(key)) {
+                throw new NetworkException("WebSocket::connect: " + url + " sent the wrong Sec-WebSocket-Accept");
+            }
+            if (map_key_exists("sec-websocket-extensions", answer)) {
+                throw new NetworkException("WebSocket::connect: " + url
+                    + " agreed to an extension that wasn't offered: "
+                    + answer["sec-websocket-extensions"]);
+            }
+            string agreed = answer["sec-websocket-protocol"] ?? "";
+            if (agreed != "" && (protocols == null || !in_array(agreed, protocols))) {
+                throw new NetworkException("WebSocket::connect: " + url + " chose a subprotocol that wasn't offered: "
+                    + agreed);
+            }
+            __socket_set_timeout(handle, 2000001);
+            return new WebSocket(handle, false, agreed, maxMessageSize);
+        } catch (Exception e) {
+            __socket_close(handle);
+            throw e;
+        }
+    }
+
+    // The subprotocol the two ends agreed on, or "" for none.
+    function protocol(): string {
+        return this->agreed;
+    }
+
+    // Whether the connection is still open: false once either end has
+    // started closing it.
+    function isOpen(): bool {
+        return !this->closed && !this->closeSent;
+    }
+
+    // Why the connection closed, once it has: the status code the other end
+    // sent (1000 for a normal close), 1005 if it sent none, 1006 if the
+    // connection was lost without a close, or the code this end closed it
+    // with (such as 1002 for a protocol error or 1009 for a message over
+    // maxMessageSize). 0 while it's open.
+    function closeCode(): int {
+        return this->code;
+    }
+
+    // The reason that came with closeCode(), or "".
+    function closeReason(): string {
+        return this->reason;
+    }
+
+    // Sends a text message. Throws NetworkException if the connection is
+    // closed or fails.
+    function send(string text): void {
+        this->__send(1, string_to_bytes(text));
+    }
+
+    // Sends a binary message.
+    function sendBytes(byte[] data): void {
+        this->__send(2, data);
+    }
+
+    // Sends `message` as it is, text or binary: for passing on a message
+    // received from another WebSocket without converting it.
+    function sendMessage(WebSocketMessage message): void {
+        this->__send(message->isText() ? 1 : 2, message->bytes());
+    }
+
+    // The next message, or null once the connection has closed (closeCode()
+    // says why). Pings are answered and fragments joined while waiting.
+    function receive(): WebSocketMessage {
+        if (this->pending != null) {
+            WebSocketMessage message = this->pending;
+            this->pending = null;
+            return message;
+        }
+        if (this->closed) {
+            return null;
+        }
+        this->reading = true;
+        WebSocketMessage message = null;
+        try {
+            message = this->__read();
+        } catch (NetworkException e) {
+            this->__lost();
+        }
+        this->reading = false;
+        if (this->finishLater) {
+            this->__finish();
+        }
+        return message;
+    }
+
+    // Starts the closing handshake with `code` (1000 means a normal close;
+    // applications can use 3000 to 4999) and a `reason` of at most 123
+    // bytes. If no task is reading messages, it waits up to five seconds for
+    // the other end to answer and closes the connection; otherwise the task
+    // reading sees the answer, and receive() returns null. Closing again
+    // does nothing.
+    function close(int code = 1000, string reason = ""): void {
+        if (!__websocket_valid_code(code) || code == 1005 || code == 1006 || code == 1015) {
+            throw new InvalidArgumentException("WebSocket::close: " + to_string(code)
+                + " isn't a close code to send; use 1000, or 3000 to 4999");
+        }
+        byte[] text = string_to_bytes(reason ?? "");
+        if (len(text) > 123) {
+            throw new InvalidArgumentException("WebSocket::close: the reason is " + to_string(len(text))
+                + " bytes; it can be at most 123");
+        }
+        if (this->closed || this->closeSent) {
+            return;
+        }
+        this->__sendClose(code, text);
+        if (this->code == 0) {
+            this->code = code;
+            this->reason = reason ?? "";
+        }
+        if (this->reading) {
+            return;
+        }
+        try {
+            __socket_set_timeout(this->handle, 5);
+            while (!this->closed) {
+                this->__read();
+            }
+        } catch (NetworkException e) {
+            this->__finish();
+        }
+    }
+
+    // Iterator: whether there's another message, waiting for it.
+    function hasNext(): bool {
+        if (this->pending == null) {
+            this->pending = this->receive();
+        }
+        return this->pending != null;
+    }
+
+    function next(): WebSocketMessage {
+        WebSocketMessage message = this->pending;
+        this->pending = null;
+        return message;
+    }
+
+    // Writes one frame with `opcode`, in its turn.
+    function __send(int opcode, byte[] payload): void {
+        if (payload == null) {
+            throw new RuntimeException("WebSocket: the data is null (declared without a value)");
+        }
+        if (this->closed || this->closeSent) {
+            throw new NetworkException("WebSocket: the connection is closed");
+        }
+        this->__write(opcode, payload);
+    }
+
+    function __write(int opcode, byte[] payload): void {
+        this->turn->send(true);
+        try {
+            __socket_write_bytes(this->handle, __websocket_frame(opcode, payload, !this->server));
+        } finally {
+            this->turn->receive();
+        }
+    }
+
+    function __sendClose(int code, byte[] reason): void {
+        this->closeSent = true;
+        byte[] payload = [to_byte(code >> 8), to_byte(code & 255)];
+        array_splice(payload, 2, 0, reason);
+        try {
+            this->__write(8, payload);
+        } catch (NetworkException e) {
+            this->__finish();
+        }
+    }
+
+    // Reads frames until a whole message, answering pings: the message, or
+    // null when the connection has closed.
+    function __read(): WebSocketMessage {
+        int kind = -1;
+        byte[] data = [];
+        while (true) {
+            byte[] head = __socket_read_exactly(this->handle, 2);
+            int first = to_int(head[0]);
+            int second = to_int(head[1]);
+            bool fin = (first & 128) != 0;
+            int opcode = first & 15;
+            bool masked = (second & 128) != 0;
+            int length = second & 127;
+            if ((first & 112) != 0) {
+                return this->__fail(1002, "reserved bits set without an extension");
+            }
+            if (masked != this->server) {
+                return this->__fail(1002, this->server ? "a client's frame must be masked"
+                    : "a server's frame must not be masked");
+            }
+            if (length == 126) {
+                byte[] size = __socket_read_exactly(this->handle, 2);
+                length = to_int(size[0]) << 8 | to_int(size[1]);
+            } else if (length == 127) {
+                byte[] size = __socket_read_exactly(this->handle, 8);
+                if (to_int(size[0]) >= 128) {
+                    return this->__fail(1002, "a frame's length is too large");
+                }
+                length = 0;
+                foreach (size as part) {
+                    length = length << 8 | to_int(part);
+                }
+            }
+            bool control = opcode >= 8;
+            if (control) {
+                if (opcode > 10) {
+                    return this->__fail(1002, "unknown opcode " + to_string(opcode));
+                }
+                if (!fin || length > 125) {
+                    return this->__fail(1002, "a control frame must be one frame of at most 125 bytes");
+                }
+            } else {
+                if (opcode > 2) {
+                    return this->__fail(1002, "unknown opcode " + to_string(opcode));
+                }
+                if (opcode == 0 && kind < 0) {
+                    return this->__fail(1002, "a continuation frame without a message to continue");
+                }
+                if (opcode != 0 && kind >= 0) {
+                    return this->__fail(1002, "a new message before the last one finished");
+                }
+                if (len(data) + length > this->maxMessageSize) {
+                    return this->__fail(1009, "a message over " + to_string(this->maxMessageSize) + " bytes");
+                }
+            }
+            byte[] key = masked ? __socket_read_exactly(this->handle, 4) : [];
+            byte[] payload = length > 0 ? __socket_read_exactly(this->handle, length) : [];
+            if (masked) {
+                payload = __websocket_mask(payload, key);
+            }
+            if (opcode == 9) {
+                // A ping: answered with a pong of the same data, unless closing.
+                if (!this->closeSent) {
+                    try {
+                        this->__write(10, payload);
+                    } catch (NetworkException e) {
+                        this->__finish();
+                        this->code = 1006;
+                        return null;
+                    }
+                }
+            } else if (opcode == 8) {
+                return this->__closed(payload);
+            } else if (opcode != 10) {
+                if (opcode != 0) {
+                    kind = opcode;
+                }
+                array_splice(data, len(data), 0, payload);
+                if (fin) {
+                    if (kind == 1 && !__websocket_valid_utf8(data)) {
+                        return this->__fail(1007, "a text message that isn't UTF-8");
+                    }
+                    return new WebSocketMessage(kind == 2, data, null);
+                }
+            }
+        }
+    }
+
+    // The other end's close frame, with `payload`: answers it (unless this
+    // end started closing) and closes the connection.
+    function __closed(byte[] payload): WebSocketMessage {
+        int code = 1005;
+        string reason = "";
+        if (len(payload) == 1) {
+            return this->__fail(1002, "a close frame with a one-byte body");
+        }
+        if (len(payload) >= 2) {
+            code = to_int(payload[0]) << 8 | to_int(payload[1]);
+            if (!__websocket_valid_code(code)) {
+                return this->__fail(1002, "an invalid close code " + to_string(code));
+            }
+            byte[] text = payload[2:];
+            if (!__websocket_valid_utf8(text)) {
+                return this->__fail(1007, "a close reason that isn't UTF-8");
+            }
+            try {
+                reason = bytes_to_string(text);
+            } catch (InvalidUtf8Exception e) {
+                // Valid UTF-8 with a 0 byte, which a qiq string can't hold.
+                reason = "";
+            }
+        }
+        if (!this->closeSent) {
+            this->code = code;
+            this->reason = reason;
+            // Answered with the same code, or none if none was sent.
+            byte[] answer = [];
+            if (code != 1005) {
+                answer = payload[:2];
+            }
+            this->closeSent = true;
+            try {
+                this->__write(8, answer);
+            } catch (NetworkException e) {
+                // It's closing anyway.
+            }
+        }
+        this->__finish();
+        return null;
+    }
+
+    // Closes the connection with `code` after the other end broke the
+    // protocol, and returns null.
+    function __fail(int code, string reason): WebSocketMessage {
+        if (!this->closeSent) {
+            this->__sendClose(code, string_to_bytes(reason));
+        }
+        this->code = code;
+        this->reason = reason;
+        this->__finish();
+        return null;
+    }
+
+    // The connection was lost without a close.
+    function __lost(): void {
+        if (!this->closed) {
+            if (this->code == 0 || !this->closeSent) {
+                this->code = 1006;
+                this->reason = "the connection was lost";
+            }
+            this->__finish();
+        }
+    }
+
+    function __finish(): void {
+        this->closeSent = true;
+        if (this->reading) {
+            this->finishLater = true;
+            this->closed = true;
+            return;
+        }
+        if (!this->closed || this->finishLater) {
+            this->closed = true;
+            this->finishLater = false;
+            __socket_close(this->handle);
+        }
+    }
+}
+
+// Accepts a WebSocket request in an http_serve handler: checks the opening
+// handshake, sends "101 Switching Protocols", and returns the WebSocket,
+// which then owns the connection: the server sends no response of its own.
+// Headers set on `w` beforehand, such as Set-Cookie, go with the 101. Of the
+// subprotocols the client offers, the first that's also in `protocols` is
+// chosen (see protocol()). Returns null, with an error response in `w`, for
+// a request that isn't a WebSocket handshake: 400 Bad Request, or 426
+// Upgrade Required for a WebSocket version other than 13.
+//
+// A WebSocket keeps its connection open, so the server must run requests
+// as tasks: http_serve's concurrency above 1. Otherwise it throws
+// RuntimeException, as it does for a ResponseWriter not from http_serve.
+function websocket_accept(Request r, ResponseWriter w, string[] protocols = null,
+    int maxMessageSize = 1048576): WebSocket {
+    if (w->__connection() < 0) {
+        throw new RuntimeException("websocket_accept: this ResponseWriter isn't from http_serve");
+    }
+    if (!w->__concurrent()) {
+        throw new RuntimeException("websocket_accept: a WebSocket keeps its connection open, so http_serve must "
+            + "run requests as tasks: give it a concurrency above 1");
+    }
+    __websocket_check_size("websocket_accept", maxMessageSize);
+    if ((r->header("Sec-WebSocket-Version") ?? "") != "13" && r->header("Sec-WebSocket-Key") != null) {
+        w->error(426, "426 Upgrade Required: this server speaks WebSocket version 13");
+        w->header("Sec-WebSocket-Version", "13");
+        return null;
+    }
+    string key = trim(r->header("Sec-WebSocket-Key") ?? "");
+    bool keyValid = false;
+    try {
+        keyValid = len(base64_decode_bytes(key)) == 16;
+    } catch (InvalidArgumentException e) {
+        keyValid = false;
+    }
+    if (r->method != "GET" || r->protocol != "HTTP/1.1"
+        || !__websocket_has_token(r->header("Upgrade") ?? "", "websocket")
+        || !__websocket_has_token(r->header("Connection") ?? "", "upgrade") || !keyValid) {
+        w->error(400, "400 Bad Request: expected a WebSocket handshake");
+        return null;
+    }
+    string agreed = "";
+    if (protocols != null) {
+        foreach (explode(",", r->header("Sec-WebSocket-Protocol") ?? "") as offered) {
+            string name = trim(offered);
+            if (name != "" && in_array(name, protocols)) {
+                agreed = name;
+                break;
+            }
+        }
+    }
+    string head = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+        + "Sec-WebSocket-Accept: " + __websocket_accept_key(key) + "\r\n";
+    if (agreed != "") {
+        head = head + "Sec-WebSocket-Protocol: " + agreed + "\r\n";
+    }
+    foreach (w->__fields() as name => value) {
+        string lower = strtolower(name);
+        if (lower != "content-length" && lower != "content-type" && lower != "connection" && lower != "upgrade"
+            && lower != "transfer-encoding" && !str_contains(lower, "sec-websocket-")) {
+            head = head + name + ": " + value + "\r\n";
+        }
+    }
+    int connection = w->__connection();
+    w->__takeOver();
+    __socket_write(connection, head + "\r\n");
+    __socket_set_timeout(connection, 2000001);
+    return WebSocket::__open(connection, true, agreed, maxMessageSize);
+}
+
+// Sec-WebSocket-Accept for `key`: SHA-1 of it and the protocol's GUID, in
+// base64.
+function __websocket_accept_key(string key): string {
+    return base64_encode_bytes(hash_bytes("sha1", string_to_bytes(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")));
+}
+
+// Whether a comma-separated header value has `token`, in any case.
+function __websocket_has_token(string value, string token): bool {
+    foreach (explode(",", value) as part) {
+        if (strtolower(trim(part)) == token) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Whether `code` may appear in a close frame (RFC 6455 section 7.4).
+function __websocket_valid_code(int code): bool {
+    if (code >= 3000 && code <= 4999) {
+        return true;
+    }
+    return code >= 1000 && code <= 1014 && code != 1004 && code != 1005 && code != 1006;
+}
+
+function __websocket_check_size(string caller, int maxMessageSize): void {
+    if (maxMessageSize < 1) {
+        throw new InvalidArgumentException(caller + ": maxMessageSize must be at least 1");
+    }
+}
+
+// A whole frame: FIN, `opcode`, the length, and `payload`, masked with a
+// random key when `masked` (a client's frames).
+function __websocket_frame(int opcode, byte[] payload, bool masked): byte[] {
+    int length = len(payload);
+    int maskBit = masked ? 128 : 0;
+    byte[] frame = [to_byte(128 | opcode)];
+    if (length < 126) {
+        frame[] = to_byte(maskBit | length);
+    } else if (length < 65536) {
+        frame[] = to_byte(maskBit | 126);
+        frame[] = to_byte(length >> 8);
+        frame[] = to_byte(length & 255);
+    } else {
+        frame[] = to_byte(maskBit | 127);
+        foreach ([56, 48, 40, 32, 24, 16, 8, 0] as shift) {
+            frame[] = to_byte(length >> shift & 255);
+        }
+    }
+    if (masked) {
+        byte[] key = random_bytes(4);
+        array_splice(frame, len(frame), 0, key);
+        array_splice(frame, len(frame), 0, __websocket_mask(payload, key));
+    } else {
+        array_splice(frame, len(frame), 0, payload);
+    }
+    return frame;
+}

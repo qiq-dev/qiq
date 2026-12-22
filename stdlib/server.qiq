@@ -139,6 +139,13 @@ final class ResponseWriter {
     // Reading or adding to the body loads it into `body` first.
     private string file;
     private int fileLength;
+    // The connection the response goes to (-1 for one made by hand), whether
+    // the server runs requests as tasks (http_serve's concurrency above 1),
+    // and whether websocket_accept took the connection over, so the server
+    // sends no response and leaves the connection to the WebSocket.
+    private int connection = -1;
+    private bool concurrent = false;
+    private bool takenOver = false;
 
     function __construct() {
         this->code = 200;
@@ -235,6 +242,27 @@ final class ResponseWriter {
 
     function __file(): string {
         return this->file;
+    }
+
+    function __attach(int connection, bool concurrent): void {
+        this->connection = connection;
+        this->concurrent = concurrent;
+    }
+
+    function __connection(): int {
+        return this->connection;
+    }
+
+    function __concurrent(): bool {
+        return this->concurrent;
+    }
+
+    function __takeOver(): void {
+        this->takenOver = true;
+    }
+
+    function __takenOver(): bool {
+        return this->takenOver;
     }
 
     function __fileLength(): int {
@@ -778,7 +806,7 @@ function http_serve(string address, function(Request, ResponseWriter): void hand
             if (connection < 0) {
                 break;
             }
-            __server_finish(connection, __server_serve_one(connection, handler, trustProxy));
+            __server_finish(connection, __server_serve_one(connection, handler, trustProxy, false));
         }
     } else {
         __server_serve_concurrently(listener, handler, trustProxy, concurrency);
@@ -792,11 +820,19 @@ function http_serve(string address, function(Request, ResponseWriter): void hand
     __server_close(listener);
 }
 
-// A connection after its request: kept open for the next, or closed.
-function __server_finish(int connection, bool keep): void {
-    if (keep) {
+// What happens to a connection after its request (__server_serve_one's
+// result): closed, kept open for the next request, or left alone because a
+// WebSocket took it over.
+final class __ServerNext {
+    const int CLOSE = 0;
+    const int KEEP = 1;
+    const int TAKEN = 2;
+}
+
+function __server_finish(int connection, int next): void {
+    if (next == __ServerNext::KEEP) {
         __server_keep(connection);
-    } else {
+    } else if (next == __ServerNext::CLOSE) {
         __socket_close(connection);
     }
 }
@@ -816,7 +852,7 @@ function __server_serve_concurrently(int listener, function(Request, ResponseWri
         slots->send(true);
         launch(function(): void {
             try {
-                __server_finish(connection, __server_serve_one(connection, handler, trustProxy));
+                __server_finish(connection, __server_serve_one(connection, handler, trustProxy, true));
             } catch (Exception e) {
                 // Sending the response failed: the connection is done.
                 __socket_close(connection);
@@ -883,29 +919,34 @@ function __server_apply_proxy(Request r): void {
 }
 
 // Serves the next request on a connection that has one to read. Returns
-// whether to keep the connection open for another: not after
-// "Connection: close", the 1000th request, an error, or once the server is
-// stopping.
-function __server_serve_one(int connection, function(Request, ResponseWriter): void handler, bool trustProxy): bool {
+// what to do with the connection (__server_finish): keep it open for
+// another request, but not after "Connection: close", the 1000th request,
+// an error, or once the server is stopping; or leave it to the WebSocket
+// that took it over. `concurrent` says the request is a task.
+function __server_serve_one(int connection, function(Request, ResponseWriter): void handler, bool trustProxy,
+    bool concurrent): int {
     try {
         string line = __socket_read_line(connection);
         if (line == null) {
-            return false;
+            return __ServerNext::CLOSE;
         }
         int served = __server_count_request(connection);
         if (line == "" && served > 1) {
             // A stray CRLF after a body: allowed before a request.
             line = __socket_read_line(connection);
             if (line == null) {
-                return false;
+                return __ServerNext::CLOSE;
             }
         }
-        bool keepAlive = __server_request(connection, line, __socket_peer(connection), handler, trustProxy,
-            served == 1000);
-        return keepAlive && served < 1000 && !__server_stopping();
+        int next = __server_request(connection, line, __socket_peer(connection), handler, trustProxy, served == 1000,
+            concurrent);
+        if (next == __ServerNext::KEEP && (served >= 1000 || __server_stopping())) {
+            return __ServerNext::CLOSE;
+        }
+        return next;
     } catch (NetworkException e) {
         // The client went away or was too slow: nothing to answer.
-        return false;
+        return __ServerNext::CLOSE;
     }
 }
 
@@ -914,11 +955,11 @@ function __server_serve_one(int connection, function(Request, ResponseWriter): v
 // connection's `last` request the response says "Connection: close", so the
 // client doesn't send another request on a connection about to close.
 function __server_request(int connection, string line, string peer, function(Request, ResponseWriter): void handler,
-    bool trustProxy, bool last): bool {
+    bool trustProxy, bool last, bool concurrent): int {
     string[] words = explode(" ", line);
     if (len(words) != 3 || (words[2] != "HTTP/1.1" && words[2] != "HTTP/1.0") || words[0] == "") {
         __server_reply_error(connection, 400, "HTTP/1.1");
-        return false;
+        return __ServerNext::CLOSE;
     }
     string method = words[0];
     string target = words[1];
@@ -932,7 +973,7 @@ function __server_request(int connection, string line, string peer, function(Req
         int colon = strpos(header, ":");
         if (count > 100 || colon <= 0 || str_contains(substr(header, 0, colon), " ")) {
             __server_reply_error(connection, 400, protocol);
-            return false;
+            return __ServerNext::CLOSE;
         }
         string name = strtolower(substr(header, 0, colon));
         string value = trim(substr(header, colon + 1), " \t");
@@ -944,7 +985,7 @@ function __server_request(int connection, string line, string peer, function(Req
         header = __socket_read_line(connection);
     }
     if (header == null) {
-        return false;
+        return __ServerNext::CLOSE;
     }
 
     string connectionHeader = strtolower(headers["connection"] ?? "");
@@ -973,7 +1014,7 @@ function __server_request(int connection, string line, string peer, function(Req
     }
     if (!str_starts_with(target, "/") || (protocol == "HTTP/1.1" && !map_key_exists("host", headers))) {
         __server_reply_error(connection, 400, protocol);
-        return false;
+        return __ServerNext::CLOSE;
     }
 
     // The body.
@@ -988,12 +1029,12 @@ function __server_request(int connection, string line, string peer, function(Req
     if (encoding != "") {
         if (encoding != "chunked") {
             __server_reply_error(connection, 501, protocol);
-            return false;
+            return __ServerNext::CLOSE;
         }
         while (true) {
             string sizeLine = __socket_read_line(connection);
             if (sizeLine == null) {
-                return false;
+                return __ServerNext::CLOSE;
             }
             int extension = strpos(sizeLine, ";");
             if (extension >= 0) {
@@ -1004,14 +1045,14 @@ function __server_request(int connection, string line, string peer, function(Req
                 size = __http_hex(trim(sizeLine), peer);
             } catch (NetworkException e) {
                 __server_reply_error(connection, 400, protocol);
-                return false;
+                return __ServerNext::CLOSE;
             }
             if (size == 0) {
                 break;
             }
             if (len(body) + size > 67108864) {
                 __server_reply_error(connection, 413, protocol);
-                return false;
+                return __ServerNext::CLOSE;
             }
             array_splice(body, len(body), 0, __socket_read_exactly(connection, size));
             __socket_read_line(connection);
@@ -1029,11 +1070,11 @@ function __server_request(int connection, string line, string peer, function(Req
         }
         if (size < 0) {
             __server_reply_error(connection, 400, protocol);
-            return false;
+            return __ServerNext::CLOSE;
         }
         if (size > 67108864) {
             __server_reply_error(connection, 413, protocol);
-            return false;
+            return __ServerNext::CLOSE;
         }
         body = __socket_read_exactly(connection, size);
     }
@@ -1047,9 +1088,10 @@ function __server_request(int connection, string line, string peer, function(Req
     } catch (InvalidUtf8Exception e) {
         // The error reply says "Connection: close".
         __server_reply_error(connection, 400, protocol);
-        return false;
+        return __ServerNext::CLOSE;
     }
     ResponseWriter writer = new ResponseWriter();
+    writer->__attach(connection, concurrent);
     try {
         handler(request, writer);
     } catch (Exception e) {
@@ -1064,14 +1106,22 @@ function __server_request(int connection, string line, string peer, function(Req
             }
         }
         File::stderr()->write(report);
+        if (writer->__takenOver()) {
+            // A WebSocket's handler failed: there's no response to send.
+            __socket_close(connection);
+            return __ServerNext::TAKEN;
+        }
         writer->__reset();
         writer->error(500);
+    }
+    if (writer->__takenOver()) {
+        return __ServerNext::TAKEN;
     }
     if (__server_stopping()) {
         keepAlive = false;
     }
     __server_send(connection, protocol, method, writer, keepAlive);
-    return keepAlive;
+    return keepAlive ? __ServerNext::KEEP : __ServerNext::CLOSE;
 }
 
 function __server_reply_error(int connection, int code, string protocol): void {

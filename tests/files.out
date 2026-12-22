@@ -35,4 +35,5 @@ sql.qiq
 string.qiq
 testing.qiq
 tuples.qiq
+websocket.qiq
 no config.txt, using defaults

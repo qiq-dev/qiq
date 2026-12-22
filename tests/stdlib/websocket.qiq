@@ -1,0 +1,136 @@
+// WebSockets (std/net/websocket): a server on http_serve and clients in one
+// program, as tasks. The server echoes, closes on request, and rejects
+// what isn't a WebSocket handshake; a raw socket checks that the server
+// fails a client that breaks the protocol. Checked separately against the
+// Autobahn TestSuite and Python's websockets library.
+import launch, spawn, Job, Task from "std/async";
+import http_serve, Request, ResponseWriter from "std/net/http/server";
+import http_get from "std/net/http";
+import Socket from "std/net";
+import WebSocket, WebSocketMessage, websocket_accept from "std/net/websocket";
+import base64_encode_bytes, random_bytes from "std/crypto";
+import exec, getpid from "std/os";
+import usleep from "std/time";
+
+// How the server's WebSockets closed, printed at the end (sorted: the
+// server's tasks finish in their own time).
+string[] closes = [];
+Job server = launch(function(): void {
+    http_serve("127.0.0.1:18764", function(Request r, ResponseWriter w): void {
+        if (r->path == "/plain") {
+            w->write("plain");
+            return;
+        }
+        w->header("Set-Cookie", "seen=1");
+        WebSocket ws = websocket_accept(r, w, ["v2", "v1"], maxMessageSize: 100000);
+        if (ws == null) {
+            return;
+        }
+        foreach (ws as message) {
+            if (message->isText() && message->text() == "close please") {
+                ws->close(4000, "as asked");
+            } else {
+                ws->sendMessage(message);
+            }
+        }
+        closes[] = to_string(ws->closeCode()) + " " + ws->closeReason();
+    }, workers: 1, concurrency: 20);
+});
+usleep(100000);
+string base = "ws://127.0.0.1:18764";
+
+// An echo of text and binary, and the subprotocol: the server prefers v2,
+// but takes the first the client offers that it knows.
+WebSocket client = WebSocket::connect(base + "/echo", protocols: ["v1", "v2"]);
+println("protocol:", client->protocol(), client->isOpen());
+client->send("héllo, 世界");
+WebSocketMessage text = client->receive();
+println(text->isText(), text->text());
+client->sendBytes([0, 1, 2, 255]);
+WebSocketMessage binary = client->receive();
+println(binary->isText(), binary->bytes());
+client->send("");
+println("empty:", len(client->receive()->text()));
+
+// Eight tasks send 25 messages each, of up to 90 KB, while this one reads
+// the echoes: sends wait their turn, so every message arrives whole and in
+// order (one task reading the socket while another writes to it).
+Job[] senders = [];
+foreach (range(8) as t) {
+    senders[] = launch(function(): void {
+        foreach (range(25) as i) {
+            client->send(to_string(t) + ":" + to_string(i) + ":" + str_repeat("x", (i * 3571 + t * 977) % 90000));
+        }
+    });
+}
+map[int, int] expected = {};
+bool intact = true;
+foreach (range(200) as n) {
+    string[] parts = explode(":", client->receive()->text());
+    int t = to_int(parts[0]);
+    int i = to_int(parts[1]);
+    if (i != (expected[t] ?? 0) || len(parts[2]) != (i * 3571 + t * 977) % 90000) {
+        intact = false;
+    }
+    expected[t] = i + 1;
+}
+foreach (senders as sender) {
+    sender->join();
+}
+println("200 messages from 8 tasks, intact and in order:", intact);
+
+// The client closes.
+client->close(1000, "done");
+println("client: closed", client->closeCode(), client->closeReason(), client->isOpen(), client->receive() == null);
+try {
+    client->send("after");
+} catch (NetworkException e) {
+    println(e->getMessage());
+}
+
+// The server closes, and the client sees why.
+WebSocket other = WebSocket::connect(base + "/");
+other->send("close please");
+println("other:", other->receive() == null, other->closeCode(), other->closeReason(), other->protocol() == "");
+
+// A message over the server's maxMessageSize (100000 bytes).
+WebSocket big = WebSocket::connect(base + "/");
+big->send(str_repeat("y", 100001));
+println("too big:", big->receive() == null, big->closeCode(), big->closeReason());
+
+// Not a WebSocket: an HTTP request, the wrong version, and a page that
+// doesn't upgrade.
+println(http_get("http://127.0.0.1:18764/x")->status, http_get("http://127.0.0.1:18764/x", headers: {
+    "Upgrade" => "websocket", "Connection" => "Upgrade", "Sec-WebSocket-Key" => "AAAAAAAAAAAAAAAAAAAAAA==",
+    "Sec-WebSocket-Version" => "8"
+})->header("Sec-WebSocket-Version"));
+try {
+    WebSocket::connect(base + "/plain");
+} catch (HttpException e) {
+    println(e->getCode(), e->getMessage());
+}
+try {
+    WebSocket::connect("http://127.0.0.1:18764/");
+} catch (InvalidArgumentException e) {
+    println(e->getMessage());
+}
+
+// A client that breaks the protocol, by hand: an unmasked frame. The server
+// answers with a close frame, 1002 (protocol error), and closes.
+Socket raw = Socket::connect("127.0.0.1", 18764);
+raw->write("GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: "
+    + base64_encode_bytes(random_bytes(16)) + "\r\nSec-WebSocket-Version: 13\r\n\r\n");
+string status = raw->readLine();
+while (raw->readLine() != "") {
+}
+raw->writeBytes([129, 2, 104, 105]);
+byte[] answer = raw->readAll();
+println(status, "| close frame:", to_int(answer[0]) == 136, to_int(answer[2]) << 8 | to_int(answer[3]));
+raw->close();
+
+usleep(100000);
+exec(["kill", "-TERM", to_string(getpid())]);
+server->join();
+closes = sort(closes);
+println("the server's WebSockets closed with:", closes);
+println("the server stopped");

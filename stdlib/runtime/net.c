@@ -1287,3 +1287,51 @@ QIQ_GUARDED(int64_t, qiq_stdlib___server_start, 0, (int64_t workers), (workers))
     free(started);
     return 0;
 }
+
+// ---------------------------------------------------------------------------
+// WebSocket masking (std/net/websocket): `data` XORed with the 4-byte
+// `key`, repeated, as a new array. Masking and unmasking are the same.
+QIQ_GUARDED(void *, qiq_stdlib___websocket_mask, NULL, (void *data, void *key), (data, key)) {
+    if (data == NULL || key == NULL || QIQ_ARRAY_LENGTH(key) != 4) qiq_throw(QIQ_RUNTIME_EXCEPTION, "__websocket_mask: bad arguments");
+    int64_t length = QIQ_ARRAY_LENGTH(data);
+    void *result = qiq_array_create(length, 1, 0);
+    const unsigned char *in = QIQ_ARRAY_DATA(data);
+    const unsigned char *mask = QIQ_ARRAY_DATA(key);
+    unsigned char *out = QIQ_ARRAY_DATA(result);
+    for (int64_t index = 0; index < length; index++) out[index] = in[index] ^ mask[index & 3];
+    return result;
+}
+
+// Whether `data` is UTF-8 by RFC 3629's rules, as WebSocket text must be:
+// no overlong forms, no UTF-16 surrogates, nothing above U+10FFFF. (A 0
+// byte is valid UTF-8, though a qiq string can't hold one.)
+QIQ_GUARDED(bool, qiq_stdlib___websocket_valid_utf8, false, (void *data), (data)) {
+    if (data == NULL) qiq_throw(QIQ_RUNTIME_EXCEPTION, "__websocket_valid_utf8: the data is null");
+    const unsigned char *bytes = QIQ_ARRAY_DATA(data);
+    size_t length = (size_t)QIQ_ARRAY_LENGTH(data), index = 0;
+    while (index < length) {
+        unsigned char c = bytes[index];
+        if (c < 0x80) {
+            index++;
+            continue;
+        }
+        size_t width;
+        unsigned char low = 0x80, high = 0xbf;   // the range of the second byte
+        if (c >= 0xc2 && c <= 0xdf) width = 2;
+        else if (c >= 0xe0 && c <= 0xef) {
+            width = 3;
+            if (c == 0xe0) low = 0xa0;
+            if (c == 0xed) high = 0x9f;
+        } else if (c >= 0xf0 && c <= 0xf4) {
+            width = 4;
+            if (c == 0xf0) low = 0x90;
+            if (c == 0xf4) high = 0x8f;
+        } else return false;
+        if (index + width > length || bytes[index + 1] < low || bytes[index + 1] > high) return false;
+        for (size_t offset = 2; offset < width; offset++) {
+            if ((bytes[index + offset] & 0xc0) != 0x80) return false;
+        }
+        index += width;
+    }
+    return true;
+}

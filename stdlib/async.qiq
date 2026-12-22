@@ -272,6 +272,12 @@ final class Channel<T> implements Iterable<T>, __Receiver<T> {
     private bool closed = false;
     private int[] receivers = [];
     private int[] senders = [];
+    // How many values have been sent and received in all: a send waits
+    // until its own value fits (fewer than `capacity` values ahead of it),
+    // not until the channel as a whole has room, so several senders waiting
+    // on a full channel go on one at a time as values are received.
+    private int sentCount = 0;
+    private int receivedCount = 0;
 
     function __construct(int capacity = 0) {
         this->values = new Deque<T>();
@@ -285,9 +291,11 @@ final class Channel<T> implements Iterable<T>, __Receiver<T> {
         if (this->closed) {
             throw new ChannelClosedException("send: the channel is closed");
         }
+        int ticket = this->sentCount;
+        this->sentCount++;
         this->values->pushBack(value);
         this->receivers = self::wakeAll(this->receivers);
-        while (this->values->size() > this->capacity && !this->closed) {
+        while (ticket >= this->receivedCount + this->capacity && !this->closed) {
             array_push(this->senders, __fiber_current());
             __fiber_park();
         }
@@ -304,6 +312,7 @@ final class Channel<T> implements Iterable<T>, __Receiver<T> {
             __fiber_park();
         }
         T value = this->values->popFront();
+        this->receivedCount++;
         this->senders = self::wakeAll(this->senders);
         return value;
     }
