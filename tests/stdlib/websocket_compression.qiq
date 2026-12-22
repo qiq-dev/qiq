@@ -1,0 +1,86 @@
+// WebSocket compression (permessage-deflate, RFC 7692) between a qiq server
+// and client, and the server's answers to the offers browsers and other
+// clients make. Checked separately against the Autobahn TestSuite and
+// Python's websockets library.
+import launch, Job from "std/async";
+import http_serve, Request, ResponseWriter from "std/net/http/server";
+import Socket from "std/net";
+import WebSocket, WebSocketMessage, websocket_accept from "std/net/websocket";
+import base64_encode_bytes, random_bytes from "std/crypto";
+import exec, getpid from "std/os";
+import usleep from "std/time";
+
+Job server = launch(function(): void {
+    http_serve("127.0.0.1:18768", function(Request r, ResponseWriter w): void {
+        WebSocket ws = websocket_accept(r, w, compression: r->path != "/plain", maxMessageSize: 5000000);
+        if (ws == null) {
+            return;
+        }
+        foreach (ws as message) {
+            ws->sendMessage(message);
+        }
+    }, workers: 1, concurrency: 10);
+});
+usleep(100000);
+string base = "ws://127.0.0.1:18768";
+
+// Echoes, compressed: short (sent as they are), long, binary, and 4 MB.
+WebSocket client = WebSocket::connect(base + "/", compression: true, maxMessageSize: 5000000);
+println("compressed:", client->compressed());
+bool intact = true;
+foreach (range(40) as i) {
+    string text = str_repeat("message " + to_string(i) + " ", i * 50 + 1);
+    client->send(text);
+    intact = intact && client->receive()->text() == text;
+}
+byte[] binary = random_bytes(3000);
+client->sendBytes(binary);
+intact = intact && client->receive()->bytes() == binary;
+string big = str_repeat("abcdefgh", 500000);
+client->send(big);
+intact = intact && client->receive()->text() == big;
+println("42 echoes intact:", intact);
+client->close();
+println("closed:", client->closeCode());
+
+// Without compression on either end.
+WebSocket plain = WebSocket::connect(base + "/plain", compression: true);
+WebSocket uncompressed = WebSocket::connect(base + "/");
+println("server without compression:", plain->compressed(), "| client without:", uncompressed->compressed());
+plain->send(str_repeat("x", 1000));
+println(len(plain->receive()->text()));
+plain->close();
+uncompressed->close();
+
+// The server's answer to an offer, by hand.
+function answer(string offer): string {
+    Socket socket = Socket::connect("127.0.0.1", 18768);
+    socket->write("GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: "
+        + base64_encode_bytes(random_bytes(16)) + "\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Extensions: " + offer
+        + "\r\n\r\n");
+    string extensions = "(none)";
+    string line = socket->readLine();
+    while (line != "") {
+        if (str_starts_with(line, "Sec-WebSocket-Extensions: ")) {
+            extensions = substr(line, 26);
+        }
+        line = socket->readLine();
+    }
+    socket->close();
+    return extensions;
+}
+foreach ([
+    "permessage-deflate; client_max_window_bits",
+    "permessage-deflate; server_no_context_takeover; client_no_context_takeover; server_max_window_bits=10",
+    "permessage-deflate; server_max_window_bits=8",
+    "permessage-deflate; unknown_parameter",
+    "permessage-deflate; server_max_window_bits=16, permessage-deflate; client_max_window_bits=12",
+    "x-webkit-deflate-frame"
+] as offer) {
+    println(offer, "->", answer(offer));
+}
+
+usleep(100000);
+exec(["kill", "-TERM", to_string(getpid())]);
+server->join();
+println("the server stopped");

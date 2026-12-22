@@ -22,20 +22,22 @@
 //
 // Messages are text or binary, of any size up to `maxMessageSize`. Pings
 // are answered, messages split into fragments are put back together, and
-// the closing handshake is done for you. Compression (permessage-deflate)
-// isn't supported, so it's never agreed to. Functions whose names start
-// with "__" are internal to the standard library.
+// the closing handshake is done for you. With `compression`, messages are
+// compressed with permessage-deflate (RFC 7692) when the other end agrees.
+// Functions whose names start with "__" are internal to the standard
+// library.
 
 import Exception, RuntimeException, InvalidArgumentException, NetworkException, InvalidUtf8Exception, HttpException
     from "exceptions";
 import Channel from "async";
 import Iterator from "iterators";
-import strtolower, strpos, substr, str_contains, explode, implode, trim, string_to_bytes, bytes_to_string
+import strtolower, strpos, substr, str_contains, explode, implode, trim, string_to_bytes, bytes_to_string, ctype_digit
     from "string";
 import base64_encode_bytes, base64_decode_bytes, hash_bytes, random_bytes from "crypto";
 import Url, __socket_connect, __socket_write, __socket_write_bytes, __socket_read_line, __socket_read_exactly,
     __socket_close, __socket_set_timeout, __socket_wait_readable, __websocket_mask, __websocket_valid_utf8 from "net";
 import Request, ResponseWriter, __ServerWebSockets from "server";
+import __deflate_open, __inflate_open, __deflate_write, __inflate_write, __zstream_close from "compress";
 
 // A message received on a WebSocket: text or binary.
 final class WebSocketMessage {
@@ -104,11 +106,20 @@ final class WebSocket implements Iterator<WebSocketMessage> {
     // A message hasNext read for next to return.
     private WebSocketMessage pending = null;
     private int pingInterval;
+    // permessage-deflate, when agreed: its settings, and the zlib streams
+    // (made when first needed) that compress what this end sends and
+    // decompress what it receives, each keeping its window between messages
+    // unless the other end asked it not to.
+    private __WebSocketDeflate deflate;
+    private int compressor = -1;
+    private int decompressor = -1;
     // Called once, when the connection closes: for a server's WebSocket,
     // to stop counting it (http_serve's maxWebSockets).
     private function(): void whenClosed;
 
-    private function __construct(int handle, bool server, string agreed, int maxMessageSize, int pingInterval) {
+    private function __construct(int handle, bool server, string agreed, int maxMessageSize, int pingInterval,
+        __WebSocketDeflate deflate) {
+        this->deflate = deflate;
         this->handle = handle;
         this->server = server;
         this->agreed = agreed;
@@ -118,8 +129,9 @@ final class WebSocket implements Iterator<WebSocketMessage> {
         this->whenClosed = function(): void {};
     }
 
-    static function __open(int handle, bool server, string agreed, int maxMessageSize, int pingInterval): WebSocket {
-        return new WebSocket(handle, server, agreed, maxMessageSize, pingInterval);
+    static function __open(int handle, bool server, string agreed, int maxMessageSize, int pingInterval,
+        __WebSocketDeflate deflate): WebSocket {
+        return new WebSocket(handle, server, agreed, maxMessageSize, pingInterval, deflate);
     }
 
     function __onClose(function(): void action): void {
@@ -139,13 +151,14 @@ final class WebSocket implements Iterator<WebSocketMessage> {
     // preference; protocol() says which the server chose. `timeout` is how
     // many seconds connecting and the handshake may take, and afterwards the
     // most each frame may take to send or arrive once it's begun. See the
-    // class for `pingInterval`. Throws
+    // class for `pingInterval`. With `compression`, offers permessage-deflate
+    // (see compressed()). Throws
     // NetworkException if the connection fails, HttpException (with the
     // status as its code) if the server answers without switching to
     // WebSocket, and InvalidArgumentException for a URL that isn't ws:// or
     // wss://.
     static function connect(string url, map[string, string] headers = null, string[] protocols = null, int timeout = 30,
-        int maxMessageSize = 1048576, int pingInterval = 30): WebSocket {
+        int maxMessageSize = 1048576, int pingInterval = 30, bool compression = false): WebSocket {
         Url parsed = Url::parse(url);
         string scheme = strtolower(parsed->scheme() ?? "");
         if (scheme != "ws" && scheme != "wss") {
@@ -176,6 +189,11 @@ final class WebSocket implements Iterator<WebSocketMessage> {
         };
         if (protocols != null && len(protocols) > 0) {
             fields["Sec-WebSocket-Protocol"] = implode(", ", protocols);
+        }
+        // Without client_max_window_bits: then the server can't ask for a
+        // window zlib can't compress with (8 bits).
+        if (compression) {
+            fields["Sec-WebSocket-Extensions"] = "permessage-deflate";
         }
         if (headers != null) {
             foreach (headers as name => value) {
@@ -231,21 +249,29 @@ final class WebSocket implements Iterator<WebSocketMessage> {
             if ((answer["sec-websocket-accept"] ?? "") != __websocket_accept_key(key)) {
                 throw new NetworkException("WebSocket::connect: " + url + " sent the wrong Sec-WebSocket-Accept");
             }
+            __WebSocketDeflate deflate = null;
             if (map_key_exists("sec-websocket-extensions", answer)) {
-                throw new NetworkException("WebSocket::connect: " + url
-                    + " agreed to an extension that wasn't offered: "
-                    + answer["sec-websocket-extensions"]);
+                deflate = compression ? __WebSocketDeflate::fromAnswer(answer["sec-websocket-extensions"]) : null;
+                if (deflate == null) {
+                    throw new NetworkException("WebSocket::connect: " + url
+                        + " agreed to an extension that wasn't offered: " + answer["sec-websocket-extensions"]);
+                }
             }
             string agreed = answer["sec-websocket-protocol"] ?? "";
             if (agreed != "" && (protocols == null || !in_array(agreed, protocols))) {
                 throw new NetworkException("WebSocket::connect: " + url + " chose a subprotocol that wasn't offered: "
                     + agreed);
             }
-            return new WebSocket(handle, false, agreed, maxMessageSize, pingInterval);
+            return new WebSocket(handle, false, agreed, maxMessageSize, pingInterval, deflate);
         } catch (Exception e) {
             __socket_close(handle);
             throw e;
         }
+    }
+
+    // Whether the two ends agreed to compress messages (permessage-deflate).
+    function compressed(): bool {
+        return this->deflate != null;
     }
 
     // The subprotocol the two ends agreed on, or "" for none.
@@ -377,10 +403,27 @@ final class WebSocket implements Iterator<WebSocketMessage> {
         this->__write(opcode, payload);
     }
 
+    // Messages are compressed in their turn, since both ends' windows follow
+    // the order messages are sent in. Short ones are sent as they are, which
+    // leaves the windows alone.
     function __write(int opcode, byte[] payload): void {
         this->turn->send(true);
         try {
-            __socket_write_bytes(this->handle, __websocket_frame(opcode, payload, !this->server));
+            bool compress = this->deflate != null && (opcode == 1 || opcode == 2) && len(payload) >= 64;
+            byte[] data = payload;
+            if (compress) {
+                if (this->compressor < 0) {
+                    this->compressor = __deflate_open(-1, -this->deflate->sendBits);
+                }
+                data = __deflate_write(this->compressor, payload, 2, this->deflate->sendReset);
+                // A sync flush ends with 00 00 FF FF, which the receiver adds back.
+                int end = len(data);
+                if (end >= 4 && to_int(data[end - 4]) == 0 && to_int(data[end - 3]) == 0 && to_int(data[end - 2]) == 255
+                    && to_int(data[end - 1]) == 255) {
+                    data = data[:end - 4];
+                }
+            }
+            __socket_write_bytes(this->handle, __websocket_frame(opcode, data, !this->server, compress));
         } finally {
             this->turn->receive();
         }
@@ -402,6 +445,7 @@ final class WebSocket implements Iterator<WebSocketMessage> {
     function __read(): WebSocketMessage {
         int kind = -1;
         byte[] data = [];
+        bool compressed = false;
         while (true) {
             if (!this->__waitForFrame()) {
                 if (this->code == 0 || !this->closeSent) {
@@ -418,8 +462,12 @@ final class WebSocket implements Iterator<WebSocketMessage> {
             int opcode = first & 15;
             bool masked = (second & 128) != 0;
             int length = second & 127;
-            if ((first & 112) != 0) {
-                return this->__fail(1002, "reserved bits set without an extension");
+            bool rsv1 = (first & 64) != 0;
+            if ((first & 48) != 0 || (rsv1 && (this->deflate == null || opcode == 0 || opcode >= 8))) {
+                return this->__fail(1002, "reserved bits set without an extension that uses them");
+            }
+            if (rsv1) {
+                compressed = true;
             }
             if (masked != this->server) {
                 return this->__fail(1002, this->server ? "a client's frame must be masked"
@@ -484,6 +532,22 @@ final class WebSocket implements Iterator<WebSocketMessage> {
                 }
                 array_splice(data, len(data), 0, payload);
                 if (fin) {
+                    if (compressed) {
+                        array_splice(data, len(data), 0, [0, 0, 255, 255]);
+                        if (this->decompressor < 0) {
+                            this->decompressor = __inflate_open(-15);
+                        }
+                        try {
+                            data = __inflate_write(this->decompressor, data, this->maxMessageSize,
+                                this->deflate->receiveReset);
+                        } catch (InvalidArgumentException e) {
+                            if (e->getMessage() == "too large") {
+                                return this->__fail(1009,
+                                    "a message over " + to_string(this->maxMessageSize) + " bytes");
+                            }
+                            return this->__fail(1007, "a compressed message that doesn't decompress");
+                        }
+                    }
                     if (kind == 1 && !__websocket_valid_utf8(data)) {
                         return this->__fail(1007, "a text message that isn't UTF-8");
                     }
@@ -589,6 +653,10 @@ final class WebSocket implements Iterator<WebSocketMessage> {
             this->closed = true;
             this->finishLater = false;
             __socket_close(this->handle);
+            __zstream_close(this->compressor);
+            __zstream_close(this->decompressor);
+            this->compressor = -1;
+            this->decompressor = -1;
             function(): void action = this->whenClosed;
             this->whenClosed = function(): void {};
             action();
@@ -610,9 +678,10 @@ final class WebSocket implements Iterator<WebSocketMessage> {
 // RuntimeException, as it does for a ResponseWriter not from http_serve.
 // The request's concurrency slot is given back, and the WebSocket counts
 // against http_serve's maxWebSockets instead: past that, the answer is 503
-// Service Unavailable (and null). See WebSocket for `pingInterval`.
+// Service Unavailable (and null). See WebSocket for `pingInterval`. With
+// `compression`, agrees to permessage-deflate when the client offers it.
 function websocket_accept(Request r, ResponseWriter w, string[] protocols = null, int maxMessageSize = 1048576,
-    int pingInterval = 30): WebSocket {
+    int pingInterval = 30, bool compression = false): WebSocket {
     if (w->__connection() < 0) {
         throw new RuntimeException("websocket_accept: this ResponseWriter isn't from http_serve");
     }
@@ -654,6 +723,12 @@ function websocket_accept(Request r, ResponseWriter w, string[] protocols = null
     if (agreed != "") {
         head = head + "Sec-WebSocket-Protocol: " + agreed + "\r\n";
     }
+    __WebSocketDeflate deflate = compression ? __WebSocketDeflate::fromOffers(r->header("Sec-WebSocket-Extensions")
+        ?? "")
+        : null;
+    if (deflate != null) {
+        head = head + "Sec-WebSocket-Extensions: " + deflate->answer + "\r\n";
+    }
     foreach (w->__fields() as name => value) {
         string lower = strtolower(name);
         if (lower != "content-length" && lower != "content-type" && lower != "connection" && lower != "upgrade"
@@ -671,7 +746,7 @@ function websocket_accept(Request r, ResponseWriter w, string[] protocols = null
     w->__takeOver();
     __socket_write(connection, head + "\r\n");
     __socket_set_timeout(connection, 30);
-    WebSocket ws = WebSocket::__open(connection, true, agreed, maxMessageSize, pingInterval);
+    WebSocket ws = WebSocket::__open(connection, true, agreed, maxMessageSize, pingInterval, deflate);
     int id = sockets->add(function(): void {
         ws->__shutdown();
     });
@@ -716,11 +791,12 @@ function __websocket_check_size(string caller, int maxMessageSize, int pingInter
 }
 
 // A whole frame: FIN, `opcode`, the length, and `payload`, masked with a
-// random key when `masked` (a client's frames).
-function __websocket_frame(int opcode, byte[] payload, bool masked): byte[] {
+// random key when `masked` (a client's frames), and with RSV1 set when
+// `compressed` (permessage-deflate).
+function __websocket_frame(int opcode, byte[] payload, bool masked, bool compressed = false): byte[] {
     int length = len(payload);
     int maskBit = masked ? 128 : 0;
-    byte[] frame = [to_byte(128 | opcode)];
+    byte[] frame = [to_byte(128 | (compressed ? 64 : 0) | opcode)];
     if (length < 126) {
         frame[] = to_byte(maskBit | length);
     } else if (length < 65536) {
@@ -741,4 +817,106 @@ function __websocket_frame(int opcode, byte[] payload, bool masked): byte[] {
         array_splice(frame, len(frame), 0, payload);
     }
     return frame;
+}
+
+// permessage-deflate's settings (RFC 7692), as the two ends agreed them:
+// the window this end compresses with, whether each end starts every
+// message with an empty window (no_context_takeover), and the extension
+// header the server answered with.
+final class __WebSocketDeflate {
+    public int sendBits = 15;
+    public bool sendReset = false;
+    public bool receiveReset = false;
+    public string answer = "permessage-deflate";
+
+    // A server's choice: the first permessage-deflate offer it can accept,
+    // or null for none. An offer asking for an 8-bit window is declined,
+    // since zlib can't compress with one.
+    static function fromOffers(string header): __WebSocketDeflate {
+        foreach (explode(",", header) as offer) {
+            map[string, string] parameters = __websocket_extension(offer, "permessage-deflate");
+            if (parameters == null) {
+                continue;
+            }
+            __WebSocketDeflate deflate = new __WebSocketDeflate();
+            bool usable = true;
+            foreach (parameters as name => value) {
+                if (name == "server_no_context_takeover" && value == "") {
+                    deflate->sendReset = true;
+                    deflate->answer = deflate->answer + "; server_no_context_takeover";
+                } else if (name == "client_no_context_takeover" && value == "") {
+                    deflate->receiveReset = true;
+                    deflate->answer = deflate->answer + "; client_no_context_takeover";
+                } else if (name == "server_max_window_bits" && __websocket_window_bits(value) >= 9) {
+                    deflate->sendBits = __websocket_window_bits(value);
+                    deflate->answer = deflate->answer + "; server_max_window_bits=" + to_string(deflate->sendBits);
+                } else if (name == "client_max_window_bits" && (value == "" || __websocket_window_bits(value) >= 8)) {
+                    // Received messages are decompressed with a 15-bit window,
+                    // which reads any smaller one, so there's nothing to answer.
+                } else {
+                    usable = false;
+                }
+            }
+            if (usable) {
+                return deflate;
+            }
+        }
+        return null;
+    }
+
+    // A client's reading of the server's answer to its offer of plain
+    // permessage-deflate: null if it isn't a valid answer to that.
+    static function fromAnswer(string header): __WebSocketDeflate {
+        if (str_contains(header, ",")) {
+            return null;
+        }
+        map[string, string] parameters = __websocket_extension(header, "permessage-deflate");
+        if (parameters == null) {
+            return null;
+        }
+        __WebSocketDeflate deflate = new __WebSocketDeflate();
+        foreach (parameters as name => value) {
+            if (name == "server_no_context_takeover" && value == "") {
+                deflate->receiveReset = true;
+            } else if (name == "client_no_context_takeover" && value == "") {
+                deflate->sendReset = true;
+            } else if (name == "server_max_window_bits" && __websocket_window_bits(value) >= 8) {
+                // Decompressed with a 15-bit window, which reads any smaller one.
+            } else {
+                // client_max_window_bits wasn't offered, so it can't be answered.
+                return null;
+            }
+        }
+        return deflate;
+    }
+}
+
+// The parameters of one extension in a Sec-WebSocket-Extensions header, by
+// name (a parameter without a value has ""), or null if it's another
+// extension or names a parameter twice.
+function __websocket_extension(string text, string extension): map[string, string] {
+    string[] parts = explode(";", text);
+    if (strtolower(trim(parts[0])) != extension) {
+        return null;
+    }
+    map[string, string] parameters = {};
+    foreach (parts[1:] as part) {
+        string[] pair = explode("=", part);
+        string name = strtolower(trim(pair[0]));
+        string value = len(pair) > 1 ? trim(trim(pair[1]), "\"") : "";
+        if (name == "" || map_key_exists(name, parameters) || len(pair) > 2) {
+            return null;
+        }
+        parameters[name] = value;
+    }
+    return parameters;
+}
+
+// A window size, 8 to 15 bits, or -1 for anything else.
+function __websocket_window_bits(string value): int {
+    if (len(value) == 0 || len(value) > 2 || !ctype_digit(value)) {
+        return -1;
+    }
+    int bits = to_int(value);
+    return bits >= 8 && bits <= 15 ? bits : -1;
 }

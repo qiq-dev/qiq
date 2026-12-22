@@ -42,7 +42,7 @@ sudo mv qiq /usr/local/bin/
 qiq version
 ```
 
-The `qiq` binary runs on x86-64 or arm64 Linux with glibc and needs nothing else. LLVM, the qiq runtime, musl libc, Mbed TLS, SQLite, PCRE2, mlkem-native and a linker are all built into it. The programs it builds don't even need glibc. Programs that make HTTPS requests read the system's CA certificates (the `ca-certificates` package) when they run.
+The `qiq` binary runs on x86-64 or arm64 Linux with glibc and needs nothing else. LLVM, the qiq runtime, musl libc, Mbed TLS, SQLite, PCRE2, zlib, mlkem-native and a linker are all built into it. The programs it builds don't even need glibc. Programs that make HTTPS requests read the system's CA certificates (the `ca-certificates` package) when they run.
 
 ## Using qiq on a Mac
 
@@ -116,7 +116,7 @@ You need:
 cargo build --release        # builds ./target/release/qiq
 ```
 
-The first build also compiles musl, Mbed TLS, SQLite, PCRE2 and mlkem-native from the tarballs in `vendor/`, for both x86-64 and arm64, which adds a few minutes. Later builds reuse them.
+The first build also compiles musl, Mbed TLS, SQLite, PCRE2, zlib and mlkem-native from the tarballs in `vendor/`, for both x86-64 and arm64, which adds a few minutes. Later builds reuse them.
 
 The `qiq` it builds runs on the machine you build it on. The arm64 release binary is built on GitHub's arm64 runners (see [.github/workflows/build.yml](.github/workflows/build.yml)), which also build and test both architectures on every push and pull request.
 
@@ -141,7 +141,7 @@ src/
 build.rs        builds the C runtime and libraries for x86-64 and arm64, which get embedded in qiq
 stdlib/         the standard library: qiq modules, plus the C runtime in stdlib/runtime/
 tests/          example programs, one per feature
-vendor/         source tarballs: musl, Mbed TLS, SQLite, PCRE2, mlkem-native, compiler-rt
+vendor/         source tarballs: musl, Mbed TLS, SQLite, PCRE2, zlib, mlkem-native, compiler-rt
 .github/        the workflow that builds and tests qiq on x86-64 and arm64, and makes releases
 ```
 
@@ -168,7 +168,8 @@ The `qiq` binary includes:
 - [Mbed TLS](https://github.com/Mbed-TLS/mbedtls) 3.6.8, under Apache-2.0 or GPL-2.0-or-later (`vendor/mbedtls-3.6.8.tar.bz2`, file `LICENSE`)
 - [SQLite](https://sqlite.org/) 3.54.1, in the public domain (`vendor/sqlite-autoconf-3540100.tar.gz`, the notice at the top of `sqlite3.c`)
 - [PCRE2](https://github.com/PCRE2Project/pcre2) 10.49, under BSD-3-Clause with the PCRE2 exception, and its JIT compiler under BSD-2-Clause (`vendor/pcre2-10.49.tar.bz2`, file `LICENCE.md`)
+- [zlib](https://zlib.net/) 1.3.2, under the zlib license (`vendor/zlib-1.3.2.tar.gz`, file `LICENSE`)
 - [mlkem-native](https://github.com/pq-code-package/mlkem-native) 2.1.0, under Apache-2.0, ISC, or MIT (`vendor/mlkem-native-2.1.0.tar.gz`, file `LICENSE`)
 - the Rust crates listed in `Cargo.lock`, each under its own license
 
-Programs built with qiq are statically linked against musl. Programs that use sockets or `std/crypto` also include Mbed TLS, programs that use `std/sql` include SQLite, programs that use `std/regex` include PCRE2, and programs that seal data with `SealingPublicKey` include mlkem-native. All of these licenses are permissive, and SQLite has none at all. If you distribute such a program, their notices apply to it, just as glibc's do to an ordinary C program.
+Programs built with qiq are statically linked against musl. Programs that use sockets or `std/crypto` also include Mbed TLS, programs that use `std/sql` include SQLite, programs that use `std/regex` include PCRE2, programs that compress data (`std/compress`, and HTTP's and WebSockets' compression) include zlib, and programs that seal data with `SealingPublicKey` include mlkem-native. All of these licenses are permissive, and SQLite has none at all. If you distribute such a program, their notices apply to it, just as glibc's do to an ordinary C program.

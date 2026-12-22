@@ -13,6 +13,7 @@
 
 import InvalidArgumentException, HttpException, NetworkException from "exceptions";
 import Socket, Url from "net";
+import gzdecode from "compress";
 import strtolower, strtoupper, substr, strpos, str_contains, str_starts_with, explode, implode, trim, string_to_bytes,
     bytes_to_string from "string";
 
@@ -69,7 +70,7 @@ class Response {
 
 // Sends a request and returns the response, following up to 10 redirects.
 // `body` is sent as is; set a Content-Type header to describe it. `headers`
-// are added to qiq's defaults (User-Agent, Accept, Accept-Encoding: identity,
+// are added to qiq's defaults (User-Agent, Accept, Accept-Encoding: gzip,
 // Connection: close), replacing any with the same name. `timeout` limits
 // each connect, read, and write, in seconds.
 function http_request(string method, string url, string body = null, map[string, string] headers = null,
@@ -302,7 +303,7 @@ function __http_send(string method, string url, string body, map[string, string]
         "Host" => parts[4],
         "User-Agent" => "qiq-http/1.0",
         "Accept" => "*/*",
-        "Accept-Encoding" => "identity",
+        "Accept-Encoding" => "gzip",
         "Connection" => "close"
     };
     byte[] payload;
@@ -312,8 +313,14 @@ function __http_send(string method, string url, string body, map[string, string]
     if (body != null || method == "POST" || method == "PUT" || method == "PATCH") {
         fields["Content-Length"] = to_string(len(payload));
     }
+    // The body is decompressed here unless the caller asked for an encoding
+    // themselves, and then gets it as it came.
+    bool decompress = true;
     if (headers != null) {
         foreach (headers as name => value) {
+            if (strtolower(name) == "accept-encoding") {
+                decompress = false;
+            }
             foreach (map_keys(fields) as existing) {
                 if (strtolower(existing) == strtolower(name)) {
                     unset(fields[existing]);
@@ -409,6 +416,22 @@ function __http_send(string method, string url, string body, map[string, string]
             content = socket->readExactly(size);
         } else {
             content = socket->readAll();
+        }
+        // A gzip body, decompressed (at most 1 GiB of it). The headers then
+        // describe what the caller gets, as in Go: no Content-Encoding, and
+        // no Content-Length for the compressed size.
+        string contentEncoding = strtolower(trim(received["content-encoding"] ?? ""));
+        if (decompress && (contentEncoding == "gzip" || contentEncoding == "x-gzip")) {
+            if (len(content) > 0) {
+                try {
+                    content = gzdecode(content, maxLength: 1073741824);
+                } catch (InvalidArgumentException e) {
+                    throw new NetworkException("the gzip response from " + parts[1] + " is corrupt: "
+                        + e->getMessage());
+                }
+            }
+            unset(received["content-encoding"]);
+            unset(received["content-length"]);
         }
         return new Response(status, reason, received, content, url);
     } finally {

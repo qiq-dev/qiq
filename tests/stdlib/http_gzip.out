@@ -1,0 +1,11 @@
+json: 2000 2000 null null Accept-Encoding
+asked for gzip: gzip true true
+gzip;q=0: null
+identity: null
+br, deflate: null
+/small: null
+/image: null
+/encoded: br
+HTTP/1.1 200 OK | received 7000 bytes, Content-Encoding gone: héllo héllo
+HTTP/1.1 400 Bad Request
+the server stopped

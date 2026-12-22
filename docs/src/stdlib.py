@@ -52,6 +52,7 @@ OVERVIEW = (
     "<tr><td><code>std/net/http</code></td><td>The <a href=\"ref.http.html\">HTTP client</a> and URL encoding</td></tr>"
     "<tr><td><code>std/net/http/server</code></td><td>The <a href=\"ref.http-server.html\">HTTP server</a></td></tr>"
     "<tr><td><code>std/net/websocket</code></td><td><a href=\"ref.websocket.html\">WebSockets</a>: a client, and the server side for <code>http_serve</code>, with the <a href=\"class.websocket.html\">WebSocket</a> class</td></tr>"
+    "<tr><td><code>std/compress</code></td><td><a href=\"ref.compress.html\">Compression</a>: gzip, zlib, and raw deflate</td></tr>"
     "<tr><td><code>std/crypto</code></td><td><a href=\"ref.crypto.html\">Hashing and encryption</a>: MD5, SHA-1, SHA-2, HMAC, hex, base64, password hashing, random bytes, AES-256-GCM encryption, signatures with the <a href=\"class.privatekey.html\">PrivateKey and PublicKey</a> classes, and post-quantum sealed boxes with the <a href=\"class.sealingkey.html\">SealingKey and SealingPublicKey</a> classes</td></tr>"
     "<tr><td><code>std/async</code></td><td><a href=\"tasks.html\">Tasks</a>: <a href=\"ref.async.html\">spawn and launch</a>, the <a href=\"class.task.html\">Task and Job</a> classes, and <a href=\"class.channel.html\">Channel</a></td></tr>"
     "<tr><td><code>std/collections</code></td><td><a href=\"class.collection.html\">Collections</a>: the <a href=\"class.arraylist.html\">ArrayList</a>, <a href=\"class.hashmap.html\">HashMap</a>, <a href=\"class.set.html\">Set</a>, <a href=\"class.deque.html\">Deque</a>, and <a href=\"class.priorityqueue.html\">PriorityQueue</a> classes, alongside the built-in arrays and maps</td></tr>"
@@ -2351,10 +2352,11 @@ r-&gt;<span class="fn">raiseForStatus</span>();
 <ul>
 <li>HTTP/1.1, one connection per request. Request bodies are sent with a <code>Content-Length</code>; responses can use <code>Content-Length</code>, chunked transfer encoding, or end when the server closes the connection.</li>
 <li>Redirects (301, 302, 303, 307, 308) are followed, up to 10. A 303, or a 301 or 302 after a POST, becomes a GET without a body, as in browsers and <code>requests</code>. An <code>Authorization</code> header isn't sent on to a different host.</li>
-<li>Default headers: <code>User-Agent: qiq-http/1.0</code>, <code>Accept: */*</code>, <code>Accept-Encoding: identity</code> (responses aren't compressed), and <code>Connection: close</code>. Headers you pass replace defaults with the same name, in any case.</li>
+<li>Default headers: <code>User-Agent: qiq-http/1.0</code>, <code>Accept: */*</code>, <code>Accept-Encoding: gzip</code>, and <code>Connection: close</code>. Headers you pass replace defaults with the same name, in any case.</li>
 <li>The timeout limits each connect, read, and write, in seconds, as in <code>requests</code>.</li>
 <li>Certificates come from the system's CA bundle (as Go finds it), or from the file in <code>SSL_CERT_FILE</code> or the directory in <code>SSL_CERT_DIR</code>. TLS 1.2 and 1.3 are supported.</li>
-<li>Not supported yet: sessions and cookies, multipart uploads, streaming bodies, compression, proxies, and credentials in URLs.</li>
+<li><strong>Compression.</strong> Responses compressed with gzip are decompressed for you, as in Go: <code>bytes</code> and <code>text()</code> are the decompressed body (at most 1 GiB), and the <code>Content-Encoding</code> and <code>Content-Length</code> headers, which describe the compressed body, are removed. If you set <code>Accept-Encoding</code> yourself, the body is left as the server sent it.</li>
+<li>Not supported yet: sessions and cookies, multipart uploads, streaming bodies, proxies, and credentials in URLs.</li>
 </ul>""",
     "functions": [
         {
@@ -2535,7 +2537,8 @@ Hello, Ada!</pre>
 <li><strong>Errors.</strong> An exception thrown by a handler becomes a <code>500 Internal Server Error</code> response, logged to stderr as <code>qiq: 500 GET /path: file.qiq:12: message</code>, with its <a href=\"exceptions.html\">stack trace</a> on the lines after when it passed through more than one function; the worker carries on.</li>
 <li><strong>Connections.</strong> HTTP/1.1 with keep-alive (and HTTP/1.0). A worker closes an idle connection after 5 seconds, or sooner when another client is waiting for a worker. Request bodies can be sent with <code>Content-Length</code> or chunked, up to 64 MB; <code>Expect: 100-continue</code> is answered.</li>
 <li><strong>Responses</strong> are collected in memory and sent with a <code>Content-Length</code> when the handler returns, with a <code>Date</code> header and, unless the handler sets one, <code>Content-Type: text/plain; charset=utf-8</code>. Responses to <code>HEAD</code> requests have no body.</li>
-<li>Not supported yet: HTTPS (put a proxy such as Caddy or nginx in front), streaming responses, HTTP/2, and compression. For WebSockets, see <a href="ref.websocket.html">WebSockets</a>.</li>
+<li><strong>Compression</strong> is up to you: wrap the handler in <a href="function.http-gzip.html">http_gzip</a> to compress text responses for clients that accept gzip, or let a proxy in front do it.</li>
+<li>Not supported yet: HTTPS (put a proxy such as Caddy or nginx in front), streaming responses, and HTTP/2. For WebSockets, see <a href="ref.websocket.html">WebSockets</a>.</li>
 </ul>
 <h2 id="concurrency">Several requests per worker</h2>
 <p>By default a worker serves one request at a time, so while a handler waits (for a database query, another service's API, or a slow client) its worker waits too, and the next request waits for a worker. With 8 workers and handlers that wait 200 milliseconds for an API, the server serves at most 40 requests a second, however idle the processor is. A proxy such as nginx can't help: it can only queue the requests.</p>
@@ -2639,6 +2642,24 @@ Serving public at http://127.0.0.1:8080/ (press Ctrl-C to stop)
                 {"title": "Your own middleware", "code": 'function require_token(string token, function(Request, ResponseWriter): void next): function(Request, ResponseWriter): void {\n    return function(Request r, ResponseWriter w): void {\n        if (r->header("Authorization") != "Bearer " + token) {\n            w->error(401);\n            return;\n        }\n        next(r, w);\n    };\n}\nhttp_serve(":8080", http_log(require_token(getenv("API_TOKEN"), router->handler())));'},
             ],
             "see_also": ["http_serve"],
+        },
+        {
+            "name": "http_gzip",
+            "purpose": "Compress responses with gzip",
+            "params": [
+                param("handler", "function(Request, ResponseWriter): void", "The handler to wrap."),
+                param("minLength", "int", "The smallest body to compress, in bytes: below this, compressing saves too little to be worth it.", "1024"),
+                param("level", "int", "How hard to compress: 1 (fastest) to 9 (smallest). 6 is zlib's balance of the two.", "6"),
+            ],
+            "returns": "function(Request, ResponseWriter): void",
+            "description": "Returns a handler that calls <code>handler</code>, then compresses its response with gzip if the client accepts gzip (its <code>Accept-Encoding</code>), as nginx's <code>gzip on</code> does. Text, JSON, JavaScript, XML, SVG, and WebAssembly are compressed, typically to a fifth or a tenth of their size; images, video, and archives, which are compressed already, aren't. A response that's already encoded, is partial (206), or has no body (204, 304, or a HEAD request) is sent as it is, and so is a file from <a href=\"function.http-file-server.html\">http_file_server</a> over 16 MB, rather than reading it into memory to compress it. Every response says <code>Vary: Accept-Encoding</code>, so that caches keep the compressed and uncompressed versions apart.<br><br>It also decompresses request bodies sent with <code>Content-Encoding: gzip</code>, at most 64 MB of one, before <code>handler</code> sees them, so <code>r-&gt;bytes</code> and <code>r-&gt;text()</code> are always plain. A body that isn't valid gzip gets <code>400 Bad Request</code>.",
+            "return_description": "The handler.",
+            "errors": ["<code>InvalidArgumentException</code> if <code>level</code> isn't 1 to 9."],
+            "examples": [
+                {"title": "Compressing a site", "code": 'http_serve(":8080", http_log(http_gzip(router->handler())));'},
+            ],
+            "notes": ["Behind nginx, you can let nginx compress instead (<code>gzip on;</code>), which saves the work in your program; don't do both."],
+            "see_also": ["http_serve", "http_log", "gzencode"],
         },
         {
             "name": "http_content_type",
@@ -3824,7 +3845,8 @@ ws.onopen = () =&gt; ws.send("hello");</pre>
 <li><strong>Reading and sending.</strong> The handler (or another task) reads messages with <code>foreach</code> or <code>receive()</code>, and any task can send at the same time: sends wait their turn, so messages never mix. Pings are answered, messages split into fragments are put back together, and the closing handshake is done for you.</li>
 <li><strong>Workers are separate processes.</strong> Each worker has its own WebSockets, so a chat room that sends every message to a list of connections reaches only those in its own worker. Run one worker with a high concurrency (<code>workers: 1, concurrency: 10000</code>) to keep every connection in one process, or pass messages between workers through something shared, such as Redis's publish and subscribe: see <a href="#redis">Across workers, with Redis</a>.</li>
 <li><strong>Limits.</strong> A message larger than <code>maxMessageSize</code> (1 MB by default) closes the connection with code 1009, so a client can't make the server run out of memory. Text must be UTF-8: anything else closes it with 1007, and other breaks of the protocol with 1002.</li>
-<li>Once a frame has begun, its rest must arrive within 30 seconds, and a send that can't go out for 30 seconds fails, so a client that stops reading can't hold a sending task forever. Not supported: compression (permessage-deflate), which is optional, so it's never agreed to.</li>
+<li>Once a frame has begun, its rest must arrive within 30 seconds, and a send that can't go out for 30 seconds fails, so a client that stops reading can't hold a sending task forever. </li>
+<li><strong>Compression.</strong> With <code>compression: true</code> on <code>websocket_accept</code> or <code>WebSocket::connect</code>, messages are compressed with permessage-deflate (RFC 7692) when the other end agrees, as browsers do. Text such as JSON typically shrinks to a fifth or less, and messages under 64 bytes are sent as they are. It's off by default because each compressed connection keeps about 300 KB of compression state, so a thousand of them use about 300 MB; a client that asks for <code>no_context_takeover</code> doesn't make that any smaller here, though it makes compression worse.</li>
 </ul>
 <h2 id="chat">A chat room</h2>
 <p>A whole chat room: the page at <code>/</code>, and a WebSocket at <code>/chat</code> that passes each message on to everyone in the room. Run it with <code>qiq run chat.qiq</code> and open <a href="http://localhost:8080/">localhost:8080</a> in two browser windows.</p>
@@ -4017,6 +4039,7 @@ http_serve(":8080", router-&gt;handler(), concurrency: 100);</pre>
                 param("protocols", "string[]", "The subprotocols this server speaks. Of those the client offers, the first that's in this list is chosen, and <code>protocol()</code> says which. By default, none is chosen.", "null"),
                 param("maxMessageSize", "int", "The largest message to accept, in bytes. A larger one closes the connection with code 1009.", "1048576"),
                 param("pingInterval", "int", "After how many quiet seconds to ping the client, which is then closed as lost if nothing comes back in as long again. <code>0</code> never pings.", "30"),
+                param("compression", "bool", "Whether to agree to compress messages (permessage-deflate) when the client offers it; see <a href=\"ref.websocket.html\">How it works</a>.", "false"),
             ],
             "returns": "WebSocket",
             "description": "Checks that <code>r</code> is a WebSocket handshake, sends <code>101 Switching Protocols</code>, and returns the <a href=\"class.websocket.html\">WebSocket</a>, which owns the connection from then on: the server sends no response of its own, and the WebSocket stays open after the handler returns, until one end closes it. The request gives its <code>concurrency</code> slot back, and the WebSocket counts against <code>http_serve</code>'s <code>maxWebSockets</code> instead.",
@@ -4034,7 +4057,98 @@ http_serve(":8080", router-&gt;handler(), concurrency: 100);</pre>
     ],
 }
 
-CATEGORIES = [GENERAL, STRINGS, REGEX, MATH, ARRAYS, MAPS, FILES, CSV, DATES, JSON, HTTP, HTTP_SERVER, WEBSOCKET, CRYPTO, PROGRAM, ASYNC, CONVERSIONS, OUTPUT]
+_LEVEL = param("level", "int", "How hard to compress: <code>0</code> (not at all) to <code>9</code> (the smallest result, and the slowest), or <code>-1</code> for zlib's default, 6.", "-1")
+_MAX = param("maxLength", "int", "The most bytes the result may have, or <code>0</code> for no limit. Set it for data from outside: a few kilobytes can decompress to gigabytes.", "0")
+_DECOMPRESS_ERRORS = ["<code>InvalidArgumentException</code> if the data isn't in this format, is corrupt, is cut short, has data after its end, or decompresses to more than <code>maxLength</code> bytes."]
+
+COMPRESS = {
+    "slug": "compress",
+    "title": "Compression",
+    "intro": (
+        "Compression with deflate (RFC 1951), the algorithm of gzip and zip, from <code>std/compress</code>, with PHP's names. "
+        "Deflate comes in three wrappings: <em>gzip</em> (<code>gzencode</code>), as in <code>.gz</code> files and HTTP's "
+        "<code>Content-Encoding: gzip</code>; <em>zlib</em> (<code>gzcompress</code>), as in PNG images and many protocols; and "
+        "<em>raw</em> deflate (<code>gzdeflate</code>), with no header at all. Compressed data is binary, so these take and return "
+        "<code>byte[]</code>: for text, use <code>string_to_bytes</code> and <code>bytes_to_string</code>. The work is done by zlib."
+    ),
+    "details": """<h2>Example</h2>
+<pre class="code">byte[] text = string_to_bytes(file_get_contents("access.log"));
+file_put_bytes("access.log.gz", gzencode(text, 9));   // gunzip can read it
+
+string again = bytes_to_string(gzdecode(file_get_bytes("access.log.gz"), maxLength: 100000000));</pre>
+<p>For HTTP, <a href="function.http-get.html">the HTTP client</a> decompresses gzip responses itself, <a href="function.http-gzip.html">http_gzip</a> compresses a server's responses, and <a href="ref.websocket.html">WebSockets</a> can compress their messages.</p>""",
+    "functions": [
+        {
+            "name": "gzencode",
+            "purpose": "Compress data as gzip",
+            "params": [param("data", "byte[]", "The data to compress."), _LEVEL],
+            "returns": "byte[]",
+            "description": "Returns <code>data</code> compressed in the gzip format (RFC 1952), as the <code>gzip</code> command and PHP's <code>gzencode</code> make it: what <code>.gz</code> files and HTTP's <code>Content-Encoding: gzip</code> hold.",
+            "return_description": "The compressed data, starting with the bytes <code>1F 8B</code>.",
+            "errors": ["<code>InvalidArgumentException</code> if <code>level</code> isn't -1 to 9."],
+            "examples": [{"title": "Compressing text", "code": 'byte[] text = string_to_bytes(str_repeat("hello, world ", 1000));\nbyte[] compressed = gzencode(text);\nprintln(len(text), len(compressed) < 200, bytes_to_string(gzdecode(compressed)) == bytes_to_string(text));', "output": "13000 true true"}],
+            "see_also": ["gzdecode", "gzcompress", "gzdeflate"],
+        },
+        {
+            "name": "gzdecode",
+            "purpose": "Decompress gzip data",
+            "params": [param("data", "byte[]", "The gzip data."), _MAX],
+            "returns": "byte[]",
+            "description": "Returns the data that <code>data</code>, in the gzip format, holds. Data made of several gzip members one after another, as <code>cat a.gz b.gz</code> makes, decompresses to all of them, as <code>gunzip</code> reads it.",
+            "return_description": "The decompressed data.",
+            "errors": _DECOMPRESS_ERRORS,
+            "examples": [{"title": "Limiting the size", "code": 'byte[] bomb = gzencode(new byte[10000000]);\nprintln(len(bomb) < 20000);\ntry {\n    gzdecode(bomb, maxLength: 1000000);\n} catch (InvalidArgumentException e) {\n    println(e->getMessage());\n}', "output": "true\ngzdecode: the data decompresses to more than 1000000 bytes (maxLength)"}],
+            "notes": ["PHP's <code>gzdecode</code> returns <code>false</code> for data it can't read; qiq throws, so corrupt data is noticed."],
+            "see_also": ["gzencode", "gzuncompress"],
+        },
+        {
+            "name": "gzcompress",
+            "purpose": "Compress data in the zlib format",
+            "params": [param("data", "byte[]", "The data to compress."), _LEVEL],
+            "returns": "byte[]",
+            "description": "Returns <code>data</code> compressed in the zlib format (RFC 1950), as PHP's <code>gzcompress</code> and Python's <code>zlib.compress</code> make it: deflate with a two-byte header and a checksum.",
+            "return_description": "The compressed data.",
+            "errors": ["<code>InvalidArgumentException</code> if <code>level</code> isn't -1 to 9."],
+            "examples": [{"title": "A round trip", "code": 'byte[] data = string_to_bytes(str_repeat("abc", 100));\nprintln(len(gzcompress(data)) < 20, gzuncompress(gzcompress(data)) == data);', "output": "true true"}],
+            "see_also": ["gzuncompress", "gzencode"],
+        },
+        {
+            "name": "gzuncompress",
+            "purpose": "Decompress zlib data",
+            "params": [param("data", "byte[]", "The zlib data."), _MAX],
+            "returns": "byte[]",
+            "description": "Returns the data that <code>data</code>, in the zlib format, holds.",
+            "return_description": "The decompressed data.",
+            "errors": _DECOMPRESS_ERRORS,
+            "examples": [{"title": "Not zlib data", "code": 'try {\n    gzuncompress(string_to_bytes("plain text"));\n} catch (InvalidArgumentException e) {\n    println(e->getMessage());\n}', "output": "gzuncompress: this isn't zlib data: incorrect header check"}],
+            "see_also": ["gzcompress", "gzdecode"],
+        },
+        {
+            "name": "gzdeflate",
+            "purpose": "Compress data as raw deflate",
+            "params": [param("data", "byte[]", "The data to compress."), _LEVEL],
+            "returns": "byte[]",
+            "description": "Returns <code>data</code> compressed as raw deflate (RFC 1951), with no header or checksum, as PHP's <code>gzdeflate</code> makes it: what zip files hold for each file, and what some protocols send.",
+            "return_description": "The compressed data.",
+            "errors": ["<code>InvalidArgumentException</code> if <code>level</code> isn't -1 to 9."],
+            "examples": [{"title": "A round trip", "code": 'byte[] data = string_to_bytes(str_repeat("abc", 100));\nprintln(len(gzdeflate(data)) < 20, gzinflate(gzdeflate(data)) == data);', "output": "true true"}],
+            "see_also": ["gzinflate", "gzencode"],
+        },
+        {
+            "name": "gzinflate",
+            "purpose": "Decompress raw deflate data",
+            "params": [param("data", "byte[]", "The raw deflate data."), _MAX],
+            "returns": "byte[]",
+            "description": "Returns the data that <code>data</code>, raw deflate, holds.",
+            "return_description": "The decompressed data.",
+            "errors": _DECOMPRESS_ERRORS,
+            "examples": [{"title": "Basic use", "code": 'println(bytes_to_string(gzinflate(gzdeflate(string_to_bytes("hello")))));', "output": "hello"}],
+            "see_also": ["gzdeflate", "gzdecode"],
+        },
+    ],
+}
+
+CATEGORIES = [GENERAL, STRINGS, REGEX, MATH, ARRAYS, MAPS, FILES, CSV, DATES, JSON, HTTP, HTTP_SERVER, WEBSOCKET, COMPRESS, CRYPTO, PROGRAM, ASYNC, CONVERSIONS, OUTPUT]
 
 FILE_CLASS = """<h1>The File class</h1>
 <p>A <code>File</code> reads or writes a file a piece at a time: a line, or a chunk of bytes. Use it for files too large to load at once, for files you build up gradually, and for standard input and output. To read or write a whole file in one call, the <a href="ref.files.html">file functions</a> are simpler.</p>
@@ -5617,7 +5731,7 @@ WEBSOCKET_CLASS = r"""<h1>The WebSocket and WebSocketMessage classes</h1>
 <p>A <code>WebSocket</code> is an open WebSocket connection: from <code>WebSocket::connect</code> as a client, or from <a href="function.websocket-accept.html">websocket_accept</a> in a server's handler. It's an <a href="class.iterator.html">Iterator</a> of the messages it receives, so <code>foreach</code> reads them until the connection closes. Each message is a <code>WebSocketMessage</code>: text or binary. Import them from <code>std/net/websocket</code>.</p>
 <h2>Class synopsis</h2>
 """ + _synopsis("final class WebSocket implements Iterator<WebSocketMessage>", [
-    "static function connect(string url, map[string, string] headers = null, string[] protocols = null, int timeout = 30, int maxMessageSize = 1048576, int pingInterval = 30): WebSocket",
+    "static function connect(string url, map[string, string] headers = null, string[] protocols = null, int timeout = 30, int maxMessageSize = 1048576, int pingInterval = 30, bool compression = false): WebSocket",
     "function send(string text): void",
     "function sendBytes(byte[] data): void",
     "function sendMessage(WebSocketMessage message): void",
@@ -5625,6 +5739,7 @@ WEBSOCKET_CLASS = r"""<h1>The WebSocket and WebSocketMessage classes</h1>
     "function close(int code = 1000, string reason = \"\"): void",
     "function isOpen(): bool",
     "function protocol(): string",
+    "function compressed(): bool",
     "function closeCode(): int",
     "function closeReason(): string",
 ]) + "\n" + _synopsis("final class WebSocketMessage", [
@@ -5632,13 +5747,14 @@ WEBSOCKET_CLASS = r"""<h1>The WebSocket and WebSocketMessage classes</h1>
     "function text(): string",
     "function bytes(): byte[]",
 ]) + "\n" + _method_table([
-    ("WebSocket::connect(url, headers, protocols, timeout, maxMessageSize, pingInterval)", "Connects to <code>url</code>, <code>ws://</code> or <code>wss://</code> (encrypted with TLS, the server's certificate checked against the system's CA certificates), and does the opening handshake, sending <code>headers</code> too, such as <code>Authorization</code> or <code>Cookie</code>. <code>protocols</code> are the subprotocols to offer, in order of preference. <code>timeout</code> is how many seconds connecting and the handshake may take, and then how long the rest of a frame may take to arrive or to send. <code>pingInterval</code> is as for <a href=\"function.websocket-accept.html\">websocket_accept</a>: after that many quiet seconds the server is pinged, and the connection is lost if nothing comes back. Throws <code>NetworkException</code> if the connection fails, <code>HttpException</code>, with the status as its code, if the server answers without switching to WebSocket, and <code>InvalidArgumentException</code> for a URL that isn't <code>ws://</code> or <code>wss://</code>."),
+    ("WebSocket::connect(url, headers, protocols, timeout, maxMessageSize, pingInterval, compression)", "Connects to <code>url</code>, <code>ws://</code> or <code>wss://</code> (encrypted with TLS, the server's certificate checked against the system's CA certificates), and does the opening handshake, sending <code>headers</code> too, such as <code>Authorization</code> or <code>Cookie</code>. <code>protocols</code> are the subprotocols to offer, in order of preference. <code>timeout</code> is how many seconds connecting and the handshake may take, and then how long the rest of a frame may take to arrive or to send. <code>pingInterval</code> is as for <a href=\"function.websocket-accept.html\">websocket_accept</a>: after that many quiet seconds the server is pinged, and the connection is lost if nothing comes back. With <code>compression</code>, offers to compress messages; <code>compressed()</code> says whether the server agreed. Throws <code>NetworkException</code> if the connection fails, <code>HttpException</code>, with the status as its code, if the server answers without switching to WebSocket, and <code>InvalidArgumentException</code> for a URL that isn't <code>ws://</code> or <code>wss://</code>."),
     ("send(text)", "Sends a text message. Throws <code>NetworkException</code> if the connection is closed or fails."),
     ("sendBytes(data)", "Sends a binary message."),
     ("sendMessage(message)", "Sends a message received from a WebSocket as it is, text or binary, such as one to pass on to other clients."),
     ("receive()", "The next message, waiting for it, or <code>null</code> once the connection has closed. While it waits, a quiet connection is pinged every <code>pingInterval</code> seconds; with a <code>pingInterval</code> of 0, waiting never times out."),
     ("close(code, reason)", "Starts the closing handshake with a status code (1000 is a normal close, and applications can use 3000 to 4999) and a reason of at most 123 bytes. The other end has five seconds to answer before the connection is closed anyway. If no task is reading, <code>close</code> waits for that itself; otherwise the task reading sees the answer and gets <code>null</code>. Closing again does nothing."),
     ("isOpen()", "Whether the connection is open: <code>false</code> once either end has started closing it."),
+    ("compressed()", "Whether the two ends agreed to compress messages (permessage-deflate)."),
     ("protocol()", "The subprotocol the two ends agreed on, or <code>\"\"</code>."),
     ("closeCode()", "Once the connection has closed: the code the other end sent (1000 for a normal close), 1005 if it sent none, 1006 if the connection was lost without one, or the code this end closed it with, such as 1002 for a broken protocol, 1007 for text that isn't UTF-8, or 1009 for a message over <code>maxMessageSize</code>. <code>0</code> while it's open."),
     ("closeReason()", "The reason that came with <code>closeCode()</code>, or <code>\"\"</code>."),

@@ -25,6 +25,7 @@ import strtolower, strtoupper, substr, strpos, str_contains, str_starts_with, st
     string_to_bytes, bytes_to_string, htmlspecialchars from "string";
 import urldecode, rawurldecode, rawurlencode, __http_hex from "http";
 import Url from "net";
+import gzencode, gzdecode from "compress";
 import __socket_write, __socket_write_more, __socket_write_bytes, __socket_read_line, __socket_read_exactly,
     __socket_close, __socket_peer, __socket_set_timeout, __server_listen, __server_listen_unix, __server_close,
     __server_next, __server_keep, __server_close_idle, __server_count_request, __server_stopping, __server_cpu_count,
@@ -248,6 +249,12 @@ final class ResponseWriter {
 
     function __file(): string {
         return this->file;
+    }
+
+    // Replaces the body (http_gzip's compressed one).
+    function __replaceBody(byte[] body): void {
+        this->file = null;
+        this->body = body;
     }
 
     function __attach(int connection, function(): void release, __ServerWebSockets sockets): void {
@@ -771,6 +778,107 @@ function http_log(function(Request, ResponseWriter): void handler): function(Req
         }
         __server_log(r, w->statusCode(), started);
     };
+}
+
+// Wraps a handler to compress responses with gzip for clients that accept
+// it (Accept-Encoding), as nginx's gzip does: text, JSON, JavaScript, XML,
+// SVG, and WebAssembly bodies of at least `minLength` bytes, compressed at
+// `level` (1 to 9; 6 balances size and speed). Responses already encoded,
+// partial (206), or without a body are sent as they are, and so are files
+// over 16 MB, rather than reading them into memory. Every response says
+// "Vary: Accept-Encoding", so caches keep the two versions apart. A request
+// body sent with "Content-Encoding: gzip" is decompressed before the
+// handler sees it (at most 64 MB of it; corrupt data gets 400).
+function http_gzip(function(Request, ResponseWriter): void handler, int minLength = 1024,
+    int level = 6): function(Request, ResponseWriter): void {
+    if (level < 1 || level > 9) {
+        throw new InvalidArgumentException("http_gzip: the level must be 1 to 9, found " + to_string(level));
+    }
+    return function(Request r, ResponseWriter w): void {
+        string requestEncoding = strtolower(trim(r->header("Content-Encoding") ?? ""));
+        if (requestEncoding == "gzip" || requestEncoding == "x-gzip") {
+            try {
+                r->bytes = gzdecode(r->bytes, maxLength: 67108864);
+            } catch (InvalidArgumentException e) {
+                w->error(400, "400 Bad Request: the body isn't valid gzip");
+                return;
+            }
+            unset(r->headers["content-encoding"]);
+            unset(r->headers["content-length"]);
+        }
+        handler(r, w);
+        if (w->__takenOver()) {
+            return;
+        }
+        string vary = w->getHeader("Vary");
+        if (vary == null) {
+            w->header("Vary", "Accept-Encoding");
+        } else if (!str_contains(strtolower(vary), "accept-encoding")) {
+            w->header("Vary", vary + ", Accept-Encoding");
+        }
+        int code = w->statusCode();
+        if (r->method == "HEAD" || code < 200 || code == 204 || code == 206 || code == 304
+            || w->getHeader("Content-Encoding") != null || !__server_accepts_gzip(r->header("Accept-Encoding") ?? "")
+            || !__server_compressible(w->getHeader("Content-Type") ?? "text/plain")) {
+            return;
+        }
+        if (w->__file() != null && w->__fileLength() > 16777216) {
+            return;
+        }
+        byte[] body = w->bytes();
+        if (len(body) < minLength) {
+            return;
+        }
+        byte[] compressed = gzencode(body, level);
+        if (len(compressed) >= len(body)) {
+            return;
+        }
+        w->__replaceBody(compressed);
+        w->header("Content-Encoding", "gzip");
+    };
+}
+
+// Whether an Accept-Encoding header accepts gzip: "gzip" or "*", without
+// q=0.
+function __server_accepts_gzip(string header): bool {
+    foreach (explode(",", header) as part) {
+        string[] pieces = explode(";", part);
+        string name = strtolower(trim(pieces[0]));
+        if (name != "gzip" && name != "x-gzip" && name != "*") {
+            continue;
+        }
+        bool refused = false;
+        foreach (pieces[1:] as parameter) {
+            string[] pair = explode("=", parameter);
+            if (strtolower(trim(pair[0])) == "q" && len(pair) == 2) {
+                try {
+                    refused = to_double(trim(pair[1])) <= 0.0;
+                } catch (InvalidArgumentException e) {
+                    refused = true;
+                }
+            }
+        }
+        if (!refused) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Whether a Content-Type is worth compressing: text, and formats that are
+// text underneath. Images, video, archives, and fonts are compressed
+// already.
+function __server_compressible(string contentType): bool {
+    string type = strtolower(trim(explode(";", contentType)[0]));
+    if (str_starts_with(type, "text/")) {
+        return true;
+    }
+    foreach (["json", "javascript", "xml", "wasm", "x-www-form-urlencoded", "graphql", "manifest"] as kind) {
+        if (str_contains(type, kind)) {
+            return true;
+        }
+    }
+    return type == "image/svg+xml" || type == "image/x-icon" || type == "application/x-ndjson";
 }
 
 function __server_log(Request r, int status, double started): void {

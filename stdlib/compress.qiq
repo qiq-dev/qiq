@@ -1,0 +1,41 @@
+// Compression: deflate (RFC 1951) in its three wrappings, with PHP's names:
+// gzip (gzencode, as .gz files and HTTP's Content-Encoding: gzip use it),
+// zlib (gzcompress), and raw deflate (gzdeflate). Implemented in C
+// (stdlib/runtime/compress.c) with zlib.
+//
+//   import gzencode, gzdecode from "std/compress";
+//
+// Compressed data is binary, so these take and return byte[]: for text, use
+// string_to_bytes and bytes_to_string. `level` is 0 (no compression) to 9
+// (the most, and slowest), or -1 for zlib's default, 6. Decompressing data
+// that isn't in the right format, or is cut short, throws
+// InvalidArgumentException. `maxLength` limits how large the result may
+// be (0 for no limit): a few kilobytes of compressed data can decompress
+// to gigabytes, so set it for data from outside.
+
+// `data` compressed as gzip, as the gzip command and PHP's gzencode make it.
+extern function gzencode(byte[] data, int level = -1): byte[];
+
+// The data that gzip-compressed `data` holds. Data made of several gzip
+// members one after another (as `cat a.gz b.gz` makes) decompresses to all
+// of them.
+extern function gzdecode(byte[] data, int maxLength = 0): byte[];
+
+// `data` compressed in the zlib format, as PHP's gzcompress makes it.
+extern function gzcompress(byte[] data, int level = -1): byte[];
+
+extern function gzuncompress(byte[] data, int maxLength = 0): byte[];
+
+// `data` compressed as raw deflate, without a header, as PHP's gzdeflate
+// makes it.
+extern function gzdeflate(byte[] data, int level = -1): byte[];
+
+extern function gzinflate(byte[] data, int maxLength = 0): byte[];
+
+// Streams, for std/net/websocket and http_gzip: a handle to a zlib stream
+// that keeps its state from one call to the next.
+extern function __deflate_open(int level, int windowBits): int;
+extern function __inflate_open(int windowBits): int;
+extern function __deflate_write(int handle, byte[] data, int flush, bool reset): byte[];
+extern function __inflate_write(int handle, byte[] data, int maxLength, bool reset): byte[];
+extern function __zstream_close(int handle): void;

@@ -1,0 +1,58 @@
+// Compression with std/compress: gzip, zlib, and raw deflate, checked
+// against data compressed by Python's gzip and zlib modules (which use zlib
+// too, so the results agree byte for byte, but these only check that each
+// reads what the other writes).
+import gzencode, gzdecode, gzcompress, gzuncompress, gzdeflate, gzinflate from "std/compress";
+import base64_decode_bytes from "std/crypto";
+
+string PYTHON_GZIP = "H4sIAAAAAAACAwvJSFUoLM1MzlZIKsovz1NIy69QyCrNLShWyC9LLVIoAUrnJFZVKqTkp+sphIwqHlU8qnhU8ajiUcXDSzEA5sOVZAgHAAA=";
+string PYTHON_TWO_MEMBERS = "H4sIAAAAAAACA0vLLCou0VEAAATPzvEHAAAAH4sIAAAAAAACAyvJSM1TKE5Nzs9L0VHIOLwyJycfAHlXdzQTAAAA";
+string PYTHON_ZLIB = "eNoLyUhVKCzNTM5WSCrKL89TSMuvUMgqzS0oVsgvSy1SKAFK5yRWVSqk5KfrKYSMKh5VPKp4VPGo4lHFw0sxAIgKhjc=";
+string PYTHON_RAW = "C8lIVSgszUzOVkgqyi/PU0jLr1DIKs0tKFbIL0stUigBSuckVlUqpOSn6ymEjCoeVTyqeFTxqOJRxcNLMQA=";
+
+byte[] text = string_to_bytes(str_repeat("The quick brown fox jumps over the lazy dog. ", 40));
+
+// What Python compressed.
+println(gzdecode(base64_decode_bytes(PYTHON_GZIP)) == text, gzuncompress(base64_decode_bytes(PYTHON_ZLIB)) == text,
+    gzinflate(base64_decode_bytes(PYTHON_RAW)) == text);
+// gzip members one after another, as `cat a.gz b.gz` makes.
+println(bytes_to_string(gzdecode(base64_decode_bytes(PYTHON_TWO_MEMBERS))));
+
+// Round trips at every level, of text, of empty data, and of bytes that
+// don't compress.
+bool all = true;
+foreach (range(-1, 9) as level) {
+    all = all && gzdecode(gzencode(text, level)) == text && gzuncompress(gzcompress(text, level)) == text
+        && gzinflate(gzdeflate(text, level)) == text;
+}
+byte[] every = [];
+foreach (range(0, 255) as i) {
+    every[] = to_byte(i);
+}
+println("every level:", all, "| empty:", len(gzdecode(gzencode([]))), len(gzinflate(gzdeflate([]))),
+    "| all 256 byte values:", gzdecode(gzencode(every)) == every);
+// gzip starts 1F 8B, zlib with 78; compressing text makes it smaller, and
+// level 0 only wraps it.
+byte[] gzip = gzencode(text);
+byte[] zlib = gzcompress(text);
+println(to_int(gzip[0]), to_int(gzip[1]), to_int(zlib[0]), len(gzip) < len(text) / 10,
+    len(gzencode(text, 0)) > len(text));
+
+// A small file that decompresses to 10 MB stops at maxLength.
+byte[] bomb = gzencode(new byte[10000000]);
+println("10 MB of zeros in", len(bomb) < 20000 ? "under 20 KB" : "more", "| with maxLength 10000000:",
+    len(gzdecode(bomb, maxLength: 10000000)));
+
+// What isn't compressed data, or is cut short.
+foreach ([
+    fn() => gzdecode(bomb, maxLength: 1000000), fn() => gzdecode(zlib), fn() => gzuncompress(gzip),
+    fn() => gzinflate(string_to_bytes("not deflate data")), fn() => gzdecode(gzip[:len(gzip) / 2]),
+    fn() => gzdecode([]), fn() => gzencode(text, 10), fn() => gzdecode(text, maxLength: -1)
+] as attempt) {
+    try {
+        attempt();
+        println("no error");
+    } catch (InvalidArgumentException e) {
+        println(e->getMessage());
+    }
+}

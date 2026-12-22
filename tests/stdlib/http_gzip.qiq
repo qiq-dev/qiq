@@ -1,0 +1,71 @@
+// HTTP compression: http_gzip compresses responses for clients that accept
+// gzip, and decompresses gzip request bodies; http_get asks for gzip and
+// decompresses what comes back, unless the caller asks for an encoding.
+import launch, Job from "std/async";
+import http_serve, http_gzip, Router, Request, ResponseWriter from "std/net/http/server";
+import http_get, Response from "std/net/http";
+import Socket from "std/net";
+import gzencode, gzdecode from "std/compress";
+import exec, getpid from "std/os";
+import usleep from "std/time";
+
+Router router = new Router();
+router->handle("GET /json", function(Request r, ResponseWriter w): void {
+    w->header("Content-Type", "application/json");
+    w->write(json_encode(range(1, 2000)));
+});
+router->handle("GET /small", fn(Request r, ResponseWriter w) => w->write("tiny"));
+router->handle("GET /image", function(Request r, ResponseWriter w): void {
+    w->header("Content-Type", "image/png");
+    w->writeBytes(new byte[5000]);
+});
+router->handle("GET /encoded", function(Request r, ResponseWriter w): void {
+    w->header("Content-Encoding", "br");
+    w->writeBytes(new byte[5000]);
+});
+router->handle("POST /echo", function(Request r, ResponseWriter w): void {
+    w->write("received " + to_string(len(r->bytes)) + " bytes, Content-Encoding "
+        + (r->header("Content-Encoding") ?? "gone")
+        + ": " + substr(r->text(), 0, 11));
+});
+Job server = launch(function(): void {
+    http_serve("127.0.0.1:18767", http_gzip(router->handler()), workers: 1, concurrency: 10);
+});
+usleep(100000);
+string base = "http://127.0.0.1:18767";
+
+// http_get decompresses, and the headers then describe what it returns.
+Response json = http_get(base + "/json");
+int[] numbers = json_decode(json->text());
+println("json:", len(numbers), numbers[1999], json->header("Content-Encoding"), json->header("Content-Length"),
+    json->header("Vary"));
+// Asking for gzip yourself gets it as it came.
+Response raw = http_get(base + "/json", headers: {"Accept-Encoding" => "gzip"});
+println("asked for gzip:", raw->header("Content-Encoding"), len(raw->bytes) < len(json->bytes),
+    bytes_to_string(gzdecode(raw->bytes)) == json->text());
+// Not compressed: refused, not asked for, small, already compressed, or encoded.
+foreach (["gzip;q=0", "identity", "br, deflate"] as accept) {
+    println(accept + ":", http_get(base + "/json", headers: {"Accept-Encoding" => accept})->header("Content-Encoding"));
+}
+foreach (["/small", "/image", "/encoded"] as path) {
+    println(path + ":", http_get(base + path, headers: {"Accept-Encoding" => "gzip, br"})->header("Content-Encoding"));
+}
+
+// A gzip request body is decompressed before the handler sees it.
+function post(byte[] body): string {
+    Socket socket = Socket::connect("127.0.0.1", 18767);
+    socket->write("POST /echo HTTP/1.1\r\nHost: x\r\nContent-Encoding: gzip\r\nConnection: close\r\nContent-Length: "
+        + to_string(len(body)) + "\r\n\r\n");
+    socket->writeBytes(body);
+    string status = socket->readLine();
+    byte[] rest = socket->readAll();
+    socket->close();
+    string text = bytes_to_string(rest);
+    return status + " | " + substr(text, strpos(text, "\r\n\r\n") + 4);
+}
+println(post(gzencode(string_to_bytes(str_repeat("héllo ", 1000)))));
+println(substr(post(string_to_bytes("not gzip")), 0, 24));
+
+exec(["kill", "-TERM", to_string(getpid())]);
+server->join();
+println("the server stopped");

@@ -1,0 +1,12 @@
+compressed: true
+42 echoes intact: true
+closed: 1000
+server without compression: false | client without: false
+1000
+permessage-deflate; client_max_window_bits -> permessage-deflate
+permessage-deflate; server_no_context_takeover; client_no_context_takeover; server_max_window_bits=10 -> permessage-deflate; server_no_context_takeover; client_no_context_takeover; server_max_window_bits=10
+permessage-deflate; server_max_window_bits=8 -> (none)
+permessage-deflate; unknown_parameter -> (none)
+permessage-deflate; server_max_window_bits=16, permessage-deflate; client_max_window_bits=12 -> permessage-deflate
+x-webkit-deflate-frame -> (none)
+the server stopped

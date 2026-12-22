@@ -1,0 +1,13 @@
+true true true
+first, then second, héllo
+every level: true | empty: 0 0 | all 256 byte values: true
+31 139 120 true true
+10 MB of zeros in under 20 KB | with maxLength 10000000: 10000000
+gzdecode: the data decompresses to more than 1000000 bytes (maxLength)
+gzdecode: this isn't gzip data: incorrect header check
+gzuncompress: this isn't zlib data: incorrect header check
+gzinflate: this isn't deflate data: invalid block type
+gzdecode: this isn't gzip data: the data ends partway through
+gzdecode: this isn't gzip data: the data ends partway through
+gzencode: the level must be -1 (the default, 6) or 0 to 9, found 10
+gzdecode: maxLength can't be negative

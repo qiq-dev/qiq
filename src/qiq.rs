@@ -415,12 +415,14 @@ fn link(work: &Path, object: &Path, output: &Path, arch: Arch) -> Result<(), Str
     arguments.push(write("crti.o", platform.crti)?);
     arguments.push(object.display().to_string());
     // Archives contribute only the members a program uses, so programs
-    // without HTTPS, SQL, regular expressions, or sealed boxes don't grow.
+    // without HTTPS, SQL, regular expressions, sealed boxes, or compression
+    // don't grow.
     arguments.push(write("libpcre2.a", platform.pcre2)?);
     arguments.push(write("libsqlite3.a", platform.sqlite)?);
     // Before Mbed TLS: nothing in it uses ML-KEM, but X-Wing's code in the
     // runtime uses both.
     arguments.push(write("libmlkem.a", platform.mlkem)?);
+    arguments.push(write("libz.a", platform.zlib)?);
     arguments.push(write("libmbedtls.a", platform.mbedtls)?);
     arguments.push(write("libc.a", platform.libc)?);
     if !platform.builtins.is_empty() {

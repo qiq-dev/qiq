@@ -17,6 +17,7 @@ LICENSE
 arrays.qiq
 async.qiq
 collections.qiq
+compress.qiq
 crypto.qiq
 csv.qiq
 date.qiq
