@@ -1,0 +1,82 @@
+// Closing a socket while other tasks wait on it: they wake with
+// NetworkException instead of using a socket that's gone. The server's
+// handler waits without answering or reading, so the client's tasks wait
+// to read its response or, once the buffers between them are full, to
+// write more.
+import launch, spawn, Job, Task from "std/async";
+import http_serve, Request, ResponseWriter from "std/net/http/server";
+import Socket from "std/net";
+import exec, getpid from "std/os";
+import usleep, hrtime from "std/time";
+
+Job server = launch(function(): void {
+    http_serve("127.0.0.1:18766", function(Request r, ResponseWriter w): void {
+        usleep(3000000);
+        w->write("late");
+    }, workers: 1, concurrency: 10);
+});
+usleep(100000);
+
+function request(): Socket {
+    Socket socket = Socket::connect("127.0.0.1", 18766, timeout: 10);
+    socket->write("GET / HTTP/1.1\r\nHost: x\r\n\r\n");
+    return socket;
+}
+
+// A task waiting to read.
+Socket reading = request();
+Task<string> reader = spawn(function(): string {
+    try {
+        return "read " + (reading->readLine() ?? "null");
+    } catch (NetworkException e) {
+        return e->getMessage();
+    }
+});
+usleep(200000);
+int start = hrtime();
+reading->close();
+println("reader:", reader->await());
+println("woke at once:", (hrtime() - start) / 1000000 < 1000);
+
+// A task waiting to write (the server isn't reading), and one waiting to
+// read, on the same socket.
+Socket both = request();
+Task<string> writer = spawn(function(): string {
+    byte[] chunk = new byte[65536];
+    try {
+        foreach (range(10000) as i) {
+            both->writeBytes(chunk);
+        }
+        return "wrote everything";
+    } catch (NetworkException e) {
+        return e->getMessage();
+    }
+});
+Task<string> alsoReading = spawn(function(): string {
+    try {
+        return "read " + (both->readLine() ?? "null");
+    } catch (NetworkException e) {
+        return e->getMessage();
+    }
+});
+usleep(500000);
+start = hrtime();
+both->close();
+println("writer:", writer->await());
+println("reader:", alsoReading->await());
+println("woke at once:", (hrtime() - start) / 1000000 < 1000);
+
+// The closed socket, used again, and a new one in its place.
+try {
+    both->write("more");
+} catch (NetworkException e) {
+    println("after close:", e->getMessage());
+}
+both->close();
+Socket fresh = request();
+fresh->close();
+println("a new socket works:", true);
+
+exec(["kill", "-TERM", to_string(getpid())]);
+server->join();
+println("the server stopped");

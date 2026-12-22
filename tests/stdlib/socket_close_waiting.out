@@ -1,0 +1,8 @@
+reader: the connection to 127.0.0.1:18766 was closed while waiting for it
+woke at once: true
+writer: the connection to 127.0.0.1:18766 was closed while waiting for it
+reader: the connection to 127.0.0.1:18766 was closed while waiting for it
+woke at once: true
+after close: the socket is closed
+a new socket works: true
+the server stopped

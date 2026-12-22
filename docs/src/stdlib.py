@@ -2716,7 +2716,7 @@ SOCKET_CLASS = """<h1>The Socket class</h1>
 <tr><td><code>read(length)</code></td><td>Up to <code>length</code> bytes, as soon as any arrive; an empty array once the connection is closed.</td></tr>
 <tr><td><code>readExactly(length)</code></td><td>Exactly <code>length</code> bytes; throws <code>NetworkException</code> if the connection closes first.</td></tr>
 <tr><td><code>readAll()</code></td><td>Everything until the server closes the connection.</td></tr>
-<tr><td><code>close()</code></td><td>Closes the connection (ending a TLS session properly). Closing twice does nothing. Freeing a <code>Socket</code> doesn't close it.</td></tr>
+<tr><td><code>close()</code></td><td>Closes the connection (ending a TLS session properly). Closing twice does nothing. Freeing a <code>Socket</code> doesn't close it. A <a href="tasks.html">task</a> waiting to read or write on the socket when another closes it wakes at once with <code>NetworkException</code>.</td></tr>
 </tbody>
 </table>
 <p>Failures throw <code>NetworkException</code>, a subclass of <code>IOException</code>, with messages such as <code>could not find host example.invalid</code>, <code>connection refused by localhost:9</code>, <code>timed out reading from api.example.com:443 after 30 seconds</code>, or <code>TLS certificate of expired.badssl.com:443 is not trusted: The certificate validity has expired</code>.</p>

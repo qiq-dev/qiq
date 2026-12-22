@@ -58,6 +58,11 @@ typedef struct {
     size_t start;
     size_t end;
     int64_t served;      // requests a server connection has carried
+    // Tasks waiting on it (in qiq_socket_poll), and whether another task
+    // closed it meanwhile: then its handle is gone, and the last of them to
+    // wake frees it (see qiq_free_socket).
+    int waiting;
+    bool closing;
 } QiqSocket;
 
 typedef struct {
@@ -165,10 +170,34 @@ static void qiq_tls_setup(void) {
 // Waiting with a timeout
 
 // Waits until the socket can be read (POLLIN) or written (POLLOUT).
-static void qiq_wait(QiqSocket *socket, short events, const char *action) {
+static void qiq_release_socket(QiqSocket *socket);
+
+// qiq_poll on a socket that tasks share: other tasks run while it waits, and
+// one of them may close the socket. If one did, the socket is freed here by
+// the last task waiting on it, and this throws NetworkException; the caller
+// mustn't use the socket after a throw.
+static int qiq_socket_poll(QiqSocket *socket, short events, int timeout_ms) {
     struct pollfd poller = {socket->fd, events, 0};
+    socket->waiting++;
+    int ready = qiq_poll(&poller, 1, timeout_ms);
+    int error = errno;
+    socket->waiting--;
+    if (socket->closing) {
+        char peer[sizeof socket->peer];
+        memcpy(peer, socket->peer, sizeof peer);
+        if (socket->waiting == 0) {
+            qiq_release_socket(socket);
+            free(socket);
+        }
+        qiq_throwf(QIQ_NETWORK_EXCEPTION, "the connection to %s was closed while waiting for it", peer);
+    }
+    errno = error;
+    return ready;
+}
+
+static void qiq_wait(QiqSocket *socket, short events, const char *action) {
     for (;;) {
-        int ready = qiq_poll(&poller, 1, socket->timeout_ms);
+        int ready = qiq_socket_poll(socket, events, socket->timeout_ms);
         if (ready > 0) return;
         if (ready == 0) {
             qiq_throwf(QIQ_NETWORK_EXCEPTION, "timed out %s %s after %d second%s", action, socket->peer,
@@ -259,16 +288,23 @@ static void qiq_release_socket(QiqSocket *socket) {
     socket->open = false;
 }
 
-// Closes and frees a socket, freeing its slot for reuse.
+// Closes and frees a socket, freeing its slot for reuse. If tasks are
+// waiting on it, its handle goes now, but shutdown() wakes them and the last
+// to wake frees it (qiq_socket_poll), since they still hold it.
 static void qiq_free_socket(int64_t handle) {
     QiqSocket *socket = qiq_lookup(handle);
     if (socket == NULL) return;
-    qiq_release_socket(socket);
-    free(socket);
     int64_t index = handle & 0xffffffff;
     qiq_slots[index].socket = NULL;
     qiq_slots[index].generation++;
     qiq_free_slots[qiq_free_count++] = index;
+    if (socket->waiting > 0) {
+        socket->closing = true;
+        if (socket->fd >= 0) shutdown(socket->fd, SHUT_RDWR);
+        return;
+    }
+    qiq_release_socket(socket);
+    free(socket);
 }
 
 // Connects to the first address that accepts, waiting at most the timeout.
@@ -697,7 +733,8 @@ QIQ_GUARDED(void *, qiq_stdlib___socket_read_all, NULL, (int64_t handle), (handl
 QIQ_GUARDED_VOID(qiq_stdlib___socket_close, (int64_t handle), (handle)) {
     QiqSocket *socket = qiq_lookup(handle);
     if (socket == NULL) return;
-    if (socket->open && socket->tls) mbedtls_ssl_close_notify(&socket->ssl);
+    // Not while a task waits on it: that task may be partway through a record.
+    if (socket->open && socket->tls && socket->waiting == 0) mbedtls_ssl_close_notify(&socket->ssl);
     qiq_free_socket(handle);
 }
 
@@ -846,7 +883,8 @@ void qiq_net_receive(int64_t handle, void *out, size_t length) {
 void qiq_net_close(int64_t handle) {
     QiqSocket *socket = qiq_lookup(handle);
     if (socket == NULL) return;
-    if (socket->open && socket->tls) mbedtls_ssl_close_notify(&socket->ssl);
+    // Not while a task waits on it: that task may be partway through a record.
+    if (socket->open && socket->tls && socket->waiting == 0) mbedtls_ssl_close_notify(&socket->ssl);
     qiq_free_socket(handle);
 }
 
@@ -1335,8 +1373,7 @@ QIQ_GUARDED(bool, qiq_stdlib___socket_wait_readable, false, (int64_t handle, int
             if (left <= 0) return false;
             wait_ms = left > 2000000000 ? 2000000000 : (int)left;
         }
-        struct pollfd poller = {.fd = socket->fd, .events = POLLIN};
-        int ready = qiq_poll(&poller, 1, wait_ms);
+        int ready = qiq_socket_poll(socket, POLLIN, wait_ms);
         if (ready < 0) {
             if (errno == EINTR) continue;
             return true;
