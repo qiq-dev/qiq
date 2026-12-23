@@ -99,6 +99,22 @@ static size_t qiq_ascii_prefix(const unsigned char *text) {
     return (size_t)(cursor - text);
 }
 
+// The number of ASCII bytes at the start of `text`, counting no further than
+// `limit`: for finding a position near the start of a long string, which
+// needn't look at the rest.
+static size_t qiq_ascii_prefix_within(const unsigned char *text, size_t limit) {
+    size_t length = 0;
+    while (length < limit && (uintptr_t)(text + length) % sizeof(qiq_word) != 0) {
+        if (text[length] == 0 || text[length] >= 0x80) return length;
+        length++;
+    }
+    while (limit - length >= sizeof(qiq_word) && !qiq_word_ends_ascii(*(const qiq_word *)(text + length))) {
+        length += sizeof(qiq_word);
+    }
+    while (length < limit && text[length] != 0 && text[length] < 0x80) length++;
+    return length;
+}
+
 // The length of `text` in bytes, validating it as UTF-8 on the way.
 static size_t qiq_validated_length(const char *text) {
     const unsigned char *cursor = (const unsigned char *)text;
@@ -129,7 +145,7 @@ static int64_t qiq_char_count_to(const char *text, const char *end) {
     const unsigned char *cursor = (const unsigned char *)text;
     int64_t count = 0;
     while (cursor < (const unsigned char *)end) {
-        size_t ascii = qiq_ascii_prefix(cursor);
+        size_t ascii = qiq_ascii_prefix_within(cursor, (size_t)((const unsigned char *)end - cursor));
         if (cursor + ascii >= (const unsigned char *)end) return count + ((const unsigned char *)end - cursor);
         cursor += ascii;
         count += (int64_t)ascii;
@@ -144,7 +160,7 @@ static int64_t qiq_char_count_to(const char *text, const char *end) {
 static const char *qiq_char_offset(const char *text, int64_t index) {
     const unsigned char *cursor = (const unsigned char *)text;
     while (*cursor != 0 && index > 0) {
-        size_t ascii = qiq_ascii_prefix(cursor);
+        size_t ascii = qiq_ascii_prefix_within(cursor, (size_t)index);
         if ((int64_t)ascii >= index) return (const char *)cursor + index;
         cursor += ascii;
         index -= (int64_t)ascii;
@@ -155,6 +171,98 @@ static const char *qiq_char_offset(const char *text, int64_t index) {
     return (const char *)cursor;
 }
 
+// Strings are indexed by character, which UTF-8 makes a walk from the start.
+// So that a loop over a string's characters (text[i], foreach, slices and
+// substr, strpos from the last match, len() in the condition) takes time in proportion to the
+// string's length, not its square, the last few strings indexed each have a
+// position remembered: a character index and where that character starts,
+// and the number of characters once it's known. The next lookup walks from
+// there, forwards or back, when that's shorter than from the start.
+//
+// Strings are immutable, and freeing one forgets it (qiq_string_freed), so a
+// string at a remembered address is the same text. Only for qiq string
+// values, which are always valid UTF-8 (it's checked wherever bytes become
+// one), and whose memory.c headers mean they're freed only through it.
+#define QIQ_CHAR_CACHE_SIZE 4
+typedef struct {
+    const char *text;     // NULL when the entry is unused
+    int64_t index;        // a character index in it...
+    const char *at;       // ...and where that character starts
+    int64_t count;        // its number of characters, or -1 if not yet known
+} QiqCharPosition;
+static QiqCharPosition qiq_char_cache[QIQ_CHAR_CACHE_SIZE];
+static unsigned qiq_char_cache_next = 0;  // the entry to replace next
+
+// From memory.c, as a string is freed.
+void qiq_string_freed(const void *text) {
+    for (int entry = 0; entry < QIQ_CHAR_CACHE_SIZE; entry++) {
+        if (qiq_char_cache[entry].text == text) qiq_char_cache[entry].text = NULL;
+    }
+}
+
+// The entry for `text`: the one it has, or a new one at its start.
+static QiqCharPosition *qiq_char_position(const char *text) {
+    for (int entry = 0; entry < QIQ_CHAR_CACHE_SIZE; entry++) {
+        if (qiq_char_cache[entry].text == text) return &qiq_char_cache[entry];
+    }
+    QiqCharPosition *position = &qiq_char_cache[qiq_char_cache_next];
+    qiq_char_cache_next = (qiq_char_cache_next + 1) % QIQ_CHAR_CACHE_SIZE;
+    *position = (QiqCharPosition){text, 0, text, -1};
+    return position;
+}
+
+// The number of characters in `text`, a qiq string value.
+static int64_t qiq_cached_char_count(const char *text) {
+    QiqCharPosition *position = qiq_char_position(text);
+    if (position->count < 0) position->count = position->index + qiq_char_count(position->at);
+    return position->count;
+}
+
+// `count` characters back from `at`, which has at least that many before it.
+static const char *qiq_char_back(const char *at, int64_t count) {
+    const unsigned char *cursor = (const unsigned char *)at;
+    while (count > 0) {
+        cursor--;
+        // Continuation bytes (10xxxxxx) are inside a character.
+        if ((*cursor & 0xc0) != 0x80) count--;
+    }
+    return (const char *)cursor;
+}
+
+// Where character `index` (0 or more) of `text`, a qiq string value, starts:
+// its terminating NUL when `index` is its length, and NULL when `index` is
+// past the end.
+static const char *qiq_cached_char_offset(const char *text, int64_t index) {
+    QiqCharPosition *position = qiq_char_position(text);
+    if (position->count >= 0 && index > position->count) return NULL;
+    const char *at;
+    if (index >= position->index) {
+        at = qiq_char_offset(position->at, index - position->index);
+        if (*at == 0) {
+            // At the end: `index` may be past it.
+            int64_t count = position->index + qiq_char_count_to(position->at, at);
+            position->count = count;
+            position->index = count;
+            position->at = at;
+            return index > count ? NULL : at;
+        }
+    } else if (position->index - index < index) {
+        at = qiq_char_back(position->at, position->index - index);
+    } else {
+        at = qiq_char_offset(text, index);
+    }
+    position->index = index;
+    position->at = at;
+    return at;
+}
+
+// Remembers that character `index` of `text` starts at `at`.
+static void qiq_char_cache_note(const char *text, int64_t index, const char *at) {
+    QiqCharPosition *position = qiq_char_position(text);
+    position->index = index;
+    position->at = at;
+}
+
 static char *qiq_copy_bytes(const char *start, size_t length) {
     char *copy = qiq_alloc(length + 1);
     memcpy(copy, start, length);
@@ -163,12 +271,13 @@ static char *qiq_copy_bytes(const char *start, size_t length) {
 }
 
 // ---------------------------------------------------------------------------
-// Used by compiled code (foreach over strings, `+` concatenation)
+// Used by compiled code (foreach over strings, `+` concatenation). The
+// lookups by character index use the remembered positions above.
 // ---------------------------------------------------------------------------
 
 QIQ_GUARDED(uint64_t, qiq_string_len, 0, (const char *text), (text)) {
     if (text == NULL) qiq_throw(QIQ_RUNTIME_EXCEPTION, "cannot iterate a null string");
-    return (uint64_t)qiq_char_count(text);
+    return (uint64_t)qiq_cached_char_count(text);
 }
 
 // `==` and `!=` on strings and chars: 0 when equal. Null equals only null.
@@ -187,13 +296,13 @@ QIQ_GUARDED(int32_t, qiq_string_compare, 0, (const char *left, const char *right
 // len() of a string: the number of characters.
 QIQ_GUARDED(int64_t, qiq_len_string, 0, (const char *text), (text)) {
     if (text == NULL) qiq_throw(QIQ_RUNTIME_EXCEPTION, "len() of a null string");
-    return (int64_t)qiq_char_count(text);
+    return (int64_t)qiq_cached_char_count(text);
 }
 
 QIQ_GUARDED(char *, qiq_string_char_at, NULL, (const char *text, uint64_t ordinal), (text, ordinal)) {
     if (text == NULL) qiq_throw(QIQ_RUNTIME_EXCEPTION, "cannot iterate a null string");
-    const char *start = qiq_char_offset(text, (int64_t)ordinal);
-    if (*start == 0) qiq_throw(QIQ_RUNTIME_EXCEPTION, "string position out of range");
+    const char *start = (int64_t)ordinal < 0 ? NULL : qiq_cached_char_offset(text, (int64_t)ordinal);
+    if (start == NULL || *start == 0) qiq_throw(QIQ_RUNTIME_EXCEPTION, "string position out of range");
     return qiq_copy_bytes(start, qiq_utf8_char_width((const unsigned char *)start));
 }
 
@@ -201,11 +310,11 @@ QIQ_GUARDED(char *, qiq_string_char_at, NULL, (const char *text, uint64_t ordina
 QIQ_GUARDED(char *, qiq_string_index, NULL, (const char *text, int64_t index), (text, index)) {
     if (text == NULL) qiq_throw(QIQ_RUNTIME_EXCEPTION, "cannot index a null string");
     if (index >= 0) {
-        const char *at = qiq_char_offset(text, index);
-        if (*at != 0) return qiq_copy_bytes(at, qiq_utf8_char_width((const unsigned char *)at));
+        const char *at = qiq_cached_char_offset(text, index);
+        if (at != NULL && *at != 0) return qiq_copy_bytes(at, qiq_utf8_char_width((const unsigned char *)at));
     }
     qiq_throwf(QIQ_OUT_OF_RANGE_EXCEPTION, "index %lld is out of range for a string of length %lld",
-        (long long)index, (long long)qiq_char_count(text));
+        (long long)index, (long long)qiq_cached_char_count(text));
     return NULL;
 }
 
@@ -213,8 +322,8 @@ QIQ_GUARDED(char *, qiq_string_index, NULL, (const char *text, int64_t index), (
 // the index is out of range.
 char *qiq_string_index_or_null(const char *text, int64_t index) {
     if (text == NULL || index < 0) return NULL;
-    const char *at = qiq_char_offset(text, index);
-    return *at == 0 ? NULL : qiq_copy_bytes(at, qiq_utf8_char_width((const unsigned char *)at));
+    const char *at = qiq_cached_char_offset(text, index);
+    return at == NULL || *at == 0 ? NULL : qiq_copy_bytes(at, qiq_utf8_char_width((const unsigned char *)at));
 }
 
 // `text[start:end]`: the characters from start up to, not including, end.
@@ -222,12 +331,17 @@ QIQ_GUARDED(char *, qiq_string_slice, NULL, (const char *text, int64_t start, in
     if (text == NULL) qiq_throw(QIQ_RUNTIME_EXCEPTION, "cannot slice a null string");
     // Only a negative position needs the length; from the start, the
     // characters are counted only as far as the slice goes.
-    int64_t count = start < 0 || end < 0 ? qiq_char_count(text) : INT64_MAX;
+    int64_t count = start < 0 || end < 0 ? qiq_cached_char_count(text) : INT64_MAX;
     start = qiq_slice_position(start, count);
     end = qiq_slice_position(end, count);
     if (end <= start) return qiq_copy_bytes("", 0);
-    const char *from = qiq_char_offset(text, start);
+    const char *from = qiq_cached_char_offset(text, start);
+    // Starting at or past the end: nothing.
+    if (from == NULL || *from == 0) return qiq_copy_bytes("", 0);
     const char *to = end == INT64_MAX ? from + strlen(from) : qiq_char_offset(from, end - start);
+    // Where the slice ends, unless it was cut short by the end of the text,
+    // is where a loop's next lookup is likely to be.
+    if (*to != 0) qiq_char_cache_note(text, end, to);
     return qiq_copy_bytes(from, (size_t)(to - from));
 }
 
@@ -357,7 +471,7 @@ static char *qiq_map_case(const char *text, uint32_t (*map)(uint32_t), bool firs
 // negative length leaves that many characters off the end.
 QIQ_GUARDED(char *, qiq_stdlib_substr, NULL, (const char *text, int64_t start, int64_t length), (text, start, length)) {
     qiq_require_string(text);
-    int64_t count = qiq_char_count(text);
+    int64_t count = qiq_cached_char_count(text);
     int64_t from = start;
     if (from < 0) from = count + from < 0 ? 0 : count + from;
     if (from > count) from = count;
@@ -365,8 +479,10 @@ QIQ_GUARDED(char *, qiq_stdlib_substr, NULL, (const char *text, int64_t start, i
     int64_t to = length < 0 ? count + length : (length > count ? count : from + length);
     if (to > count) to = count;
     if (to <= from) return qiq_copy_bytes("", 0);
-    const char *begin = qiq_char_offset(text, from);
+    // 0 <= from < to <= count, so both positions are in the text.
+    const char *begin = qiq_cached_char_offset(text, from);
     const char *end = qiq_char_offset(begin, to - from);
+    qiq_char_cache_note(text, to, end);
     return qiq_copy_bytes(begin, (size_t)(end - begin));
 }
 
@@ -375,15 +491,18 @@ QIQ_GUARDED(char *, qiq_stdlib_substr, NULL, (const char *text, int64_t start, i
 QIQ_GUARDED(int64_t, qiq_stdlib_strpos, 0, (const char *haystack, const char *needle, int64_t offset), (haystack, needle, offset)) {
     qiq_require_string(haystack);
     qiq_require_string(needle);
-    qiq_char_count(needle);
-    int64_t count = qiq_char_count(haystack);
-    int64_t from = offset < 0 ? count + offset : offset;
-    if (from < 0 || from > count) qiq_throw(QIQ_INVALID_ARGUMENT_EXCEPTION, "strpos offset is outside the string");
-    const char *start = qiq_char_offset(haystack, from);
+    // Only a negative offset needs the length; a positive one past the end
+    // is found walking to it.
+    int64_t from = offset < 0 ? qiq_cached_char_count(haystack) + offset : offset;
+    const char *start = from < 0 ? NULL : qiq_cached_char_offset(haystack, from);
+    if (start == NULL) qiq_throw(QIQ_INVALID_ARGUMENT_EXCEPTION, "strpos offset is outside the string");
     const char *found = strstr(start, needle);
     if (found == NULL) return -1;
-    // Characters before the match: those before `start`, then the rest.
-    return from + qiq_char_count_to(start, found);
+    // Characters before the match: those before `start`, then the rest. The
+    // match is remembered, where the next search in a loop starts.
+    int64_t index = from + qiq_char_count_to(start, found);
+    qiq_char_cache_note(haystack, index, found);
+    return index;
 }
 
 QIQ_GUARDED(bool, qiq_stdlib_str_contains, false, (const char *haystack, const char *needle), (haystack, needle)) {

@@ -1,0 +1,140 @@
+// Indexing strings by character: text[i], text[i] ?? fallback, len(), and
+// foreach go on from the last position looked up in the string, for the
+// last few strings. Each result is checked against str_split, including
+// when indexes go backwards or jump around, when several strings take
+// turns, and after strings are freed and new ones made in their place.
+
+int mismatches = 0;
+
+// Every character of `text` read with text[i], in the order `order` gives,
+// against str_split's.
+function check_order(string text, int[] order): int {
+    string[] chars = str_split(text);
+    int wrong = 0;
+    foreach (order as i) {
+        if ("" + text[i] != chars[i] || "" + (text[i] ?? '?') != chars[i]) {
+            println(f"text[{i}] of a {len(chars)}-character string is wrong");
+            wrong++;
+        }
+    }
+    return wrong;
+}
+
+string mixed = "héllo wörld 日本語 abc ✓ end";
+string ascii = str_repeat("abcdefghij", 50);
+string wide = str_repeat("日本語", 40);
+string[] texts = [mixed, ascii, wide, "", "x", "é"];
+
+foreach (texts as text) {
+    int n = len(text);
+    if (n != len(str_split(text)) && text != "") {
+        println("len is wrong for", text);
+        mismatches++;
+    }
+    int[] forward = [];
+    int[] backward = [];
+    int[] jumps = [];
+    int i = 0;
+    while (i < n) {
+        forward[] = i;
+        backward[] = n - 1 - i;
+        jumps[] = (i * 7919) % n;
+        i++;
+    }
+    mismatches += check_order(text, forward);
+    mismatches += check_order(text, backward);
+    mismatches += check_order(text, jumps);
+}
+
+// foreach, and a loop with len() in its condition.
+string seen = "";
+foreach (mixed as index => character) {
+    if (character != mixed[index]) {
+        mismatches++;
+    }
+    seen = seen + character;
+}
+int counted = 0;
+int at = 0;
+while (at < len(mixed)) {
+    counted++;
+    at++;
+}
+println(seen == mixed, counted, len(mixed));
+
+// More strings taking turns than are remembered.
+string[] many = ["aé", "bé", "cé", "dé", "eé", "fé", "gé"];
+int round = 0;
+while (round < 50) {
+    foreach (many as index => text) {
+        int i = (round + index) % 2;
+        if (text[i] != str_split(text)[i][0]) {
+            mismatches++;
+        }
+    }
+    round++;
+}
+
+// Out of range, after looking near the end of the same string.
+println(mixed[len(mixed) - 1], mixed[-1] ?? '?', mixed[len(mixed)] ?? '?', mixed[len(mixed) + 5] ?? '?');
+foreach ([len(mixed), len(mixed) + 3, -1] as index) {
+    try {
+        println(mixed[index]);
+    } catch (OutOfRangeException e) {
+        println(e->getMessage());
+    }
+}
+
+// Slices and substr, from positions in order, backwards, from the end, and
+// past it, against the same slices of the characters as an array.
+int[] positions = [0, 1, 3, 7, 12, 20, 24, 25, 26, 40, -1, -3, -12, -25, -30];
+foreach (texts as text) {
+    string[] chars = str_split(text);
+    if (text == "") {
+        chars = [];
+    }
+    foreach (positions as a) {
+        foreach (positions as b) {
+            if (text[a:b] != implode("", chars[a:b])) {
+                println(f"text[{a}:{b}] is wrong for a {len(chars)}-character string");
+                mismatches++;
+            }
+            if (substr(text, a, b) != implode("", array_slice(chars, a, b))) {
+                println(f"substr(text, {a}, {b}) is wrong for a {len(chars)}-character string");
+                mismatches++;
+            }
+        }
+        if (text[a:] != implode("", chars[a:]) || substr(text, a) != implode("", array_slice(chars, a))) {
+            println(f"the rest from {a} is wrong for a {len(chars)}-character string");
+            mismatches++;
+        }
+    }
+}
+// A slice a character at a time, then a few at a time, along a string.
+string sliced = "";
+int from = 0;
+while (from < len(mixed)) {
+    sliced = sliced + mixed[from:from + 1];
+    from++;
+}
+string chunked = "";
+from = 0;
+while (from < len(mixed)) {
+    chunked = chunked + substr(mixed, from, 4);
+    from += 4;
+}
+println(sliced == mixed, chunked == mixed);
+
+// Strings made, indexed and freed one after another, so new ones can take
+// the old ones' memory, each indexed where the last one left off.
+round = 0;
+while (round < 300) {
+    string text = (round % 2 == 0 ? "ééé" : "eee") + str_repeat("x", round % 5) + to_string(round);
+    int i = round % len(text);
+    if ("" + text[i] != substr(text, i, 1) || len(text) != len(str_split(text))) {
+        println("wrong after reuse:", text, i);
+        mismatches++;
+    }
+    round++;
+}
+println("mismatches:", mismatches);

@@ -1,0 +1,7 @@
+true 25 25
+d ? ? ?
+index 25 is out of range for a string of length 25
+index 28 is out of range for a string of length 25
+index -1 is out of range for a string of length 25
+true true
+mismatches: 0

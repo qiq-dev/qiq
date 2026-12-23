@@ -178,6 +178,8 @@ void qiq_retain(void *value) {
 }
 
 static void qiq_free_header(QiqHeader *header) {
+    // strings.c may remember a position in it (see qiq_char_cache).
+    if (header->kind == QIQ_KIND_STRING) qiq_string_freed(header + 1);
     if (qiq_debugging()) {
         qiq_freed++;
         header->references = QIQ_FREED_REFERENCES;

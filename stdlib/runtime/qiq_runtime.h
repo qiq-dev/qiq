@@ -181,6 +181,9 @@ char *qiq_string_adopt(void *block, size_t length);
 
 void qiq_retain(void *value);
 void qiq_release(void *value);
+// Called as a string is freed: strings.c forgets any position it remembers
+// in it.
+void qiq_string_freed(const void *text);
 
 // Whether two payloads of the type `descriptor` describes are equal, as ==
 // compares them (map.c).
