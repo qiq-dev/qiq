@@ -7743,6 +7743,27 @@ impl Emitter {
         value
     }
 
+    /// Emits `expression`, the array, map, string, or object of an element
+    /// or property read, for that read alone. An element or property read
+    /// there (`bodies[j]` in `bodies[j]->x`, `this->items` in
+    /// `this->items[i]`) is borrowed rather than retained when nothing runs
+    /// between it and the read it's for: the read uses it at once, while
+    /// what it came from still holds it. `then` is what's evaluated in
+    /// between (an element read's index), if anything.
+    fn emit_container(
+        &mut self,
+        expression: &Expr,
+        then: Option<&Expr>,
+        variables: &HashMap<String, Value>,
+        body: &mut String,
+    ) -> Result<Value, String> {
+        if matches!(expression, Expr::Index(..) | Expr::Member(..)) && then.is_none_or(runs_no_code) {
+            self.emit_borrowed(expression, None, variables, body)
+        } else {
+            self.emit_expression(expression, variables, body)
+        }
+    }
+
     fn open_scope(&mut self) {
         self.temporaries.push(Vec::new());
     }
@@ -14434,7 +14455,7 @@ impl Emitter {
             }
             Expr::Index(array_expression, index_expression) => {
                 let borrow = std::mem::take(&mut self.borrow_read);
-                let array = self.emit_expression(array_expression, variables, body)?;
+                let array = self.emit_container(array_expression, Some(index_expression), variables, body)?;
                 if let Some(elements) = self.tuple_elements(array.value_type) {
                     let Expr::Number(position) = **index_expression else {
                         return Err(format!(
@@ -14505,7 +14526,8 @@ impl Emitter {
             }
             Expr::Member(object_expression, property_name) => {
                 let borrow = std::mem::take(&mut self.borrow_read);
-                let object = self.emit_expression(object_expression, variables, body)?;
+                // Only a null check runs before the property is read.
+                let object = self.emit_container(object_expression, None, variables, body)?;
                 let class_id = match object.value_type {
                     ValueType::Class(class_id) => class_id,
                     _ => return Err("property access requires a class instance".to_string()),
@@ -19188,6 +19210,40 @@ mod tests {
         let property = compile_source("class Box { public string label; } Box b = new Box(); string s = \"x\"; b->label = s;").unwrap();
         // A variable's value is retained when stored elsewhere.
         assert!(main_ir(&property).contains("call void @qiq_retain(ptr %v"), "{property}");
+    }
+
+    #[test]
+    fn containers_of_reads_are_borrowed() {
+        let function = |source: &str, name: &str| {
+            let ir = compile_source(source).unwrap();
+            let start = ir.find(&format!("define double @{name}(")).unwrap_or_else(|| panic!("no {name} in {ir}"));
+            let rest = &ir[start..];
+            rest[..rest.find("\n}").unwrap()].to_string()
+        };
+        let classes = "class P { public double x; public P next; function __construct(double x) { this->x = x; } }
+            class Holder { public P[] items = []; public double[][] grid = []; }";
+        // The element, property, or array a read is made of is only needed
+        // for that read: neither retained nor released.
+        let reads = function(&format!("{classes}
+            function reads(P[] ps, int j, Holder h): double {{
+                return ps[j]->x + ps[j]->next->x + h->items[j]->x + h->grid[j][j + 1] + h->grid[len(h->items) - 1][0];
+            }}
+            double d = reads([new P(1.0)], 0, new Holder());"), "reads");
+        assert!(!reads.contains("@qiq_retain") && !reads.contains("@qiq_release"), "{reads}");
+        // Code that runs in between could replace the element and free it:
+        // a call in the index, or the method an element's called on.
+        let kept = function(&format!("{classes}
+            function pick(): int {{ return 0; }}
+            function kept(Holder h, P[] ps): double {{
+                return h->grid[0][pick()];
+            }}
+            double d = kept(new Holder(), [new P(1.0)]);"), "kept");
+        assert_eq!(kept.matches("call void @qiq_retain(").count(), 1, "{kept}");
+        let method = function(&format!("{classes}
+            class Q {{ public double y = 1.0; function get(): double {{ return this->y; }} }}
+            function method(Q[] qs): double {{ return qs[0]->get(); }}
+            double d = method([new Q()]);"), "method");
+        assert!(method.contains("call void @qiq_retain("), "{method}");
     }
 
     #[test]
