@@ -1,0 +1,119 @@
+// Locals and foreach values that borrow from an array or map, next to
+// code that has to own them because it could change the collection.
+
+class Body {
+    public double x;
+    public double v = 0.0;
+    public Body next;
+
+    function __construct(double x) {
+        this->x = x;
+    }
+
+    function shift(): void {
+        this->x += 1.0;
+    }
+}
+
+function makeBodies(int n): Body[] {
+    Body[] bodies = [];
+    int i = 0;
+    while (i < n) {
+        bodies[] = new Body(to_double(i));
+        i++;
+    }
+    return bodies;
+}
+
+// Borrowed: reads and number stores through the locals.
+function pairs(Body[] bodies): double {
+    double total = 0.0;
+    int i = 0;
+    while (i < len(bodies)) {
+        Body b = bodies[i];
+        int j = i + 1;
+        while (j < len(bodies)) {
+            Body c = bodies[j];
+            double d = c->x - b->x;
+            b->v -= d;
+            c->v += d;
+            total += d * d;
+            j++;
+        }
+        i++;
+    }
+    foreach (bodies as b) {
+        b->x += b->v;
+    }
+    return total;
+}
+
+// Borrowed foreach over a map: keys and values.
+function weigh(map[string, Body] named): double {
+    double total = 0.0;
+    foreach (named as name => body) {
+        total += body->x * to_double(len(name));
+    }
+    return total;
+}
+
+// Owned: the array loses the element while the local still uses it.
+function replaced(Body[] bodies): double {
+    Body first = bodies[0];
+    bodies[0] = new Body(100.0);
+    return first->x + bodies[0]->x;
+}
+
+// Owned: a method call could change anything.
+function shifted(Body[] bodies): double {
+    double total = 0.0;
+    foreach (bodies as b) {
+        b->shift();
+        total += b->x;
+    }
+    return total;
+}
+
+// Owned: the link the local came from is cut.
+function unlinked(Body head): double {
+    Body second = head->next;
+    head->next = null;
+    return second->x;
+}
+
+// Owned: the loop removes elements as it goes.
+function popped(Body[] bodies): double {
+    double total = 0.0;
+    foreach (bodies as b) {
+        array_pop(bodies);
+        total += b->x;
+    }
+    return total;
+}
+
+Body[] bodies = makeBodies(5);
+println(pairs(bodies));
+println(sprintf("%.1f %.1f", bodies[0]->x, bodies[4]->x));
+
+map[string, Body] named = {"a" => new Body(1.0), "bb" => new Body(2.0), "ccc" => new Body(3.0)};
+println(weigh(named));
+
+println(replaced(makeBodies(3)));
+println(shifted(makeBodies(3)));
+
+Body head = new Body(1.0);
+head->next = new Body(7.0);
+println(unlinked(head));
+
+println(popped(makeBodies(4)));
+
+// A null element: reading through the borrowed local throws.
+Body[] holes = [new Body(1.0), null];
+try {
+    foreach (holes as b) {
+        b->v += b->x;
+    }
+} catch (Exception error) {
+    println(error->getMessage());
+}
+println(holes[0]->v);

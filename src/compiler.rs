@@ -6026,8 +6026,12 @@ impl Emitter {
                     if variables.contains_key(name) {
                         return Err(format!("variable '{name}' is already declared"));
                     }
-                    let value =
-                        self.emit_expecting(expression, Some(*declared_type), &variables, &mut body)?;
+                    let borrow = self.can_borrow_local(name, *declared_type, expression, &statements[statement_index + 1..], &variables);
+                    let value = if borrow {
+                        self.emit_borrowed(expression, Some(*declared_type), &variables, &mut body)?
+                    } else {
+                        self.emit_expecting(expression, Some(*declared_type), &variables, &mut body)?
+                    };
                     if !self.is_assignable(*declared_type, value.value_type) {
                         return Err(format!(
                             "cannot initialize {} variable '{name}' with {}{}",
@@ -6040,7 +6044,7 @@ impl Emitter {
                         value_type: *declared_type,
                         ..value
                     };
-                    let bound = self.bind_name(name, value, &mut body);
+                    let bound = if borrow { self.bind_borrowed(name, value, &mut body) } else { self.bind_name(name, value, &mut body) };
                     variables.insert(name.clone(), bound);
                 }
                 StatementKind::Assign(name, value_expression) => {
@@ -6104,6 +6108,8 @@ impl Emitter {
                     if variables.contains_key(name) {
                         return Err(format!("variable '{name}' is already declared"));
                     }
+                    let borrow = matches!(initializer, ArrayInitializer::Existing(expression)
+                        if self.can_borrow_local(name, *array_type, expression, &statements[statement_index + 1..], &variables));
                     let value = match initializer {
                         ArrayInitializer::Uninitialized => {
                             // An empty array, ready to grow (like maps declared
@@ -6122,8 +6128,11 @@ impl Emitter {
                             })
                         }
                         ArrayInitializer::Existing(expression) => {
-                            let value =
-                                self.emit_expecting(expression, Some(*array_type), &variables, &mut body)?;
+                            let value = if borrow {
+                                self.emit_borrowed(expression, Some(*array_type), &variables, &mut body)?
+                            } else {
+                                self.emit_expecting(expression, Some(*array_type), &variables, &mut body)?
+                            };
                             if value.value_type != *array_type {
                                 return Err(format!(
                                     "cannot initialize {} variable '{name}' with {}",
@@ -6134,7 +6143,7 @@ impl Emitter {
                             value
                         }
                     };
-                    let bound = self.bind_name(name, value, &mut body);
+                    let bound = if borrow { self.bind_borrowed(name, value, &mut body) } else { self.bind_name(name, value, &mut body) };
                     variables.insert(name.clone(), bound);
                 }
                 StatementKind::DeclareMap(map_type, name, initializer) => {
@@ -6148,10 +6157,15 @@ impl Emitter {
                         .map_types
                         .get(*type_id as usize)
                         .ok_or_else(|| "invalid map type descriptor".to_string())?;
+                    let borrow = matches!(initializer, MapInitializer::Existing(expression)
+                        if self.can_borrow_local(name, *map_type, expression, &statements[statement_index + 1..], &variables));
                     let value = match initializer {
                         MapInitializer::Existing(expression) => {
-                            let existing =
-                                self.emit_expecting(expression, Some(*map_type), &variables, &mut body)?;
+                            let existing = if borrow {
+                                self.emit_borrowed(expression, Some(*map_type), &variables, &mut body)?
+                            } else {
+                                self.emit_expecting(expression, Some(*map_type), &variables, &mut body)?
+                            };
                             if existing.value_type != *map_type {
                                 return Err(format!(
                                     "cannot initialize {} variable '{name}' with {}",
@@ -6175,7 +6189,7 @@ impl Emitter {
                             })
                         }
                     };
-                    let bound = self.bind_name(name, value, &mut body);
+                    let bound = if borrow { self.bind_borrowed(name, value, &mut body) } else { self.bind_name(name, value, &mut body) };
                     variables.insert(name.clone(), bound);
                 }
                 StatementKind::AssignIndex(array_expression, index_expression, value_expression) => {
@@ -7156,6 +7170,23 @@ impl Emitter {
                             "  br i1 {live}, label %foreach.entry{label_id}, label %{increment_label}\nforeach.entry{label_id}:\n"
                         ));
                     }
+                    // The key and value borrow theirs when the body can't make
+                    // the collection, which the loop holds, let go of them
+                    // (see can_borrow_local). Not a string's characters, which
+                    // are made as the loop goes.
+                    let borrow_entries = iterator_kind != 1
+                        && !self.boxed.contains(value_name)
+                        && key_name.as_ref().is_none_or(|key_name| !self.boxed.contains(key_name))
+                        && {
+                            let mut types: HashMap<String, ValueType> =
+                                variables.iter().map(|(name, value)| (name.clone(), value.value_type)).collect();
+                            types.insert(value_name.clone(), value_type);
+                            if let (Some(key_name), Some(key_type)) = (key_name, key_type) {
+                                types.insert(key_name.clone(), key_type);
+                            }
+                            let protected: Vec<&str> = std::iter::once(value_name.as_str()).chain(key_name.as_deref()).collect();
+                            self.borrow_holds(loop_body, &protected, &mut types)
+                        };
                     let mut loop_variables = variables.clone();
                     if let Some(key_name) = key_name {
                         let key_value = match iterator_kind {
@@ -7173,7 +7204,7 @@ impl Emitter {
                                     collection.operand
                                 ));
                                 let key = self.decode_payload(key_type.unwrap(), &encoded, &mut body)?;
-                                self.hold(key, &mut body)
+                                if borrow_entries { key } else { self.hold(key, &mut body) }
                             }
                         };
                         let key_value = self.bind_read_only(key_name, key_value, &mut body);
@@ -7195,14 +7226,12 @@ impl Emitter {
                                 "  {loaded} = load {}, ptr {address}, align {}, {TBAA_ARRAY_ELEMENT}\n",
                                 element_type.llvm(), element_type.alignment()
                             ));
-                            self.hold(
-                                Value {
-                                    value_type: element_type,
-                                    operand: loaded,
-                                    slot: None,
-                                },
-                                &mut body,
-                            )
+                            let element = Value {
+                                value_type: element_type,
+                                operand: loaded,
+                                slot: None,
+                            };
+                            if borrow_entries { element } else { self.hold(element, &mut body) }
                         }
                         1 => {
                             let character = self.new_register();
@@ -7225,7 +7254,7 @@ impl Emitter {
                                 collection.operand
                             ));
                             let value = self.decode_payload(value_type, &encoded, &mut body)?;
-                            self.hold(value, &mut body)
+                            if borrow_entries { value } else { self.hold(value, &mut body) }
                         }
                     };
                     let loop_value = self.bind_read_only(value_name, loop_value, &mut body);
@@ -7762,6 +7791,213 @@ impl Emitter {
         } else {
             self.emit_expression(expression, variables, body)
         }
+    }
+
+    // Borrowed locals. A local declared with an element or property read
+    // (`Body b = bodies[i];`, `double[] row = grid[i];`), and a foreach
+    // over an array or map's value (and a map's key), normally holds a
+    // reference of its own: retained as it's bound, released when it's
+    // bound again (each time round a loop) or the function returns. It
+    // can borrow instead, like a parameter, when nothing in the rest of its
+    // block (or the loop's body) can make what it was read from let go of
+    // it: no code of the program runs (only operators, reads, and pure math
+    // functions), nothing that holds a reference is assigned (numbers,
+    // bools, and the like can be), and neither the local nor the variable
+    // it was read through is assigned again. Freeing a value never runs
+    // the program's code (there are no destructors), and the cycle
+    // collector frees only what nothing can reach, so with those, the value
+    // stays alive while the local can be used. Something that keeps it
+    // (a property, an element, a return) still takes its own reference.
+
+    /// Whether `expression` only computes: like runs_no_code, and the math
+    /// functions from std/math that take and return numbers (sqrt, floor,
+    /// sin, abs, ...), which can't reach the program's values.
+    fn releases_nothing(&self, expression: &Expr) -> bool {
+        const PURE_MATH: [&str; 22] = [
+            "qiq_stdlib_floor", "qiq_stdlib_ceil", "qiq_stdlib_round", "qiq_stdlib_sqrt", "qiq_stdlib_exp", "qiq_stdlib_log",
+            "qiq_stdlib_log10", "qiq_stdlib_log2", "qiq_stdlib_hypot", "qiq_stdlib_sin", "qiq_stdlib_cos", "qiq_stdlib_tan",
+            "qiq_stdlib_asin", "qiq_stdlib_acos", "qiq_stdlib_atan", "qiq_stdlib_atan2", "qiq_stdlib_deg2rad", "qiq_stdlib_rad2deg",
+            "qiq_stdlib_pi", "qiq_stdlib_is_nan", "qiq_stdlib_is_finite", "qiq_stdlib_is_infinite",
+        ];
+        let pure = |expressions: &[&Expr]| expressions.iter().all(|expression| self.releases_nothing(expression));
+        match expression {
+            Expr::Call(name, arguments) => {
+                let symbol = self.module_functions[self.current_module].get(name).map(String::as_str);
+                let math = symbol.is_some_and(|symbol| {
+                    PURE_MATH.contains(&symbol)
+                        || matches!(symbol, "qiq.stdlib.math.abs" | "qiq.stdlib.math.min" | "qiq.stdlib.math.max" | "qiq.stdlib.math.clamp")
+                });
+                let conversion = matches!(name.as_str(), "to_int" | "to_double" | "to_byte" | "len");
+                (math || conversion) && arguments.iter().all(|argument| self.releases_nothing(argument))
+            }
+            Expr::Negate(operand) | Expr::BitNot(operand) | Expr::Not(operand) | Expr::ClassOf(operand) | Expr::Member(operand, _) => {
+                self.releases_nothing(operand)
+            }
+            Expr::Binary(_, left, right)
+            | Expr::Compare(_, left, right)
+            | Expr::Logical(_, left, right)
+            | Expr::Coalesce(left, right)
+            | Expr::Index(left, right) => pure(&[left, right]),
+            Expr::Ternary(condition, yes, no) => pure(&[condition, yes, no]),
+            other => runs_no_code(other),
+        }
+    }
+
+    /// The type of a variable, or of a property or element read through
+    /// one, as far as `types` (variables' declared types) tells.
+    fn static_type(&self, expression: &Expr, types: &HashMap<String, ValueType>) -> Option<ValueType> {
+        match expression {
+            Expr::Variable(name) => types.get(name).copied(),
+            Expr::Member(object, property) => match self.static_type(object, types)? {
+                ValueType::Class(class_id) => self.find_property(class_id, property).ok().map(|(_, property_type, ..)| property_type),
+                _ => None,
+            },
+            Expr::Index(container, _) => match self.static_type(container, types)? {
+                ValueType::Map(type_id) => self.map_types.get(type_id as usize).map(|map| map.value_type),
+                ValueType::String => Some(ValueType::Char),
+                other => self.element_of(other),
+            },
+            _ => None,
+        }
+    }
+
+    /// The variable `expression`, an element or property read, is read
+    /// through, when every read on the way is borrowed by emit_container
+    /// (so none is a temporary released at the end of the statement).
+    fn borrow_root(expression: &Expr) -> Option<&str> {
+        fn root(expression: &Expr) -> Option<&str> {
+            match expression {
+                Expr::Variable(name) => Some(name),
+                Expr::Member(object, _) => root(object),
+                Expr::Index(container, index) if runs_no_code(index) => root(container),
+                _ => None,
+            }
+        }
+        match expression {
+            Expr::Index(..) | Expr::Member(..) => root(expression),
+            _ => None,
+        }
+    }
+
+    /// Whether `statements`, the rest of a borrowed local's block, keep the
+    /// borrow valid (see above): `protected` names the local and the
+    /// variable it was read through, which mustn't be assigned. `types`
+    /// holds the variables' types, and gains those declared on the way.
+    fn borrow_holds(&self, statements: &[Statement], protected: &[&str], types: &mut HashMap<String, ValueType>) -> bool {
+        let scalar_store = |target: Option<ValueType>| target.is_some_and(|target_type| !is_reference(target_type));
+        statements.iter().all(|statement| match &statement.kind {
+            StatementKind::Declare(declared_type, name, value) => {
+                types.insert(name.clone(), *declared_type);
+                self.releases_nothing(value)
+            }
+            StatementKind::DeclareArray(declared_type, name, initializer) => {
+                types.insert(name.clone(), *declared_type);
+                match initializer {
+                    ArrayInitializer::Uninitialized => true,
+                    ArrayInitializer::Existing(value) => self.releases_nothing(value),
+                }
+            }
+            StatementKind::DeclareMap(declared_type, name, initializer) => {
+                types.insert(name.clone(), *declared_type);
+                match initializer {
+                    MapInitializer::Empty => true,
+                    MapInitializer::Existing(value) => self.releases_nothing(value),
+                }
+            }
+            // Assigning another variable releases its old value, which can't
+            // be what the protected ones hold (that has a reference of its
+            // own); a name not declared yet is declared, with an unknown type.
+            StatementKind::Assign(name, value) => !protected.contains(&name.as_str()) && self.releases_nothing(value),
+            StatementKind::AssignIndex(target, index, value) => {
+                self.releases_nothing(target)
+                    && self.releases_nothing(index)
+                    && self.releases_nothing(value)
+                    && scalar_store(self.static_type(&Expr::Index(Box::new(target.clone()), Box::new(index.clone())), types))
+            }
+            StatementKind::AssignMember(object, property, value) => {
+                self.releases_nothing(object)
+                    && self.releases_nothing(value)
+                    && scalar_store(self.static_type(&Expr::Member(Box::new(object.clone()), property.clone()), types))
+            }
+            StatementKind::Return(value) => value.as_ref().is_none_or(|value| self.releases_nothing(value)),
+            StatementKind::Break(_) | StatementKind::Continue(_) => true,
+            StatementKind::If { condition, then_body, else_body } => {
+                self.releases_nothing(condition) && self.borrow_holds(then_body, protected, types) && self.borrow_holds(else_body, protected, types)
+            }
+            StatementKind::While { condition, body } | StatementKind::DoWhile { body, condition } => {
+                self.releases_nothing(condition) && self.borrow_holds(body, protected, types)
+            }
+            StatementKind::Switch { subject, cases, default } => {
+                self.releases_nothing(subject)
+                    && cases.iter().all(|case| case.values.iter().all(|value| self.releases_nothing(value)) && self.borrow_holds(&case.body, protected, types))
+                    && default.as_ref().is_none_or(|default| self.borrow_holds(default, protected, types))
+            }
+            // A foreach over numbers, an array, or a map (not an object,
+            // whose iterator is the program's code).
+            StatementKind::Foreach { iterable, key_name, value_name, body } => {
+                let (key_type, value_type) = match iterable {
+                    Expr::Call(name, arguments) if name == "range" => {
+                        if !arguments.iter().all(|argument| self.releases_nothing(argument)) {
+                            return false;
+                        }
+                        (Some(ValueType::Int), None)
+                    }
+                    _ => {
+                        if !self.releases_nothing(iterable) {
+                            return false;
+                        }
+                        match self.static_type(iterable, types) {
+                            Some(ValueType::Map(type_id)) => {
+                                let map = self.map_types[type_id as usize];
+                                (Some(map.key_type), Some(map.value_type))
+                            }
+                            Some(array @ ValueType::Array(_)) => (Some(ValueType::Int), self.element_of(array)),
+                            _ => return false,
+                        }
+                    }
+                };
+                types.remove(value_name);
+                if let Some(value_type) = value_type {
+                    types.insert(value_name.clone(), value_type);
+                }
+                if let (Some(key_name), Some(key_type)) = (key_name, key_type) {
+                    types.insert(key_name.clone(), key_type);
+                }
+                self.borrow_holds(body, protected, types)
+            }
+            // Printing (an object prints with its __toString), throwing (a
+            // new exception runs its constructor), a call, try, static
+            // properties.
+            _ => false,
+        })
+    }
+
+    /// For a declaration of `name` with `expression`, followed in its block
+    /// by `rest`: whether it can borrow its value (see above).
+    fn can_borrow_local(&self, name: &str, declared_type: ValueType, expression: &Expr, rest: &[Statement], variables: &HashMap<String, Value>) -> bool {
+        if !is_reference(declared_type) || self.boxed.contains(name) {
+            return false;
+        }
+        let Some(root) = Self::borrow_root(expression) else { return false };
+        if !self.releases_nothing(expression) {
+            return false;
+        }
+        let mut types: HashMap<String, ValueType> = variables.iter().map(|(name, value)| (name.clone(), value.value_type)).collect();
+        types.insert(name.to_string(), declared_type);
+        self.borrow_holds(rest, &[name, root], &mut types)
+    }
+
+    /// Emits a declaration's value for a local that borrows it (see
+    /// can_borrow_local): bound as it is, with no reference of its own.
+    /// A value that came out owned after all (a string's character)
+    /// is bound as usual, taking it over.
+    fn bind_borrowed(&mut self, name: &str, value: Value, body: &mut String) -> Value {
+        let owned = value.operand.starts_with('%')
+            && self.temporaries.last().is_some_and(|scope| scope.contains(&value.operand));
+        if owned || !is_reference(value.value_type) {
+            return self.bind_name(name, value, body);
+        }
+        Value { slot: None, ..value }
     }
 
     fn open_scope(&mut self) {
@@ -19244,6 +19480,42 @@ mod tests {
             function method(Q[] qs): double {{ return qs[0]->get(); }}
             double d = method([new Q()]);"), "method");
         assert!(method.contains("call void @qiq_retain("), "{method}");
+    }
+
+    #[test]
+    fn locals_borrow_what_nothing_can_take_away() {
+        // How many retains `f`'s body has.
+        let retains = |body: &str| {
+            let source = format!(
+                "import sqrt from \"std/math\";
+                class B {{ public double x = 1.0; public B other; public string label = \"b\"; function get(): double {{ return this->x; }} }}
+                function f(B[] bs, map[string, B] named): double {{ double total = 0.0; {body} return total; }}
+                double d = f([new B()], {{}});"
+            );
+            let ir = compile_source(&source).unwrap_or_else(|error| panic!("{error}\n{source}"));
+            let start = ir.find("define double @f(").unwrap();
+            let function = &ir[start..];
+            function[..function.find("\n}").unwrap()].matches("call void @qiq_retain(").count()
+        };
+        // A local read from an element, and a foreach's value or a map's
+        // key and value, when the code after them only computes and stores
+        // numbers: borrowed. (A foreach still holds its collection.)
+        assert_eq!(retains("int i = 0; while (i < len(bs)) { B b = bs[i]; b->x = sqrt(b->x) + b->other->x; i++; }"), 0);
+        assert_eq!(retains("foreach (bs as b) { total += b->x; b->x = 0.0; }"), 1);
+        assert_eq!(retains("foreach (named as key => b) { total += b->x + to_double(len(key)); }"), 1);
+        assert_eq!(retains("B first = bs[0]; foreach (bs as b) { if (b->x > first->x) { total += 1.0; } }"), 1);
+        // Code that could make the array or map let go of the value, or
+        // the local itself kept or changed: owned, as before.
+        assert_eq!(retains("B b = bs[0]; total = b->get();"), 1);
+        assert_eq!(retains("B b = bs[0]; bs[0] = new B(); total = b->x;"), 1);
+        assert_eq!(retains("B b = bs[0]; b->other = null; total = b->x;"), 1);
+        // (A parameter that's assigned is copied into a variable first.)
+        assert_eq!(retains("B b = bs[0]; bs = []; total = b->x;"), 2);
+        assert_eq!(retains("B b = bs[0]; print(b->label); total = b->x;"), 2);
+        assert_eq!(retains("foreach (bs as b) { total += b->get(); }"), 2);
+        assert_eq!(retains("foreach (named as key => b) { total += b->get(); }"), 3);
+        assert_eq!(retains("foreach (bs as b) { array_pop(bs); total += b->x; }"), 2);
+        assert!(retains("B b = bs[0]; function(): double c = fn() => b->x; total = c();") >= 1);
     }
 
     #[test]
