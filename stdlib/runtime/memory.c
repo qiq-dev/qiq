@@ -171,10 +171,35 @@ static QiqHeader *qiq_checked_header(void *value) {
     return header;
 }
 
-void qiq_retain(void *value) {
-    if (value == NULL) return;
+// qiq_retain and qiq_release run for nearly every value a program passes
+// around, so their common case is small enough to inline into compiled code
+// (the runtime is optimized together with the program): a counted value
+// whose count changes without reaching 0, or a literal, which isn't counted.
+// The rest (null pointers aside) takes the slow path, which checks and does
+// everything as before. The fast path checks the header's magic number too,
+// which a freed block's cleared kind fails, so a use after free still stops
+// the program there.
+
+#define QIQ_IS_VALUE(header) (((header)->kind & 0xffff0000u) == QIQ_KIND_MAGIC)
+
+__attribute__((noinline, cold)) static void qiq_retain_slow(void *value) {
     QiqHeader *header = qiq_checked_header(value);
     if (header->references > 0 && header->references < QIQ_SATURATED_REFERENCES) header->references++;
+}
+
+__attribute__((always_inline)) void qiq_retain(void *value) {
+    if (value == NULL) return;
+    QiqHeader *header = QIQ_HEADER(value);
+    int32_t references = header->references;
+    if (__builtin_expect(QIQ_IS_VALUE(header), 1)) {
+        // 1 to QIQ_SATURATED_REFERENCES - 1: counted.
+        if (__builtin_expect((uint32_t)references - 1u < (uint32_t)QIQ_SATURATED_REFERENCES - 1u, 1)) {
+            header->references = references + 1;
+            return;
+        }
+        if (references == QIQ_STATIC_REFERENCES) return;
+    }
+    qiq_retain_slow(value);
 }
 
 static void qiq_free_header(QiqHeader *header) {
@@ -243,8 +268,7 @@ static void qiq_drop(QiqHeader *header) {
     qiq_free_header(header);
 }
 
-void qiq_release(void *value) {
-    if (value == NULL) return;
+__attribute__((noinline, cold)) static void qiq_release_slow(void *value) {
     QiqHeader *header = qiq_checked_header(value);
     if (header->references == QIQ_SATURATED_REFERENCES) return;
     if (header->references > 1) {
@@ -254,6 +278,25 @@ void qiq_release(void *value) {
         header->references = 0;
         qiq_drop(header);
     }
+}
+
+__attribute__((always_inline)) void qiq_release(void *value) {
+    if (value == NULL) return;
+    QiqHeader *header = QIQ_HEADER(value);
+    int32_t references = header->references;
+    if (__builtin_expect(QIQ_IS_VALUE(header), 1)) {
+        // 2 to QIQ_SATURATED_REFERENCES - 1: counted, and not freed by this.
+        // A value that may be in a cycle becomes a possible root, which
+        // needs nothing more when it's one already (purple and listed).
+        uint32_t flags = header->flags;
+        if (__builtin_expect((uint32_t)references - 2u < (uint32_t)QIQ_SATURATED_REFERENCES - 2u, 1)
+            && (!(flags & QIQ_MAY_CYCLE) || (flags & (QIQ_COLOR_MASK | QIQ_BUFFERED)) == (QIQ_PURPLE | QIQ_BUFFERED))) {
+            header->references = references - 1;
+            return;
+        }
+        if (references == QIQ_STATIC_REFERENCES) return;
+    }
+    qiq_release_slow(value);
 }
 
 // `new` for a class with `field_count` 8-byte fields, including the class id.
