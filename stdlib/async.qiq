@@ -9,8 +9,9 @@
 //   Task<int> b = spawn(fn() => slowSquare(4));
 //   println(a->await() + b->await());   // both ran at once
 //
-// spawn(f) starts a function that returns a value, as a Task<T>; launch(f)
-// starts one that returns nothing, as a Job. await (or join) waits for it to
+// spawn(f) starts a function that returns a value, as a Task<T>; lazy(f)
+// makes one that starts only when awaited; launch(f) starts one that
+// returns nothing, as a Job. await (or join) waits for it to
 // end and rethrows any exception it threw; cancel() stops it at its next
 // wait, and with_timeout(seconds, f) runs f within a time limit. A
 // Channel<T> passes values from one task to another, and receive_any waits
@@ -133,15 +134,36 @@ abstract class __Completion {
     }
 }
 
-// A function running as a task, which returns a T: spawn's result.
+// A function running as a task, which returns a T: spawn's and lazy's
+// result.
 final class Task<T> extends __Completion {
     private T result;
+    // For a lazy task that hasn't started: what starts it.
+    private bool deferred = false;
+    private function(): void starter;
 
     // Waits for the task to end and returns its result. If the task threw,
-    // this throws the same exception.
+    // this throws the same exception. A lazy task starts here, the first
+    // time.
     function await(): T {
+        this->__startIfDeferred();
         this->wait();
         return this->result;
+    }
+
+    // For lazy: `starter` starts the task when it's first awaited.
+    function __defer(function(): void starter): void {
+        this->starter = starter;
+        this->deferred = true;
+    }
+
+    // Starts a lazy task that hasn't started yet.
+    function __startIfDeferred(): void {
+        if (this->deferred) {
+            this->deferred = false;
+            function(): void start = this->starter;
+            start();
+        }
     }
 
     function __complete(T result): void {
@@ -166,6 +188,27 @@ final class Job extends __Completion {
 // it, and returns the Task, whose await() gives its result.
 function spawn<T>(function(): T body): Task<T> {
     Task<T> task = new Task<T>();
+    __run_task(task, body);
+    return task;
+}
+
+// Makes `body` a task that doesn't start until something awaits it: then it
+// runs as spawn's would, and await gives its result. One that's never
+// awaited never runs; one cancelled before it's awaited never runs either,
+// and await throws CancelledException.
+//
+//   Task<int> a = lazy(fn() => slowSquare(3));   // doesn't run yet
+//   println(a->await());                         // runs now
+function lazy<T>(function(): T body): Task<T> {
+    Task<T> task = new Task<T>();
+    task->__defer(function(): void {
+        __run_task(task, body);
+    });
+    return task;
+}
+
+// Starts `body` in a new fiber, as `task`.
+function __run_task<T>(Task<T> task, function(): T body): void {
     __fiber_spawn(function(): void {
         try {
             if (!task->__start()) {
@@ -176,7 +219,6 @@ function spawn<T>(function(): T body): Task<T> {
             task->__fail(error);
         }
     });
-    return task;
 }
 
 // Starts `body`, which returns nothing, as a task, and returns the Job,

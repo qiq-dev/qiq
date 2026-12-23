@@ -30,6 +30,7 @@ finished 3
 <ul>
 <li><code>spawn(f)</code> starts <code>f</code>, a function that returns a value, as a task, and returns a <a href="class.task.html">Task&lt;T&gt;</a>. <code>task-&gt;await()</code> waits for it to end and returns its result.</li>
 <li><code>launch(f)</code> starts a function that returns nothing, and returns a <a href="class.task.html">Job</a>, whose <code>join()</code> waits for it.</li>
+<li><code>lazy(f)</code> makes a <code>Task&lt;T&gt;</code> like <code>spawn(f)</code>'s, but it doesn't start until something calls its <code>await()</code>. One that's never awaited never runs.</li>
 <li>A started task first runs when the code that started it waits (for example in <code>await</code>), so starting several and then awaiting them runs them together.</li>
 <li><code>yield_now()</code> lets the other ready tasks run, for a task that computes for a long time without waiting.</li>
 </ul>

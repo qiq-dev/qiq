@@ -1,0 +1,8 @@
+b runs
+before await, a done: false
+a runs
+9
+9
+16
+cancelled: the task was cancelled before it started
+caught: boom

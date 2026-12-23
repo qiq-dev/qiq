@@ -3750,7 +3750,18 @@ ASYNC = {
             "errors": ["None itself. An exception the task throws is thrown by <code>await</code>, or, if nothing awaits it, reported as uncaught when the program ends."],
             "examples": [{"title": "Two at once", "code": 'import usleep from "std/time";\n\nTask<string> a = spawn(function(): string { usleep(20000); return "a"; });\nTask<string> b = spawn(function(): string { usleep(10000); return "b"; });\nprintln(a->await() + b->await());',
                           "output": "ab"}],
-            "see_also": ["launch", "Task"],
+            "see_also": ["lazy", "launch", "Task"],
+        },
+        {
+            "name": "lazy", "purpose": "Make a task that starts when awaited",
+            "params": [param("body", "function(): T", "The function to run; what it returns is the task's result.")],
+            "returns": "Task<T>",
+            "description": "Makes <code>body</code> a <a href=\"class.task.html\">Task</a> that doesn't start until something calls its <code>await()</code>; then it runs as one from <a href=\"function.spawn.html\">spawn</a> would, and <code>await</code> gives its result. A lazy task that's never awaited never runs. One cancelled before it's awaited never runs either, and <code>await</code> throws <code>CancelledException</code>.",
+            "return_description": "The task, not yet started.",
+            "errors": ["None itself. An exception the task throws is thrown by <code>await</code>."],
+            "examples": [{"title": "Runs only when awaited", "code": 'Task<int> a = lazy(function(): int { println("running"); return 9; });\nprintln("not yet");\nprintln(a->await());',
+                          "output": "not yet\nrunning\n9"}],
+            "see_also": ["spawn", "Task"],
         },
         {
             "name": "launch", "purpose": "Start a function that returns nothing as a task",
@@ -5579,7 +5590,8 @@ TASK_CLASS = r"""<h1>The Task and Job classes</h1>
 <thead><tr><th>Function</th><th>Description</th></tr></thead>
 <tbody>
 <tr><td><code>spawn&lt;T&gt;(function(): T body): Task&lt;T&gt;</code></td><td>Starts <code>body</code> as a task and returns it. The task first runs when the code that started it waits.</td></tr>
-<tr><td><code>launch(function(): void body): Job</code></td><td>The same, for a function that returns nothing.</td></tr>
+<tr><td><code>lazy&lt;T&gt;(function(): T body): Task&lt;T&gt;</code></td><td>Makes <code>body</code> a task that starts only when something awaits it.</td></tr>
+<tr><td><code>launch(function(): void body): Job</code></td><td>Starts a function that returns nothing as a task.</td></tr>
 <tr><td><code>yield_now(): void</code></td><td>Lets the other ready tasks run before this one goes on.</td></tr>
 </tbody>
 </table>

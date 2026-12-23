@@ -1,0 +1,29 @@
+// A lazy task runs only when awaited, and only once; one never awaited, or
+// cancelled first, never runs.
+import lazy, spawn, Task, CancelledException from "std/async";
+import usleep from "std/time";
+
+Task<int> a = lazy(function(): int { println("a runs"); return 3 * 3; });
+Task<int> b = spawn(function(): int { println("b runs"); return 4 * 4; });
+Task<int> never = lazy(function(): int { println("never runs"); return 0; });
+Task<int> cancelled = lazy(function(): int { println("cancelled runs"); return 0; });
+
+usleep(10000);
+println("before await, a done: " + to_string(a->isDone()));
+println(a->await());
+println(a->await());
+println(b->await());
+
+cancelled->cancel();
+try {
+    cancelled->await();
+} catch (CancelledException error) {
+    println("cancelled: " + error->getMessage());
+}
+
+Task<int> failing = lazy(function(): int { throw new RuntimeException("boom"); });
+try {
+    failing->await();
+} catch (RuntimeException error) {
+    println("caught: " + error->getMessage());
+}
