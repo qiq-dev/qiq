@@ -1,0 +1,181 @@
+import gc_collect_cycles from "std/memory";
+
+// Classes whose fields are set only while their objects are made can't be
+// part of a reference cycle, so the cycle collector skips them. Each case
+// below that can make a cycle must still be found: with QIQ_DEBUG_MEMORY=1
+// this program ends with 0 values still referenced. (A program that calls
+// ->__construct on an existing object has no frozen classes at all: see
+// frozen_fields_reconstruct.qiq.)
+
+// Frozen: a tree, set only by its constructor.
+class Tree {
+    public Tree left;
+    public Tree right;
+    public int size;
+
+    function __construct(Tree left, Tree right) {
+        this->left = left;
+        this->right = right;
+        this->size = 1 + (left == null ? 0 : left->size) + (right == null ? 0 : right->size);
+    }
+}
+
+function tree(int depth): Tree {
+    return depth == 0 ? new Tree(null, null) : new Tree(tree(depth - 1), tree(depth - 1));
+}
+
+// Frozen through a promoted parameter, and a field cleared later (null
+// can't make a cycle).
+class Link {
+    function __construct(public Link next) {}
+}
+
+// Not frozen: set after the object is made.
+class Pair {
+    public Pair other;
+}
+
+// Not frozen: the constructor gives `this` away.
+class Holder {
+    public Leaky held;
+}
+
+class Leaky {
+    public Holder holder;
+
+    function __construct(Holder holder) {
+        holder->held = this;
+        this->holder = holder;
+    }
+}
+
+// Not frozen: a closure made by the constructor captures `this`.
+class Captured {
+    public Captured self;
+    public function(): void later;
+
+    function __construct() {
+        this->later = function(): void { this->self = this; };
+    }
+}
+
+// Not frozen: the constructor calls a method, which could store `this`.
+class Initialized {
+    public Initialized self;
+
+    function __construct() {
+        this->init();
+    }
+
+    function init(): void {
+        this->self = this;
+    }
+}
+
+// Frozen, but holding an array, which can change.
+class Branch {
+    public Branch[] children;
+
+    function __construct(Branch[] children) {
+        this->children = children;
+    }
+}
+
+// Frozen, but holding a class that isn't.
+class Owner {
+    public Pet pet;
+
+    function __construct(Pet pet) {
+        this->pet = pet;
+    }
+}
+
+class Pet {
+    public Owner owner;
+}
+
+// A child whose parent constructor gives `this` away.
+class Base {
+    public Base self;
+
+    function __construct(Base[] all) {
+        all[] = this;
+    }
+}
+
+final class Derived extends Base {
+    public Derived next;
+
+    function __construct(Base[] all, Derived next) {
+        parent::__construct(all);
+        this->next = next;
+    }
+}
+
+function trees(): void {
+    Tree t = tree(10);
+    println("tree", t->size);
+}
+
+function links(): void {
+    Link a = new Link(new Link(null));
+    a->next = null;
+    println("link", a->next == null);
+}
+
+function pairs(): void {
+    Pair a = new Pair();
+    Pair b = new Pair();
+    a->other = b;
+    b->other = a;
+    println("pair", a->other->other == a);
+}
+
+function leaky(): void {
+    Holder holder = new Holder();
+    Leaky leaky = new Leaky(holder);
+    println("leaky", holder->held == leaky);
+}
+
+function captured(): void {
+    Captured c = new Captured();
+    (c->later)();
+    println("captured", c->self == c);
+}
+
+function initialized(): void {
+    Initialized i = new Initialized();
+    println("initialized", i->self == i);
+}
+
+function branches(): void {
+    Branch b = new Branch([]);
+    b->children[] = b;
+    println("branch", len(b->children));
+}
+
+function owners(): void {
+    Pet pet = new Pet();
+    Owner owner = new Owner(pet);
+    pet->owner = owner;
+    println("owner", pet->owner->pet == pet);
+}
+
+function derived(): void {
+    Base[] all = [];
+    Derived d = new Derived(all, null);
+    Derived e = new Derived(all, d);
+    all[0]->self = e;
+    println("derived", len(all), e->next == d);
+}
+
+trees();
+links();
+pairs();
+leaky();
+captured();
+initialized();
+branches();
+owners();
+derived();
+println("collected", gc_collect_cycles() > 0);

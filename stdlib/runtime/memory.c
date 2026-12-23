@@ -78,17 +78,20 @@ static bool qiq_debugging(void) {
 // multiple, the block's size class, is kept in the header's flags so the
 // block can go back on its class's list when freed. Class 0 marks a block
 // that goes back to free(): a large one, or a string adopted from a block
-// the caller allocated. Each list keeps at most QIQ_CACHE_BYTES; blocks
-// beyond that are freed. The runtime has no threads (http_serve forks), so
-// the lists need no lock.
+// the caller allocated. The lists together keep at most QIQ_CACHE_BYTES;
+// blocks beyond that are freed. The limit is large because blocks are often
+// freed many at a time (a big tree dropped, or the cycle collector freeing
+// what was waiting for it) and then allocated again: a small one sends most
+// of them back through malloc. The runtime has no threads (http_serve
+// forks), so the lists need no lock.
 #define QIQ_SMALL_MAX 252
 #define QIQ_CLASSES ((QIQ_SMALL_MAX + 4) / 16)
-#define QIQ_CACHE_BYTES (256 * 1024)
+#define QIQ_CACHE_BYTES (64 * 1024 * 1024)
 #define QIQ_CLASS_SHIFT 24
 #define QIQ_CLASS_MASK (0xffu << QIQ_CLASS_SHIFT)
 
 static QiqHeader *qiq_cached[QIQ_CLASSES + 1];
-static size_t qiq_cached_count[QIQ_CLASSES + 1];
+static size_t qiq_cached_bytes = 0;
 
 // The size class of a block of `bytes` bytes, or 0 for one too large to
 // cache. Blocks of class `c` are QIQ_CLASS_BYTES(c) bytes long.
@@ -109,7 +112,7 @@ static QiqHeader *qiq_block(size_t bytes, bool zero) {
         QiqHeader *next;
         memcpy(&next, header, sizeof next);
         qiq_cached[class] = next;
-        qiq_cached_count[class]--;
+        qiq_cached_bytes -= QIQ_CLASS_BYTES(class);
         if (zero) memset(header, 0, QIQ_CLASS_BYTES(class));
     } else {
         header = zero ? calloc(1, QIQ_CLASS_BYTES(class)) : malloc(QIQ_CLASS_BYTES(class));
@@ -211,7 +214,7 @@ static void qiq_free_header(QiqHeader *header) {
         return;
     }
     uint32_t class = (header->flags & QIQ_CLASS_MASK) >> QIQ_CLASS_SHIFT;
-    if (class == 0 || qiq_cached_count[class] * QIQ_CLASS_BYTES(class) >= QIQ_CACHE_BYTES) {
+    if (class == 0 || qiq_cached_bytes >= QIQ_CACHE_BYTES) {
         free(header);
         return;
     }
@@ -221,7 +224,7 @@ static void qiq_free_header(QiqHeader *header) {
     QiqHeader *next = qiq_cached[class];
     memcpy(header, &next, sizeof next);
     qiq_cached[class] = header;
-    qiq_cached_count[class]++;
+    qiq_cached_bytes += QIQ_CLASS_BYTES(class);
 }
 
 static void qiq_possible_root(QiqHeader *header) {

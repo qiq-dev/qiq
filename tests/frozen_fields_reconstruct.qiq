@@ -1,0 +1,23 @@
+// Calling ->__construct on an object that already exists sets its fields
+// again, after it was made, so in a program that does this no class counts
+// as frozen (see frozen_fields.qiq): the cycle it makes here must still be
+// found. With QIQ_DEBUG_MEMORY=1 this program ends with 0 values still
+// referenced.
+import gc_collect_cycles from "std/memory";
+
+class Again {
+    public Again next;
+
+    function __construct(Again next) {
+        this->next = next;
+    }
+}
+
+function again(): void {
+    Again a = new Again(null);
+    a->__construct(a);
+    println("again", a->next == a);
+}
+
+again();
+println("collected", gc_collect_cycles());

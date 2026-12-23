@@ -5247,6 +5247,9 @@ struct Emitter {
     /// table, which is built at the end, when every class is known.
     late_parents: Vec<u32>,
     late_parent_generics: Vec<u32>,
+    /// Where the program writes fields, once emit_program has looked (see
+    /// fields_frozen); until then, no class's fields count as frozen.
+    field_writes: Option<FieldWrites>,
     /// The classes whose methods have been emitted. Dispatch tables list
     /// only these: a standard library class the program never uses (so has
     /// no objects) can still implement an interface it does.
@@ -5442,6 +5445,7 @@ impl Emitter {
             pending_generic_methods: Vec::new(),
             emitted_classes: Vec::new(),
             late_parents: Vec::new(),
+            field_writes: None,
             late_parent_generics: Vec::new(),
             generic_expectation: None,
             explicit_type_arguments: None,
@@ -5530,6 +5534,7 @@ impl Emitter {
                 }
             }
         }
+        self.field_writes = Some(self.find_field_writes(program));
         self.check_generic_code(program)?;
         let is_stdlib = |function: &Function| program.modules[function.module as usize].is_stdlib;
         let mut functions_ir = String::new();
@@ -14248,18 +14253,21 @@ impl Emitter {
         self.may_cycle_within(value_type, &mut Vec::new())
     }
 
-    fn may_cycle_within(&self, value_type: ValueType, visiting: &mut Vec<u32>) -> bool {
+    /// `visiting` is the path of types taken to reach `value_type`: a class,
+    /// or None for an array or map, whose contents can always change.
+    fn may_cycle_within(&self, value_type: ValueType, visiting: &mut Vec<Option<u32>>) -> bool {
+        let mut within = |value_type: ValueType| {
+            visiting.push(None);
+            let result = self.may_cycle_within(value_type, visiting);
+            visiting.pop();
+            result
+        };
         match value_type {
             // A function value holds its captured variables, which can refer back to it.
             ValueType::Function(_) => true,
             ValueType::Class(class_id) => self.class_may_cycle(class_id, visiting),
-            ValueType::Array(_) => self
-                .element_of(value_type)
-                .is_some_and(|element| self.may_cycle_within(element, visiting)),
-            ValueType::Map(type_id) => self
-                .map_types
-                .get(type_id as usize)
-                .is_some_and(|map| self.may_cycle_within(map.value_type, visiting)),
+            ValueType::Array(_) => self.element_of(value_type).is_some_and(&mut within),
+            ValueType::Map(type_id) => self.map_types.get(type_id as usize).is_some_and(|map| within(map.value_type)),
             _ => false,
         }
     }
@@ -14268,17 +14276,25 @@ impl Emitter {
     /// The whole program is known, so a class no other class extends (and
     /// that isn't an interface) holds exactly its own fields: it can't be in
     /// a cycle when none of them can, as with an object holding only
-    /// strings, numbers, and arrays of them, or other such objects. A class
-    /// that can reach itself through its fields (`visiting`) can.
-    fn class_may_cycle(&self, class_id: u32, visiting: &mut Vec<u32>) -> bool {
+    /// strings, numbers, and arrays of them, or other such objects.
+    ///
+    /// A class that can reach itself through its fields (`visiting`) can,
+    /// unless every step of the way is a field that's frozen: set only while
+    /// its object is being made (see fields_frozen). A frozen field can only
+    /// hold an object made before its own, so a path of them only leads to
+    /// older and older objects, never back (a tree of `Node(left, right)`).
+    fn class_may_cycle(&self, class_id: u32, visiting: &mut Vec<Option<u32>>) -> bool {
         let Some(class) = self.classes.get(class_id as usize) else { return true };
-        if class.is_interface || visiting.contains(&class_id) {
+        if class.is_interface {
             return true;
+        }
+        if let Some(start) = visiting.iter().position(|step| *step == Some(class_id)) {
+            return visiting[start..].iter().any(|step| !step.is_some_and(|step| self.fields_frozen(step)));
         }
         if self.classes.iter().any(|other| other.parent_class == Some(class_id)) || self.may_gain_subclasses(class_id) {
             return true;
         }
-        visiting.push(class_id);
+        visiting.push(Some(class_id));
         let result = self
             .class_field_types(class_id)
             .into_iter()
@@ -14292,6 +14308,86 @@ impl Emitter {
     /// of a cycle.
     fn contents_flags(&self, value_type: ValueType) -> i32 {
         i32::from(is_reference(value_type)) | if self.may_cycle(value_type) { 4 } else { 0 }
+    }
+
+    /// Whether every reference field of the class, its inherited ones too,
+    /// is frozen: no code sets a field of that name once its object is made
+    /// (see FieldWrites).
+    fn fields_frozen(&self, class_id: u32) -> bool {
+        let Some(writes) = &self.field_writes else { return false };
+        if writes.reconstructs {
+            return false;
+        }
+        let mut class = Some(class_id);
+        while let Some(id) = class {
+            let Some(def) = self.classes.get(id as usize) else { return false };
+            let loose = |name: &String| {
+                writes.loose.contains(name)
+                    || writes.loose_in_class.iter().any(|(owner, field)| field == name && (*owner == class_id || self.is_subclass(class_id, *owner)))
+            };
+            if def.properties.iter().any(|property| is_reference(property.value_type) && loose(&property.name)) {
+                return false;
+            }
+            class = def.parent_class;
+        }
+        true
+    }
+
+    /// Where the whole program writes fields: every function, method,
+    /// generic template, default value and the top-level code.
+    fn find_field_writes(&self, program: &Program) -> FieldWrites {
+        let mut writes = FieldWrites::default();
+        let function = |writes: &mut FieldWrites, function: &Function, this_class: Option<u32>, constructing: bool| {
+            writes.record(&function.body, this_class, constructing);
+            for default in function.parameters.iter().filter_map(|parameter| parameter.default.as_ref()) {
+                writes.record_expression(default, None);
+            }
+        };
+        writes.record(&program.statements, None, false);
+        for each in program.functions.iter().chain(self.generics.function_templates.values()) {
+            function(&mut writes, each, None, false);
+        }
+        let classes = program.classes.iter().enumerate().map(|(id, class)| (Some(id as u32), class));
+        let templates = self.generics.class_templates.values().map(|class| (None, class));
+        for (class_id, class) in classes.chain(templates) {
+            // A generic class's copies are other classes: its writes count for any.
+            let this_class = class_id.filter(|_| class.type_params.is_empty());
+            for method in &class.methods {
+                function(&mut writes, method, this_class, method.name == "__construct" && self.constructor_is_safe(class));
+            }
+            let defaults = class.properties.iter().filter_map(|property| property.default.as_ref());
+            let statics = class.static_properties.iter().filter_map(|property| property.default.as_ref());
+            for default in defaults.chain(statics).chain(class.constants.iter().map(|constant| &constant.value)) {
+                writes.record_expression(default, None);
+            }
+        }
+        writes
+    }
+
+    /// Whether the class's own constructor, and any parent constructor it
+    /// calls, keeps `this` to itself (see constructor_keeps_this).
+    fn constructor_is_safe(&self, class: &ClassDef) -> bool {
+        let Some(constructor) = class.methods.iter().find(|method| method.name == "__construct") else { return true };
+        let mut parents = Vec::new();
+        if !constructor_keeps_this(&constructor.body, &mut parents) {
+            return false;
+        }
+        parents.into_iter().all(|parent| {
+            // The constructor parent::__construct runs: the nearest one up.
+            let mut class = Some(parent);
+            while let Some(id) = class {
+                let Some(def) = self.classes.get(id as usize) else { return false };
+                // A generic class's entry is a stub (see Monomorphizer::run).
+                if !def.type_params.is_empty() || def.applied_parent.is_some() {
+                    return false;
+                }
+                if def.methods.iter().any(|method| method.name == "__construct") {
+                    return self.constructor_is_safe(def);
+                }
+                class = def.parent_class;
+            }
+            true
+        })
     }
 
     /// The types of an object's fields in layout order (inherited first).
@@ -16868,6 +16964,178 @@ fn captured_names(statements: &[Statement]) -> std::collections::BTreeSet<String
         }
     }
     captured
+}
+
+/// The expressions and statement lists directly inside a statement.
+fn statement_parts(statement: &Statement) -> (Vec<&Expr>, Vec<&[Statement]>) {
+    match &statement.kind {
+        StatementKind::Declare(_, _, expression) | StatementKind::Assign(_, expression) | StatementKind::AssignStatic(_, _, expression) => {
+            (vec![expression], vec![])
+        }
+        StatementKind::DeclareArray(_, _, initializer) => match initializer {
+            ArrayInitializer::Existing(expression) => (vec![expression], vec![]),
+            _ => (vec![], vec![]),
+        },
+        StatementKind::DeclareMap(_, _, initializer) => match initializer {
+            MapInitializer::Existing(expression) => (vec![expression], vec![]),
+            _ => (vec![], vec![]),
+        },
+        StatementKind::AssignIndex(a, b, c) => (vec![a, b, c], vec![]),
+        StatementKind::AssignMember(object, _, value) => (vec![object, value], vec![]),
+        StatementKind::Print(values, _) => (values.iter().collect(), vec![]),
+        StatementKind::Expression(expression) | StatementKind::Throw(expression) => (vec![expression], vec![]),
+        StatementKind::Return(value) => (value.iter().collect(), vec![]),
+        StatementKind::Break(_) | StatementKind::Continue(_) => (vec![], vec![]),
+        StatementKind::Try { body, catches, finally } => {
+            let mut lists: Vec<&[Statement]> = vec![body];
+            lists.extend(catches.iter().map(|clause| clause.body.as_slice()));
+            lists.extend(finally.iter().map(|statements| statements.as_slice()));
+            (vec![], lists)
+        }
+        StatementKind::If { condition, then_body, else_body } => (vec![condition], vec![then_body, else_body]),
+        StatementKind::Switch { subject, cases, default } => {
+            let mut expressions = vec![subject];
+            let mut lists: Vec<&[Statement]> = Vec::new();
+            for case in cases {
+                expressions.extend(&case.values);
+                lists.push(&case.body);
+            }
+            lists.extend(default.iter().map(|statements| statements.as_slice()));
+            (expressions, lists)
+        }
+        StatementKind::While { condition, body } | StatementKind::DoWhile { body, condition } => (vec![condition], vec![body]),
+        StatementKind::Foreach { iterable, body, .. } => (vec![iterable], vec![body]),
+    }
+}
+
+/// The expressions directly inside an expression. A closure's body is
+/// statements, so it's left to the caller.
+fn expression_parts(expression: &Expr) -> Vec<&Expr> {
+    match expression {
+        Expr::Number(_) | Expr::Decimal(_) | Expr::Boolean(_) | Expr::Null | Expr::Text(_) | Expr::Character(_) | Expr::One => vec![],
+        Expr::Variable(_) | Expr::StaticProperty(..) | Expr::ClassName(_) | Expr::Closure(_) => vec![],
+        Expr::InstanceOf(operand, ..) | Expr::Downcast(operand, _) | Expr::ClassOf(operand) => vec![operand],
+        Expr::Nullsafe(object, _, rest) => vec![object, rest],
+        Expr::Call(_, arguments)
+        | Expr::StaticCall(_, _, arguments)
+        | Expr::NewStatic(_, arguments)
+        | Expr::NewObject(_, arguments)
+        | Expr::NewGeneric(_, _, arguments)
+        | Expr::ArrayLiteral(arguments)
+        | Expr::Tuple(arguments) => arguments.iter().collect(),
+        Expr::Ternary(condition, then, otherwise) => vec![condition, then, otherwise],
+        Expr::Binary(_, a, b) | Expr::Compare(_, a, b) | Expr::Logical(_, a, b) | Expr::Coalesce(a, b) | Expr::Index(a, b) => vec![a, b],
+        Expr::Negate(a) | Expr::BitNot(a) | Expr::Not(a) | Expr::Member(a, _) | Expr::NewArray(_, a) | Expr::NamedArgument(_, a) | Expr::Spread(a) | Expr::TupleOf(_, a) => {
+            vec![a]
+        }
+        Expr::MethodCall(object, _, arguments) | Expr::CallValue(object, arguments) => {
+            std::iter::once(&**object).chain(arguments).collect()
+        }
+        Expr::OnApplied(_, member) | Expr::TypeArguments(_, member) => vec![member],
+        Expr::Match(subject, arms, default) => {
+            let mut parts = vec![&**subject];
+            for arm in arms {
+                parts.extend(&arm.values);
+                parts.push(&arm.result);
+            }
+            parts.extend(default.as_deref());
+            parts
+        }
+        Expr::MapLiteral(entries) => entries.iter().flat_map(|(key, value)| [key, value]).collect(),
+    }
+}
+
+/// Where the program writes objects' fields, for telling which classes
+/// can't be part of a reference cycle (see Emitter::fields_frozen).
+#[derive(Debug, Default)]
+struct FieldWrites {
+    /// Names of fields some code may set after the object was made, on an
+    /// object of any class: written as `object->name = value`. Writes of
+    /// null don't count: they can't make a cycle.
+    loose: HashSet<String>,
+    /// The same for `this->name = value` in a method of a class, which sets
+    /// the field of an object of that class or a subclass. A constructor
+    /// that doesn't let `this` out (see constructor_keeps_this) sets fields
+    /// while its object is being made, so its writes don't count.
+    loose_in_class: HashSet<(u32, String)>,
+    /// Some code calls `->__construct(...)`, which runs a constructor again
+    /// on an object that already exists.
+    reconstructs: bool,
+}
+
+impl FieldWrites {
+    /// Records the field writes in `statements`: code in a method of class
+    /// `this_class` (None outside one, or in a generic class, whose copies
+    /// are other classes), and `constructing` when they're a constructor's
+    /// body that keeps `this` in (closures inside it aren't: they can run
+    /// later).
+    fn record(&mut self, statements: &[Statement], this_class: Option<u32>, constructing: bool) {
+        for statement in statements {
+            if let StatementKind::AssignMember(object, name, value) = &statement.kind {
+                let on_this = matches!(object, Expr::Variable(variable) if variable == "this");
+                match this_class {
+                    _ if matches!(value, Expr::Null) || (constructing && on_this) => {}
+                    Some(class_id) if on_this => {
+                        self.loose_in_class.insert((class_id, name.clone()));
+                    }
+                    _ => {
+                        self.loose.insert(name.clone());
+                    }
+                }
+            }
+            let (expressions, lists) = statement_parts(statement);
+            for expression in expressions {
+                self.record_expression(expression, this_class);
+            }
+            for list in lists {
+                self.record(list, this_class, constructing);
+            }
+        }
+    }
+
+    fn record_expression(&mut self, expression: &Expr, this_class: Option<u32>) {
+        match expression {
+            Expr::Closure(closure) => self.record(&closure.body, this_class, false),
+            Expr::MethodCall(_, name, _) if name == "__construct" => self.reconstructs = true,
+            _ => {}
+        }
+        for part in expression_parts(expression) {
+            self.record_expression(part, this_class);
+        }
+    }
+}
+
+/// Whether a constructor's body keeps `this` to itself: it's only read
+/// from (`this->field`) and written to (`this->field = value`), never
+/// passed on, stored, captured by a closure, or given to a method, which
+/// could store it. Then nothing the constructor stores in a field can lead
+/// back to the new object, which only objects made before it can reach.
+/// `parent::__construct(...)` runs the parent's constructor on it: `parents`
+/// gets that call's class.
+fn constructor_keeps_this(statements: &[Statement], parents: &mut Vec<u32>) -> bool {
+    statements.iter().all(|statement| {
+        let (expressions, lists) = statement_parts(statement);
+        let expressions = match &statement.kind {
+            // The write's target is `this` itself.
+            StatementKind::AssignMember(Expr::Variable(name), _, value) if name == "this" => vec![value],
+            _ => expressions,
+        };
+        expressions.into_iter().all(|expression| expression_keeps_this(expression, parents))
+            && lists.into_iter().all(|list| constructor_keeps_this(list, parents))
+    })
+}
+
+fn expression_keeps_this(expression: &Expr, parents: &mut Vec<u32>) -> bool {
+    match expression {
+        Expr::Variable(name) => return name != "this",
+        Expr::Member(object, _) if matches!(&**object, Expr::Variable(name) if name == "this") => return true,
+        Expr::Closure(closure) => return !closure_free_names(closure).contains("this"),
+        Expr::StaticCall(StaticTarget::Parent { parent, .. }, name, _) if name == "__construct" => parents.push(*parent),
+        // self::method() and parent::method() are calls on `this`.
+        Expr::StaticCall(target, ..) if !matches!(target, StaticTarget::Class { forwards: false, .. }) => return false,
+        _ => {}
+    }
+    expression_parts(expression).into_iter().all(|part| expression_keeps_this(part, parents))
 }
 
 fn statement_names(statement: &Statement, used: &mut std::collections::BTreeSet<String>, declared: &mut std::collections::BTreeSet<String>) {
@@ -19483,6 +19751,53 @@ mod tests {
     }
 
     #[test]
+    fn classes_whose_fields_are_set_only_while_made_skip_cycle_tracking() {
+        // The field marks of the named classes: '2' for a field the cycle
+        // collector follows, '1' for another reference.
+        let marks = |source: &str, names: &[&str]| {
+            let ir = compile_source(source).unwrap_or_else(|error| panic!("{error}\n{source}"));
+            let constant = |prefix: &str, id: &str| {
+                let start = ir.find(&format!("@.class.{prefix}{id} = ")).unwrap();
+                ir[start..].split("c\"").nth(1).unwrap().split('\\').next().unwrap().to_string()
+            };
+            names
+                .iter()
+                .map(|name| {
+                    let at = ir.find(&format!("c\"{name}\\00\"")).unwrap();
+                    let line_start = ir[..at].rfind("@.class.name").unwrap() + "@.class.name".len();
+                    let id: String = ir[line_start..].chars().take_while(char::is_ascii_digit).collect();
+                    constant("fields", &id)
+                })
+                .collect::<Vec<_>>()
+        };
+        let tree = "class T { public T left; public T right; function __construct(T left, T right) { this->left = left; this->right = right; } }";
+        assert_eq!(marks(&format!("{tree} T t = new T(new T(null, null), null);"), &["T"]), ["11"]);
+        // Promoted parameters, and writes of null later, are fine too.
+        assert_eq!(marks("class L { function __construct(public L next) {} } L l = new L(new L(null)); l->next = null;", &["L"]), ["1"]);
+        // Set later, by a method, through a constructor that lets `this` out,
+        // or with ->__construct again: followed, as before.
+        assert_eq!(marks(&format!("{tree} T t = new T(null, null); t->left = t;"), &["T"]), ["22"]);
+        assert_eq!(marks(&format!("{tree} T t = new T(null, null); t->left = new T(null, null);"), &["T"]), ["22"]);
+        assert_eq!(marks("class S { public S self; function set(): void { this->self = this; } } S s = new S();", &["S"]), ["2"]);
+        assert_eq!(marks("class S { public S other; function __construct(S[] all, S o) { all[] = this; this->other = o; } } S s = new S([], null);", &["S"]), ["2"]);
+        assert_eq!(marks("class S { public S other; function __construct(S o) { this->other = o; this->hello(); } function hello(): void {} } S s = new S(null);", &["S"]), ["2"]);
+        assert_eq!(marks("class S { public S other; public function(): void f; function __construct(S o) { this->other = o; this->f = function(): void { println(this->other == null); }; } } S s = new S(null);", &["S"]), ["22"]);
+        assert_eq!(marks(&format!("{tree} T t = new T(null, null); t->__construct(t, t);"), &["T"]), ["22"]);
+        // Frozen, but able to reach itself through an array or a class
+        // whose field changes: followed.
+        assert_eq!(marks("class B { public B[] kids; function __construct(B[] kids) { this->kids = kids; } } B b = new B([]);", &["B"]), ["2"]);
+        assert_eq!(
+            marks("class O { public P pet; function __construct(P pet) { this->pet = pet; } } class P { public O owner; } P p = new P(); O o = new O(p); p->owner = o;", &["O", "P"]),
+            ["2", "2"]
+        );
+        // A write of `this->name` in one class doesn't unfreeze another's.
+        assert_eq!(
+            marks(&format!("{tree} class U {{ public U left; function set(U u): void {{ this->left = u; }} }} T t = new T(null, null); U u = new U();"), &["T", "U"]),
+            ["11", "2"]
+        );
+    }
+
+    #[test]
     fn locals_borrow_what_nothing_can_take_away() {
         // How many retains `f`'s body has.
         let retains = |body: &str| {
@@ -19553,7 +19868,7 @@ mod tests {
 
     #[test]
     fn arrays_and_maps_record_whether_they_can_be_in_cycles() {
-        let ir = compile_source("class Node { public Node next; } int[] a = [1]; string[] b = [\"x\"]; Node[] c = [new Node()]; Node[][] d = [[new Node()]]; map[string, Node] e = {}; map[string, string[]] f = {};").unwrap();
+        let ir = compile_source("class Node { public Node next; } int[] a = [1]; string[] b = [\"x\"]; Node[] c = [new Node()]; Node[][] d = [[new Node()]]; map[string, Node] e = {}; map[string, string[]] f = {}; c[0]->next = c[0];").unwrap();
         assert!(ir.contains("@qiq_array_new(i64 1, i64 8, i32 0)"), "{ir}");
         assert!(ir.contains("@qiq_array_new(i64 1, i64 8, i32 1)"), "{ir}");
         assert_eq!(ir.matches("@qiq_array_new(i64 1, i64 8, i32 5)").count(), 3, "{ir}");
@@ -20143,8 +20458,9 @@ mod tests {
         }
         // A class nothing extends whose fields can't reach an object isn't
         // tracked for cycles, nor is one holding such objects; one that can
-        // reach itself, or that is extended, is.
-        let ir = compile_source("class Leaf { public string s; public int[] n; } class Holder { public Leaf leaf; public Leaf[] leaves; } class Node { public Node next; } class Base { public string s; } class Sub extends Base {} Holder h = new Holder(); Node n = new Node(); Base b = new Sub();").unwrap();
+        // reach itself through a field set after it was made, or that is
+        // extended, is.
+        let ir = compile_source("class Leaf { public string s; public int[] n; } class Holder { public Leaf leaf; public Leaf[] leaves; } class Node { public Node next; } class Base { public string s; } class Sub extends Base {} Holder h = new Holder(); Node n = new Node(); n->next = n; Base b = new Sub();").unwrap();
         // The field mask of a class: '2' for a field that can be part of a
         // cycle, '1' for another reference, '0' for the rest.
         let mask = |name: &str| -> String {
