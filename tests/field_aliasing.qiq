@@ -1,0 +1,132 @@
+// Fields tell LLVM which memory they are: a store to one field can't change
+// another, so it may keep a field in a register across a store to a
+// different one. These are the cases where two accesses do reach the same
+// memory, which must still see each other: the same object through two
+// variables, a field through a parent's and a subclass's type, memory
+// reused by another object or an array, and generic classes.
+
+class Body {
+    public double x = 0.0;
+    public double vx = 0.0;
+    public double mass = 1.0;
+}
+
+class Named extends Body {
+    public string name = "";
+    public int hits = 0;
+}
+
+class Renamed extends Named {
+    // A property of the same name in a subclass is a field of its own.
+    public int hits = 100;
+
+    function parentHits(): int {
+        return this->hitsOf();
+    }
+
+    function hitsOf(): int {
+        return this->hits;
+    }
+}
+
+class Box<T> {
+    function __construct(public T value, public int count) {}
+}
+
+// The same object as b and c: each store is seen by the next read, whichever
+// variable it goes through.
+function sameObject(Body b, Body c, int rounds): double {
+    double total = 0.0;
+    int i = 0;
+    while (i < rounds) {
+        b->vx = b->vx + c->mass;
+        c->mass = c->mass + 0.5;
+        b->x = b->x + b->vx;
+        total += c->vx + b->mass + c->x;
+        i++;
+    }
+    return total;
+}
+
+Body one = new Body();
+Body two = new Body();
+println(sameObject(one, one, 5), sameObject(one, two, 5), one->x, one->vx, one->mass, two->mass);
+
+// Through a parent's type and a subclass's.
+function throughParent(Body body, double value): void {
+    body->x = value;
+    body->mass = value * 2.0;
+}
+
+Named named = new Named();
+Body asBody = named;
+throughParent(named, 3.0);
+named->x = named->x + 1.0;
+asBody->vx = named->x * 10.0;
+named->hits = named->hits + 1;
+println(named->x, asBody->x, named->vx, asBody->mass, named->hits);
+
+// A redeclared property: Renamed's hits and Named's are two fields.
+Renamed renamed = new Renamed();
+Named asNamed = renamed;
+asNamed->hits = 7;
+renamed->hits = renamed->hits + 1;
+println(asNamed->hits, renamed->hits, renamed->hitsOf(), renamed->parentHits());
+
+// Memory freed and used again, by objects of other classes and by arrays,
+// in one loop: each new object starts with its own values.
+int check = 0;
+int round = 0;
+while (round < 2000) {
+    Body body = new Body();
+    body->x = to_double(round);
+    body->vx = 2.0;
+    Named other = new Named();
+    other->hits = round;
+    other->name = "n" + to_string(round % 10);
+    int[] numbers = [round, round + 1, round + 2];
+    body = new Body();
+    numbers[1] = numbers[0] + to_int(body->mass);
+    check = (check + to_int(body->x) + to_int(body->vx) + other->hits + numbers[1] + len(other->name)) % 1000000007;
+    round++;
+}
+println(check);
+
+// Generic classes: each copy's fields are its own.
+Box<int> ints = new Box<int>(1, 2);
+Box<string> texts = new Box<string>("a", 3);
+int b = 0;
+while (b < 10) {
+    ints->value = ints->value + ints->count;
+    ints->count = ints->count + 1;
+    texts->value = texts->value + to_string(texts->count);
+    texts->count = texts->count + ints->value;
+    b++;
+}
+println(ints->value, ints->count, texts->value, texts->count);
+
+// Fields next to array elements and lengths in one loop.
+Body[] bodies = [new Body(), new Body(), new Body()];
+double[] weights = [1.0, 2.0, 3.0];
+int step = 0;
+while (step < 100) {
+    int j = 0;
+    while (j < len(bodies)) {
+        Body current = bodies[j];
+        current->vx = current->vx + weights[j];
+        weights[j] = weights[j] + current->mass;
+        current->mass = current->mass + 0.25;
+        bodies[(j + 1) % len(bodies)]->x = current->vx + bodies[j]->x;
+        j++;
+    }
+    if (step == 50) {
+        bodies[] = bodies[0];
+        weights[] = 0.5;
+    }
+    step++;
+}
+double sum = 0.0;
+foreach (bodies as body) {
+    sum += body->x + body->vx + body->mass;
+}
+println(len(bodies), sum, weights[0], weights[3]);

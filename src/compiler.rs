@@ -5206,6 +5206,9 @@ struct Emitter {
     /// Symbols of every function called so far; standard library functions are
     /// emitted only when called.
     called_functions: Vec<String>,
+    /// The alias analysis tag of each field read or written by
+    /// object->property, by (declaring class, slot): see field_tag.
+    field_tags: HashMap<(u32, usize), usize>,
     /// Classes the program creates or calls methods on (with their
     /// ancestors); standard library classes' methods are emitted only when
     /// used. Exception classes are always emitted, since the runtime raises them.
@@ -5427,8 +5430,17 @@ const ARRAY_DATA_OFFSET: usize = 8;
 /// bounds checks it can prove and vectorize the loop. Accesses without a tag
 /// (the runtime's, and the compiler's other ones) may alias anything, so
 /// only accesses that are certainly to a header or an element are tagged.
+///
+/// Fields have tags too (see field_tag): one per field, so a store to one
+/// (`b->vx = ...`) can't change another (`c->mass`), and LLVM can keep the
+/// second in a register across the first, as Rust can with `&mut`. They
+/// share the root, so a field is also different memory from an array's
+/// header and elements.
 const TBAA_ARRAY_HEADER: &str = "!tbaa !9001";
 const TBAA_ARRAY_ELEMENT: &str = "!tbaa !9002";
+/// field_tag's first metadata number: each field takes two (its tag, then
+/// its type), above the ones TBAA_DEFINITIONS uses.
+const FIELD_TAG_BASE: usize = 20000;
 const TBAA_DEFINITIONS: &str = "\nattributes #9990 = { cold }\n!9010 = !{}\n!9000 = !{!\"qiq\"}\n!9003 = !{!\"array header\", !9000, i64 0}\n!9004 = !{!\"array element\", !9000, i64 0}\n!9001 = !{!9003, !9003, i64 0}\n!9002 = !{!9004, !9004, i64 0}\n";
 /// The attribute group of calls that only happen when an exception is
 /// thrown (defined with TBAA_DEFINITIONS): marked cold, LLVM keeps them out
@@ -5502,6 +5514,7 @@ impl Emitter {
             late_parents: Vec::new(),
             quiet_methods: HashSet::new(),
             quiet_functions: HashMap::new(),
+            field_tags: HashMap::new(),
             harmless: HashSet::new(),
             borrow_arguments: false,
             field_writes: None,
@@ -5904,6 +5917,7 @@ impl Emitter {
             ir.push_str("@qiq_json_datetime_format = constant ptr null\n");
         }
         ir.push_str(TBAA_DEFINITIONS);
+        ir.push_str(&self.field_tag_definitions());
         Ok(ir)
     }
 
@@ -6422,13 +6436,14 @@ impl Emitter {
                         "  {address} = getelementptr inbounds i64, ptr {}, i64 {property_index}\n",
                         object.operand
                     ));
+                    let tag = self.field_tag(class_id, property_index);
                     if is_reference(property_type) {
                         let old = self.new_register();
                         body.push_str(&format!(
-                            "  {old} = load ptr, ptr {address}, align 8\n  store i64 {encoded}, ptr {address}, align 8\n  call void @qiq_release(ptr {old})\n"
+                            "  {old} = load ptr, ptr {address}, align 8, {tag}\n  store i64 {encoded}, ptr {address}, align 8, {tag}\n  call void @qiq_release(ptr {old})\n"
                         ));
                     } else {
-                        body.push_str(&format!("  store i64 {encoded}, ptr {address}, align 8\n"));
+                        body.push_str(&format!("  store i64 {encoded}, ptr {address}, align 8, {tag}\n"));
                     }
                 }
                 StatementKind::Print(expressions, lines) => {
@@ -9760,6 +9775,46 @@ impl Emitter {
             return self.find_property(parent_id, name);
         }
         Err(format!("class '{}' has no property '{name}'", class.name))
+    }
+
+    /// The `!tbaa` tag for an access to slot `index` of an object of class
+    /// `class_id` (or a subclass) through object->property. A slot belongs
+    /// to one class, the one that declares its property (a subclass's own
+    /// properties come after its parent's, in slots of their own), so the
+    /// tag is that class's and the slot's, whichever class the access goes
+    /// through: two accesses to the same field always have the same tag, and
+    /// accesses to different fields never do. Accesses with no tag (the
+    /// runtime's, defaults, tuples, enum constants) may alias any of them.
+    fn field_tag(&mut self, class_id: u32, index: usize) -> String {
+        let mut owner = class_id;
+        while let Some(parent) = self.classes[owner as usize].parent_class {
+            match self.class_field_count(parent) {
+                Ok(parent_fields) if index < OBJECT_HEADER_FIELDS + parent_fields => owner = parent,
+                _ => break,
+            }
+        }
+        let next = self.field_tags.len();
+        let number = *self.field_tags.entry((owner, index)).or_insert(next);
+        format!("!tbaa !{}", FIELD_TAG_BASE + 2 * number)
+    }
+
+    /// The metadata for field_tag's tags, at the end of the module: a type
+    /// for each field under the "qiq" root (named by class id and slot, as
+    /// LLVM merges metadata nodes that are written the same), and its tag.
+    fn field_tag_definitions(&self) -> String {
+        let mut tags: Vec<(&(u32, usize), &usize)> = self.field_tags.iter().collect();
+        tags.sort_by_key(|(_, number)| **number);
+        let mut definitions = String::new();
+        for ((owner, index), number) in tags {
+            let tag = FIELD_TAG_BASE + 2 * number;
+            definitions.push_str(&format!(
+                "!{} = !{{!\"field {owner}.{index}\", !9000, i64 0}}\n!{tag} = !{{!{}, !{}, i64 0}}\n",
+                tag + 1,
+                tag + 1,
+                tag + 1
+            ));
+        }
+        definitions
     }
 
     fn class_field_count(&self, class_id: u32) -> Result<usize, String> {
@@ -15558,7 +15613,8 @@ impl Emitter {
                     object.operand
                 ));
                 let encoded = self.new_register();
-                body.push_str(&format!("  {encoded} = load i64, ptr {address}, align 8\n"));
+                let tag = self.field_tag(class_id, property_index);
+                body.push_str(&format!("  {encoded} = load i64, ptr {address}, align 8, {tag}\n"));
                 let value = self.decode_payload(property_type, &encoded, body)?;
                 // Checked not to be null (see narrow): its scalar, read now.
                 if let Expr::Variable(owner) = &**object_expression {
@@ -16088,13 +16144,14 @@ impl Emitter {
                             let encoded = self.encode_payload(&value, body)?;
                             let address = self.new_register();
                             body.push_str(&format!("  {address} = getelementptr inbounds i64, ptr {object}, i64 {property_index}\n"));
+                            let tag = self.field_tag(*class_id, property_index);
                             if is_reference(value.value_type) {
                                 let old = self.new_register();
                                 body.push_str(&format!(
-                                    "  {old} = load ptr, ptr {address}, align 8\n  store i64 {encoded}, ptr {address}, align 8\n  call void @qiq_release(ptr {old})\n"
+                                    "  {old} = load ptr, ptr {address}, align 8, {tag}\n  store i64 {encoded}, ptr {address}, align 8, {tag}\n  call void @qiq_release(ptr {old})\n"
                                 ));
                             } else {
-                                body.push_str(&format!("  store i64 {encoded}, ptr {address}, align 8\n"));
+                                body.push_str(&format!("  store i64 {encoded}, ptr {address}, align 8, {tag}\n"));
                             }
                         }
                     } else {
@@ -20836,6 +20893,53 @@ mod tests {
         assert_eq!(retains("function g(I i, int n): int { print(i->w); return n; }"), 1);
         assert_eq!(retains("function h(I i): void { print(i->w); } function g(I i, int n): int { h(i); return n; }"), 1);
         assert_eq!(retains("function g(I i, int n): int { throw new Exception(\"x\"); }"), 1);
+    }
+
+    #[test]
+    fn fields_have_alias_tags_of_their_own() {
+        let source = "class A { public double x = 0.0; public double y = 0.0; public int n = 0; }
+            class B extends A { public int n = 0; public double z = 0.0; }
+            function f(A a, B b): double { a->x = 1.0; b->x = 2.0; a->y = b->z; a->n = 1; b->n = 2; return a->x + b->y; }
+            double d = f(new A(), new B());";
+        let ir = compile_source(source).unwrap();
+        let start = ir.find("define double @f(").unwrap();
+        let function = &ir[start..start + ir[start..].find("\n}").unwrap()];
+        // The tag of each access to slot `slot` of `object` (%arg0 is a, %arg1 b).
+        let tags = |object: &str, slot: usize| -> Vec<String> {
+            let address = function
+                .lines()
+                .find(|line| line.ends_with(&format!("getelementptr inbounds i64, ptr {object}, i64 {slot}")))
+                .unwrap_or_else(|| panic!("{object} {slot}\n{function}"))
+                .split(" = ")
+                .next()
+                .unwrap()
+                .trim()
+                .to_string();
+            function
+                .lines()
+                .filter(|line| (line.contains(" load ") || line.contains("  store ")) && line.contains(&format!("ptr {address},")))
+                .map(|line| line.rsplit("!tbaa ").next().unwrap().to_string())
+                .collect()
+        };
+        let a_x = tags("%arg0", 0);
+        let b_x = tags("%arg1", 0);
+        let a_y = tags("%arg0", 1);
+        let a_n = tags("%arg0", 2);
+        let b_n = tags("%arg1", 3);
+        let b_z = tags("%arg1", 4);
+        // x is A's field, through A or B: one tag.
+        assert!(!a_x.is_empty() && a_x.iter().chain(&b_x).all(|tag| *tag == a_x[0]), "{function}");
+        // y, z, and both n's (B's own n is a field of its own) differ from it and each other.
+        let mut all = vec![a_x[0].clone(), a_y[0].clone(), a_n[0].clone(), b_n[0].clone(), b_z[0].clone()];
+        all.sort();
+        all.dedup();
+        assert_eq!(all.len(), 5, "{function}");
+        // Each tag is defined, under the root the array tags use.
+        for tag in &all {
+            let number: usize = tag.trim_start_matches('!').parse().unwrap();
+            assert!(ir.contains(&format!("\n{tag} = !{{!{}, !{}, i64 0}}", number + 1, number + 1)), "{tag}");
+            assert!(ir.contains(&format!("\n!{} = !{{!\"field ", number + 1)) && ir.contains("!9000 = !{!\"qiq\"}"), "{tag}");
+        }
     }
 
     #[test]
