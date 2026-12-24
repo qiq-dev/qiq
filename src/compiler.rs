@@ -14205,9 +14205,13 @@ impl Emitter {
         let file = self.module_paths.get(self.current_module).cloned().unwrap_or_default();
         let file = self.string_literal(file.as_bytes());
         let function = self.trace_function_name();
+        // The trace's frame for this place, as getTrace gives it: known
+        // here, so it's a constant rather than text made at each throw.
+        let path = self.module_paths.get(self.current_module).cloned().unwrap_or_default();
+        let frame = self.string_literal(format!("{function} ({path}:{line})").as_bytes());
         let function = self.string_literal(function.as_bytes());
         Some(format!(
-            "  call void @qiq_{symbol}___locate(ptr {exception}, ptr {file}, i64 {line}, ptr {function}, i1 zeroext {thrown}) {COLD}\n"
+            "  call void @qiq_{symbol}___locate(ptr {exception}, ptr {file}, i64 {line}, ptr {function}, ptr {frame}, i1 zeroext {thrown}) {COLD}\n"
         ))
     }
 
@@ -22314,7 +22318,9 @@ mod tests {
         let main = main_ir(&ir);
         // An exception is placed at the call (line 1 of the source string) on its way to the handler.
         assert!(main.contains("%v0 = call i64 @f()\n  %pending0 = load ptr, ptr @qiq_pending_exception, align 8\n  %thrown0 = icmp ne ptr %pending0, null\n  br i1 %thrown0, label %locate0, label %ok0\nlocate0:\n  store ptr null, ptr @qiq_pending_exception, align 8\n  call void @qiq_stdlib.exceptions.Exception___locate(ptr %pending0, ptr getelementptr"), "{main}");
-        assert!(main.contains(", i64 1, ptr getelementptr inbounds ({ i64, i32, i32, [5 x i8] }, ptr @.str1, i32 0, i32 3), i1 zeroext false) #9990\n  store ptr %pending0, ptr @qiq_pending_exception, align 8\n  br label %unwind\nok0:\n"), "{main}");
+        // The caller's name ("main"), then the trace's frame, a constant.
+        assert!(main.contains(", i64 1, ptr getelementptr inbounds ({ i64, i32, i32, [5 x i8] }, ptr @.str2, i32 0, i32 3), ptr getelementptr inbounds ({ i64, i32, i32, [10 x i8] }, ptr @.str1, i32 0, i32 3), i1 zeroext false) #9990\n  store ptr %pending0, ptr @qiq_pending_exception, align 8\n  br label %unwind\nok0:\n"), "{main}");
+        assert!(ir.contains("[10 x i8] c\"main (:1)\\00\""), "{ir}");
         // Placing it, and making and throwing an exception, are marked cold.
         assert!(ir.contains("attributes #9990 = { cold }"), "{ir}");
         let thrown = compile_source("function f(int n): int { if (n < 0) { throw new InvalidArgumentException(\"negative\"); } return n; } print(f(1));").unwrap();

@@ -28,9 +28,6 @@
 // The runtime raises some of these itself (see QiqExceptionKind in
 // stdlib/runtime/qiq_runtime.h).
 
-// "caller (file:line)", a stack trace's frame (core.c).
-extern function __trace_frame(string caller, string file, int line): string;
-
 class Exception {
     protected string message;
     protected int code;
@@ -77,10 +74,11 @@ class Exception {
 
     // Called by compiled code wherever the exception is thrown or passes
     // through the program's own code: the first place is where it was
-    // thrown, and each adds a frame to the trace. `thrown` is set for a
-    // throw statement, which doesn't add a frame when it rethrows in the
-    // function that last saw the exception.
-    function __locate(string file, int line, string caller, bool thrown): void {
+    // thrown, and each adds a frame to the trace: `frame`, which is
+    // "caller (file:line)". `thrown` is set for a throw statement, which
+    // doesn't add a frame when it rethrows in the function that last saw
+    // the exception.
+    function __locate(string file, int line, string caller, string frame, bool thrown): void {
         if (this->line == 0) {
             this->file = file;
             this->line = line;
@@ -92,7 +90,7 @@ class Exception {
                 }
             }
         }
-        array_push(this->trace, __trace_frame(caller, file, line));
+        array_push(this->trace, frame);
         this->lastCaller = caller;
     }
 }

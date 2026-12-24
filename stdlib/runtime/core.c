@@ -148,18 +148,6 @@ _Noreturn void qiq_throwf(QiqExceptionKind kind, const char *format, ...) {
     longjmp(*guard, 1);
 }
 
-// "caller (file:line)": a frame of an exception's stack trace, made by
-// Exception::__locate as the exception passes through the program's code.
-char *qiq_stdlib___trace_frame(const char *caller, const char *file, int64_t line) {
-    int length = snprintf(NULL, 0, "%s (%s:%lld)", caller, file, (long long)line);
-    char *text = malloc((size_t)length + 1);
-    if (text == NULL) qiq_fatal("out of memory");
-    snprintf(text, (size_t)length + 1, "%s (%s:%lld)", caller, file, (long long)line);
-    char *frame = qiq_string_from(text, (size_t)length);
-    free(text);
-    return frame;
-}
-
 // The most frames an uncaught exception's trace prints: the innermost ones,
 // and then how many more there were (as from deep recursion).
 #define QIQ_TRACE_PRINTED 40
