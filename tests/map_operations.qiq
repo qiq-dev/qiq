@@ -1,7 +1,7 @@
 // Map operations on the same key one after another, which the runtime
-// handles by remembering its last search (for int and bool keys):
-// each must still see what the one before it did. A random run checks a map
-// against arrays doing the same thing.
+// handles by remembering its last search: each must still see what the one
+// before it did. A random run checks a map against arrays doing the same
+// thing.
 
 map[int, int] m = {};
 
@@ -86,6 +86,52 @@ words["a" + "b"] = 1;
 string ab = "a" + "b";
 words[ab] = (words[ab] ?? 0) + 1;
 println(words["ab"], len(words));
+
+// String keys: the map holds the last key it searched for, which must not
+// keep it from being freed once the map is. Everything here is freed when
+// the function returns.
+function strings(): void {
+    map[string, int] seen = {};
+    int i = 0;
+    while (i < 2000) {
+        // A new string each time, with the text of an earlier one half the time.
+        string key = "k" + to_string(i % 1000);
+        seen[key] = (seen[key] ?? 0) + 1;
+        if (i % 3 == 0) {
+            unset(seen[key]);
+        }
+        if (map_key_exists(key, seen) && seen[key] > 2) {
+            println("WRONG for", key);
+        }
+        i++;
+    }
+    println("strings", len(seen), seen["k1"] ?? -1, seen["k2"] ?? -1, seen["k3"] ?? -1);
+
+    // A key searched for, then replaced by another string with the same text.
+    string first = "a" + "b";
+    println(seen[first] ?? -1);
+    seen[first] = 1;
+    string second = "a" + "b";
+    seen[second] = seen[second] + 1;
+    println(seen["ab"], len(seen));
+
+    // A null key throws, and doesn't upset the next search.
+    string missing = null;
+    try {
+        seen[missing] = 1;
+    } catch (RuntimeException e) {
+        println("caught:", e->getMessage());
+    }
+    println(seen["ab"]);
+
+    // Character keys are strings too.
+    map[char, int] letters = {};
+    foreach ("banana" as letter) {
+        letters[letter] = (letters[letter] ?? 0) + 1;
+    }
+    println(letters['a'], letters['n'], letters['b'], len(letters));
+}
+strings();
 
 // A random run, checked against arrays.
 int seed = 11;

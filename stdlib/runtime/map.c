@@ -34,11 +34,13 @@ typedef struct {
     // Changes when keys are added or removed or the entries are rebuilt:
     // whenever a search's result could change.
     uint64_t shape;
-    // The last int, double or bool key searched for, and what the search
-    // found (see qiq_lookup), good while `shape` is `recent_shape`. Code
-    // often searches for the same key twice in a row: `m[k] = (m[k] ?? 0)
-    // + 1`, `m[k] += 1`, or map_key_exists(k, m) then m[k]. String keys
-    // aren't remembered: another string could take a freed one's address.
+    // The last key searched for, and what the search found (see
+    // qiq_lookup), good while `shape` is `recent_shape`. Code often searches
+    // for the same key twice in a row: `m[k] = (m[k] ?? 0) + 1`, `m[k] += 1`,
+    // or map_key_exists(k, m) then m[k]. A string key is held (a reference
+    // the map keeps until it remembers another key, or is freed), so no
+    // other string can take its address meanwhile, and the same address
+    // means the same key.
     uint64_t recent_key;
     uint64_t recent_hash;
     size_t recent_slot;
@@ -95,8 +97,13 @@ static uint64_t qiq_hash_string(const char *text) {
     return hash;
 }
 
-static uint64_t qiq_hash_key(const QiqMap *map, uint64_t key) {
-    switch (map->key_type) {
+// The helpers below take the key type (QiqMap's key_type) as an argument: the
+// fast paths call them with a constant 0 for int keys, which then compile to
+// code for ints alone.
+#define QIQ_ALWAYS_INLINE static inline __attribute__((always_inline))
+
+QIQ_ALWAYS_INLINE uint64_t qiq_hash_typed(uint32_t type, uint64_t key) {
+    switch (type) {
         case 1: {
             union { uint64_t bits; double number; } value = { .bits = key };
             if (isnan(value.number)) qiq_throw(QIQ_INVALID_ARGUMENT_EXCEPTION, "NaN cannot be used as a map key");
@@ -111,8 +118,12 @@ static uint64_t qiq_hash_key(const QiqMap *map, uint64_t key) {
     }
 }
 
-static int qiq_keys_equal(const QiqMap *map, uint64_t left, uint64_t right) {
-    switch (map->key_type) {
+static uint64_t qiq_hash_key(const QiqMap *map, uint64_t key) {
+    return qiq_hash_typed(map->key_type, key);
+}
+
+QIQ_ALWAYS_INLINE int qiq_keys_equal(uint32_t type, uint64_t left, uint64_t right) {
+    switch (type) {
         case 1: {
             union { uint64_t bits; double number; } a = { .bits = left };
             union { uint64_t bits; double number; } b = { .bits = right };
@@ -140,7 +151,7 @@ static QiqMap *qiq_require_map(void *handle, const char *message) {
 
 // Searches the index for `key`: the slot of its live entry (*found true),
 // or the empty slot the search ended at (*found false), where it's added.
-static size_t qiq_probe(const QiqMap *map, uint64_t key, uint64_t hash, bool *found) {
+QIQ_ALWAYS_INLINE size_t qiq_probe_typed(const QiqMap *map, uint32_t type, uint64_t key, uint64_t hash, bool *found) {
     size_t mask = map->index_capacity - 1;
     for (size_t slot = (size_t)hash & mask;; slot = (slot + 1) & mask) {
         uint64_t tagged = map->index[slot];
@@ -150,11 +161,15 @@ static size_t qiq_probe(const QiqMap *map, uint64_t key, uint64_t hash, bool *fo
         }
         if ((tagged & ~(uint64_t)UINT32_MAX) != QIQ_TAG(hash)) continue;
         const QiqEntry *entry = &map->entries[QIQ_POSITION(tagged)];
-        if (entry->live && entry->hash == hash && qiq_keys_equal(map, entry->key, key)) {
+        if (entry->live && entry->hash == hash && qiq_keys_equal(type, entry->key, key)) {
             *found = true;
             return slot;
         }
     }
+}
+
+static size_t qiq_probe(const QiqMap *map, uint64_t key, uint64_t hash, bool *found) {
+    return qiq_probe_typed(map, map->key_type, key, hash, found);
 }
 
 // The live entry for `key`, or NULL.
@@ -164,28 +179,58 @@ static QiqEntry *qiq_find(QiqMap *map, uint64_t key, uint64_t hash) {
     return found ? &map->entries[QIQ_POSITION(map->index[slot])] : NULL;
 }
 
-// Whether the map's keys are ints or bools: hashing them can't throw, and
-// equal keys have equal bits, so the fast paths below handle them inline.
-static inline bool qiq_plain_keys(const QiqMap *map) {
-    return map->key_type == 0 || map->key_type == 2;
+// Whether the fast paths below can take `key`: hashing it can't throw, as it
+// does for a null string or a NaN double.
+QIQ_ALWAYS_INLINE bool qiq_fast_key(uint32_t type, uint64_t key) {
+    switch (type) {
+        case 1: {
+            union { uint64_t bits; double number; } value = { .bits = key };
+            return !isnan(value.number);
+        }
+        case 3:
+        case 4:
+            return key != 0;
+        default:
+            return true;
+    }
 }
 
-// qiq_probe for an int or bool key, reusing the last search when it was for
-// the same key and nothing has changed since; *hash gets the key's hash.
-static inline size_t qiq_lookup(QiqMap *map, uint64_t key, uint64_t *hash, bool *found) {
+// qiq_probe, reusing the last search when it was for the same key and
+// nothing has changed since; *hash gets the key's hash. The key must pass
+// qiq_fast_key.
+QIQ_ALWAYS_INLINE size_t qiq_lookup(QiqMap *map, uint32_t type, uint64_t key, uint64_t *hash, bool *found) {
     if (map->recent_shape == map->shape && map->recent_key == key) {
         *hash = map->recent_hash;
         *found = map->recent_found;
         return map->recent_slot;
     }
-    *hash = qiq_mix(key);
-    size_t slot = qiq_probe(map, key, *hash, found);
+    *hash = qiq_hash_typed(type, key);
+    size_t slot = qiq_probe_typed(map, type, key, *hash, found);
+    if (type == 3 || type == 4) {
+        // Hold the new key before letting go of the old, which may be it.
+        qiq_retain((void *)(uintptr_t)key);
+        qiq_release((void *)(uintptr_t)map->recent_key);
+    }
     map->recent_key = key;
     map->recent_hash = *hash;
     map->recent_slot = slot;
     map->recent_found = *found;
     map->recent_shape = map->shape;
     return slot;
+}
+
+// qiq_lookup for the fast paths, with int keys (the most common) handled by
+// code of their own: false, doing nothing, for a key they can't take (see
+// qiq_fast_key). *slot, *hash and *found are as qiq_lookup gives them.
+QIQ_ALWAYS_INLINE bool qiq_search(QiqMap *map, uint64_t key, size_t *slot, uint64_t *hash, bool *found) {
+    uint32_t type = map->key_type;
+    if (type == 0) {
+        *slot = qiq_lookup(map, 0, key, hash, found);
+        return true;
+    }
+    if (!qiq_fast_key(type, key)) return false;
+    *slot = qiq_lookup(map, type, key, hash, found);
+    return true;
 }
 
 // Adds a new key at `slot`, the empty index slot its search ended at; the
@@ -277,17 +322,20 @@ QIQ_GUARDED_VOID(qiq_map_set_slow, (void *handle, uint64_t key, uint64_t value),
 }
 
 // The operations below are inlined into compiled code (the runtime is
-// linked in before optimizing, as with qiq_retain) for int and bool keys,
-// whose common cases can't throw; anything else calls the guarded slow path.
+// linked in before optimizing, as with qiq_retain): their common cases can't
+// throw. A null string or NaN double key, a null map, a missing key read
+// with map[key], and growing the entries call the guarded slow paths.
 
 __attribute__((always_inline)) void qiq_map_set(void *handle, uint64_t key, uint64_t value) {
     QiqMap *map = (QiqMap *)handle;
-    if (__builtin_expect(map != NULL && qiq_plain_keys(map) && map->used < map->capacity, 1)) {
-        uint64_t hash;
-        bool found;
-        size_t slot = qiq_lookup(map, key, &hash, &found);
+    uint64_t hash;
+    bool found;
+    size_t slot;
+    if (__builtin_expect(map != NULL && map->used < map->capacity, 1) && qiq_search(map, key, &slot, &hash, &found)) {
         if (found) {
+            // An existing key: keep the stored key, replace the value.
             QiqEntry *entry = &map->entries[QIQ_POSITION(map->index[slot])];
+            if (map->key_type == 3 || map->key_type == 4) qiq_release((void *)(uintptr_t)key);
             uint64_t old = entry->value;
             entry->value = value;
             if (QIQ_HEADER(map)->flags & QIQ_VALUES_ARE_REFERENCES) qiq_release((void *)(uintptr_t)old);
@@ -309,10 +357,10 @@ QIQ_GUARDED(uint64_t, qiq_map_get_slow, 0, (void *handle, uint64_t key), (handle
 
 __attribute__((always_inline)) uint64_t qiq_map_get(void *handle, uint64_t key) {
     QiqMap *map = (QiqMap *)handle;
-    if (__builtin_expect(map != NULL && qiq_plain_keys(map), 1)) {
-        uint64_t hash;
-        bool found;
-        size_t slot = qiq_lookup(map, key, &hash, &found);
+    uint64_t hash;
+    bool found;
+    size_t slot;
+    if (__builtin_expect(map != NULL, 1) && qiq_search(map, key, &slot, &hash, &found)) {
         if (__builtin_expect(found, 1)) return map->entries[QIQ_POSITION(map->index[slot])].value;
     }
     return qiq_map_get_slow(handle, key);
@@ -330,10 +378,10 @@ QIQ_GUARDED(bool, qiq_map_find_slow, false, (void *handle, uint64_t key, uint64_
 
 __attribute__((always_inline)) bool qiq_map_find(void *handle, uint64_t key, uint64_t *value) {
     QiqMap *map = (QiqMap *)handle;
-    if (__builtin_expect(map != NULL && qiq_plain_keys(map), 1)) {
-        uint64_t hash;
-        bool found;
-        size_t slot = qiq_lookup(map, key, &hash, &found);
+    uint64_t hash;
+    bool found;
+    size_t slot;
+    if (__builtin_expect(map != NULL, 1) && qiq_search(map, key, &slot, &hash, &found)) {
         if (found) *value = map->entries[QIQ_POSITION(map->index[slot])].value;
         return found;
     }
@@ -349,10 +397,10 @@ QIQ_GUARDED(bool, qiq_map_has_slow, false, (void *handle, uint64_t key), (handle
 
 __attribute__((always_inline)) bool qiq_map_has(void *handle, uint64_t key) {
     QiqMap *map = (QiqMap *)handle;
-    if (__builtin_expect(map != NULL && qiq_plain_keys(map), 1)) {
-        uint64_t hash;
-        bool found;
-        qiq_lookup(map, key, &hash, &found);
+    uint64_t hash;
+    bool found;
+    size_t slot;
+    if (__builtin_expect(map != NULL, 1) && qiq_search(map, key, &slot, &hash, &found)) {
         return found;
     }
     return qiq_map_has_slow(handle, key);
@@ -379,10 +427,10 @@ QIQ_GUARDED_VOID(qiq_map_remove_slow, (void *handle, uint64_t key), (handle, key
 
 __attribute__((always_inline)) void qiq_map_remove(void *handle, uint64_t key) {
     QiqMap *map = (QiqMap *)handle;
-    if (__builtin_expect(map != NULL && qiq_plain_keys(map), 1)) {
-        uint64_t hash;
-        bool found;
-        size_t slot = qiq_lookup(map, key, &hash, &found);
+    uint64_t hash;
+    bool found;
+    size_t slot;
+    if (__builtin_expect(map != NULL, 1) && qiq_search(map, key, &slot, &hash, &found)) {
         if (found) qiq_remove_entry(map, &map->entries[QIQ_POSITION(map->index[slot])]);
         return;
     }
@@ -689,6 +737,8 @@ QIQ_GUARDED(void *, qiq_map_flip, NULL, (void *handle, uint32_t key_type, int32_
 void qiq_map_drop(void *handle) {
     QiqMap *map = (QiqMap *)handle;
     uint32_t flags = QIQ_HEADER(map)->flags;
+    // The key qiq_lookup holds.
+    if (flags & QIQ_KEYS_ARE_REFERENCES) qiq_release((void *)(uintptr_t)map->recent_key);
     if (flags & (QIQ_KEYS_ARE_REFERENCES | QIQ_VALUES_ARE_REFERENCES)) {
         for (size_t position = 0; position < map->used; position++) {
             if (!map->entries[position].live) continue;
@@ -713,6 +763,7 @@ void qiq_map_visit_values(void *handle, void (*visit)(void *value)) {
 void qiq_map_free_collected(void *handle) {
     QiqMap *map = (QiqMap *)handle;
     uint32_t flags = QIQ_HEADER(map)->flags;
+    if (flags & QIQ_KEYS_ARE_REFERENCES) qiq_release((void *)(uintptr_t)map->recent_key);
     bool values = (flags & QIQ_VALUES_ARE_REFERENCES) && !(flags & QIQ_MAY_CYCLE);
     for (size_t position = 0; position < map->used; position++) {
         if (!map->entries[position].live) continue;
