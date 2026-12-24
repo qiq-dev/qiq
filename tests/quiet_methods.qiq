@@ -1,0 +1,190 @@
+import sqrt from "std/math";
+
+// Calls to methods that can't throw or change anything skip the exception
+// check after the call, and a foreach value they're called on is borrowed.
+// Each case here mixes them with methods that can throw or change things,
+// which must keep both.
+interface Shape {
+    function area(): double;
+}
+class Circle implements Shape {
+    function __construct(private double r) {}
+    function area(): double { return 3.141592653589793 * this->r * this->r; }
+}
+class Square implements Shape {
+    private int calls = 0;
+    function __construct(private double side) {}
+    // Locals, a loop, a branch, a store into its own field, and math.
+    function area(): double {
+        this->calls = this->calls + 1;
+        double total = 0.0;
+        int i = 0;
+        while (i < 2) {
+            if (i == 0 && this->side > 0.0) {
+                total = total + sqrt(this->side * this->side) * this->side;
+            }
+            i++;
+        }
+        return total;
+    }
+    function calls(): int { return this->calls; }
+}
+
+function sum(Shape[] shapes): double {
+    double total = 0.0;
+    foreach (shapes as shape) {
+        total += shape->area();
+    }
+    return total;
+}
+
+// A null among quiet calls still throws.
+function withNull(): void {
+    Shape[] shapes = [new Circle(1.0), new Square(2.0)];
+    Shape missing = null;
+    shapes[] = missing;
+    shapes[] = new Square(3.0);
+    try {
+        println(sum(shapes));
+    } catch (Exception e) {
+        println("error:", e->getMessage());
+    }
+    println(sum([new Circle(1.0), new Square(2.0)]));
+}
+
+// One implementation that can throw: every call through Measure keeps
+// its check.
+interface Measure {
+    function size(): int;
+}
+class Fixed implements Measure {
+    function __construct(private int n) {}
+    function size(): int { return this->n * 2; }
+}
+class Ratio implements Measure {
+    function __construct(private int top, private int bottom) {}
+    function size(): int { return this->top / this->bottom; }
+}
+function sizes(): void {
+    Measure[] measures = [new Fixed(3), new Ratio(10, 2), new Ratio(1, 0), new Fixed(4)];
+    int total = 0;
+    try {
+        foreach (measures as measure) {
+            total += measure->size();
+        }
+    } catch (DivisionByZeroException e) {
+        println("error:", e->getMessage(), total);
+    }
+}
+
+// One implementation that empties the array the loop is reading: the
+// foreach value can't be borrowed.
+class Shelf {
+    public Item[] items = [];
+}
+interface Item {
+    function weight(): int;
+}
+class Brick implements Item {
+    function __construct(private int kilos) {}
+    function weight(): int { return this->kilos; }
+}
+class Thief implements Item {
+    function __construct(private Shelf shelf) {}
+    function weight(): int {
+        this->shelf->items = [];
+        return 0;
+    }
+}
+function shelves(): void {
+    Shelf shelf = new Shelf();
+    shelf->items = [new Brick(5), new Thief(shelf), new Brick(7)];
+    int total = 0;
+    foreach (shelf->items as item) {
+        total += item->weight();
+    }
+    println(total, len(shelf->items));
+}
+
+// A subclass overrides a quiet method with one that throws: calls through
+// the base class keep the check; calls on the class that can't be
+// overridden don't need it.
+class Counter {
+    function __construct(public int n) {}
+    function next(): int { return this->n + 1; }
+}
+class Strict extends Counter {
+    function next(): int {
+        if (this->n > 2) {
+            throw new Exception("too many");
+        }
+        return this->n + 1;
+    }
+}
+function counters(): void {
+    Counter[] counters = [new Counter(1), new Strict(2), new Strict(5)];
+    foreach (counters as counter) {
+        try {
+            println(counter->next());
+        } catch (Exception e) {
+            println("error:", e->getMessage());
+        }
+    }
+}
+
+// An abstract class with a quiet method and subclasses that keep it, and
+// a method that calls another method (which isn't quiet: only these leaf
+// methods are).
+abstract class Animal {
+    abstract function legs(): int;
+    function doubled(): int { return this->legs() * 2; }
+}
+class Bird extends Animal {
+    function legs(): int { return 2; }
+}
+class Dog extends Animal {
+    function legs(): int { return 4; }
+}
+function animals(): void {
+    Animal[] animals = [new Bird(), new Dog(), new Bird()];
+    int legs = 0;
+    int doubled = 0;
+    foreach (animals as animal) {
+        legs += animal->legs();
+        doubled += animal->doubled();
+    }
+    println(legs, doubled);
+}
+
+// A generic class implementing the interface, whose copies are made as
+// they're used: calls through the interface keep their check.
+interface Weighed {
+    function grams(): double;
+}
+class Stone implements Weighed {
+    function grams(): double { return 3.0; }
+}
+class Crate<T> implements Weighed {
+    function __construct(public T content) {}
+    function grams(): double { throw new Exception("crate unweighed"); }
+}
+function crates(): void {
+    Weighed[] all = [new Stone(), new Crate<int>(1), new Stone()];
+    double total = 0.0;
+    try {
+        foreach (all as one) {
+            total += one->grams();
+        }
+    } catch (Exception e) {
+        println("error:", e->getMessage(), total);
+    }
+}
+
+withNull();
+crates();
+sizes();
+shelves();
+counters();
+animals();
+Square square = new Square(1.5);
+println(square->area(), square->area(), square->calls());

@@ -5250,6 +5250,9 @@ struct Emitter {
     /// table, which is built at the end, when every class is known.
     late_parents: Vec<u32>,
     late_parent_generics: Vec<u32>,
+    /// The methods that are quiet (see quiet_method), by the class that
+    /// declares them and their name; found before any call is emitted.
+    quiet_methods: HashSet<(u32, String)>,
     /// Where the program writes fields, once emit_program has looked (see
     /// fields_frozen); until then, no class's fields count as frozen.
     field_writes: Option<FieldWrites>,
@@ -5454,6 +5457,7 @@ impl Emitter {
             pending_generic_methods: Vec::new(),
             emitted_classes: Vec::new(),
             late_parents: Vec::new(),
+            quiet_methods: HashSet::new(),
             field_writes: None,
             late_parent_generics: Vec::new(),
             generic_expectation: None,
@@ -5545,6 +5549,18 @@ impl Emitter {
             }
         }
         self.field_writes = Some(self.find_field_writes(program));
+        // Before any call is emitted, too: which methods are quiet.
+        let quiet: Vec<(u32, String)> = (0..self.classes.len() as u32)
+            .flat_map(|class_id| {
+                let this = &self;
+                this.classes[class_id as usize]
+                    .methods
+                    .iter()
+                    .filter(move |method| this.quiet_method(class_id, method))
+                    .map(move |method| (class_id, method.name.clone()))
+            })
+            .collect();
+        self.quiet_methods.extend(quiet);
         self.check_generic_code(program)?;
         let is_stdlib = |function: &Function| program.modules[function.module as usize].is_stdlib;
         let mut functions_ir = String::new();
@@ -7837,14 +7853,14 @@ impl Emitter {
     /// Whether `expression` only computes: like runs_no_code, and the math
     /// functions from std/math that take and return numbers (sqrt, floor,
     /// sin, abs, ...), which can't reach the program's values.
-    fn releases_nothing(&self, expression: &Expr) -> bool {
+    fn releases_nothing(&self, expression: &Expr, types: &HashMap<String, ValueType>) -> bool {
         const PURE_MATH: [&str; 22] = [
             "qiq_stdlib_floor", "qiq_stdlib_ceil", "qiq_stdlib_round", "qiq_stdlib_sqrt", "qiq_stdlib_exp", "qiq_stdlib_log",
             "qiq_stdlib_log10", "qiq_stdlib_log2", "qiq_stdlib_hypot", "qiq_stdlib_sin", "qiq_stdlib_cos", "qiq_stdlib_tan",
             "qiq_stdlib_asin", "qiq_stdlib_acos", "qiq_stdlib_atan", "qiq_stdlib_atan2", "qiq_stdlib_deg2rad", "qiq_stdlib_rad2deg",
             "qiq_stdlib_pi", "qiq_stdlib_is_nan", "qiq_stdlib_is_finite", "qiq_stdlib_is_infinite",
         ];
-        let pure = |expressions: &[&Expr]| expressions.iter().all(|expression| self.releases_nothing(expression));
+        let pure = |expressions: &[&Expr]| expressions.iter().all(|expression| self.releases_nothing(expression, types));
         match expression {
             Expr::Call(name, arguments) => {
                 let symbol = self.module_functions[self.current_module].get(name).map(String::as_str);
@@ -7853,10 +7869,10 @@ impl Emitter {
                         || matches!(symbol, "qiq.stdlib.math.abs" | "qiq.stdlib.math.min" | "qiq.stdlib.math.max" | "qiq.stdlib.math.clamp")
                 });
                 let conversion = matches!(name.as_str(), "to_int" | "to_double" | "to_byte" | "len");
-                (math || conversion) && arguments.iter().all(|argument| self.releases_nothing(argument))
+                (math || conversion) && arguments.iter().all(|argument| self.releases_nothing(argument, types))
             }
             Expr::Negate(operand) | Expr::BitNot(operand) | Expr::Not(operand) | Expr::ClassOf(operand) | Expr::Member(operand, _) => {
-                self.releases_nothing(operand)
+                self.releases_nothing(operand, types)
             }
             Expr::Binary(_, left, right)
             | Expr::Compare(_, left, right)
@@ -7864,6 +7880,13 @@ impl Emitter {
             | Expr::Coalesce(left, right)
             | Expr::Index(left, right) => pure(&[left, right]),
             Expr::Ternary(condition, yes, no) => pure(&[condition, yes, no]),
+            // A quiet method (see quiet_method) runs none of the program's
+            // other code, and lets go of nothing.
+            Expr::MethodCall(object, name, arguments) => {
+                self.releases_nothing(object, types)
+                    && arguments.iter().all(|argument| self.releases_nothing(argument, types))
+                    && matches!(self.static_type(object, types), Some(ValueType::Class(class_id)) if self.call_is_quiet(class_id, name))
+            }
             other => runs_no_code(other),
         }
     }
@@ -7913,48 +7936,48 @@ impl Emitter {
         statements.iter().all(|statement| match &statement.kind {
             StatementKind::Declare(declared_type, name, value) => {
                 types.insert(name.clone(), *declared_type);
-                self.releases_nothing(value)
+                self.releases_nothing(value, types)
             }
             StatementKind::DeclareArray(declared_type, name, initializer) => {
                 types.insert(name.clone(), *declared_type);
                 match initializer {
                     ArrayInitializer::Uninitialized => true,
-                    ArrayInitializer::Existing(value) => self.releases_nothing(value),
+                    ArrayInitializer::Existing(value) => self.releases_nothing(value, types),
                 }
             }
             StatementKind::DeclareMap(declared_type, name, initializer) => {
                 types.insert(name.clone(), *declared_type);
                 match initializer {
                     MapInitializer::Empty => true,
-                    MapInitializer::Existing(value) => self.releases_nothing(value),
+                    MapInitializer::Existing(value) => self.releases_nothing(value, types),
                 }
             }
             // Assigning another variable releases its old value, which can't
             // be what the protected ones hold (that has a reference of its
             // own); a name not declared yet is declared, with an unknown type.
-            StatementKind::Assign(name, value) => !protected.contains(&name.as_str()) && self.releases_nothing(value),
+            StatementKind::Assign(name, value) => !protected.contains(&name.as_str()) && self.releases_nothing(value, types),
             StatementKind::AssignIndex(target, index, value) => {
-                self.releases_nothing(target)
-                    && self.releases_nothing(index)
-                    && self.releases_nothing(value)
+                self.releases_nothing(target, types)
+                    && self.releases_nothing(index, types)
+                    && self.releases_nothing(value, types)
                     && scalar_store(self.static_type(&Expr::Index(Box::new(target.clone()), Box::new(index.clone())), types))
             }
             StatementKind::AssignMember(object, property, value) => {
-                self.releases_nothing(object)
-                    && self.releases_nothing(value)
+                self.releases_nothing(object, types)
+                    && self.releases_nothing(value, types)
                     && scalar_store(self.static_type(&Expr::Member(Box::new(object.clone()), property.clone()), types))
             }
-            StatementKind::Return(value) => value.as_ref().is_none_or(|value| self.releases_nothing(value)),
+            StatementKind::Return(value) => value.as_ref().is_none_or(|value| self.releases_nothing(value, types)),
             StatementKind::Break(_) | StatementKind::Continue(_) => true,
             StatementKind::If { condition, then_body, else_body } => {
-                self.releases_nothing(condition) && self.borrow_holds(then_body, protected, types) && self.borrow_holds(else_body, protected, types)
+                self.releases_nothing(condition, types) && self.borrow_holds(then_body, protected, types) && self.borrow_holds(else_body, protected, types)
             }
             StatementKind::While { condition, body } | StatementKind::DoWhile { body, condition } => {
-                self.releases_nothing(condition) && self.borrow_holds(body, protected, types)
+                self.releases_nothing(condition, types) && self.borrow_holds(body, protected, types)
             }
             StatementKind::Switch { subject, cases, default } => {
-                self.releases_nothing(subject)
-                    && cases.iter().all(|case| case.values.iter().all(|value| self.releases_nothing(value)) && self.borrow_holds(&case.body, protected, types))
+                self.releases_nothing(subject, types)
+                    && cases.iter().all(|case| case.values.iter().all(|value| self.releases_nothing(value, types)) && self.borrow_holds(&case.body, protected, types))
                     && default.as_ref().is_none_or(|default| self.borrow_holds(default, protected, types))
             }
             // A foreach over numbers, an array, or a map (not an object,
@@ -7962,13 +7985,13 @@ impl Emitter {
             StatementKind::Foreach { iterable, key_name, value_name, body } => {
                 let (key_type, value_type) = match iterable {
                     Expr::Call(name, arguments) if name == "range" => {
-                        if !arguments.iter().all(|argument| self.releases_nothing(argument)) {
+                        if !arguments.iter().all(|argument| self.releases_nothing(argument, types)) {
                             return false;
                         }
                         (Some(ValueType::Int), None)
                     }
                     _ => {
-                        if !self.releases_nothing(iterable) {
+                        if !self.releases_nothing(iterable, types) {
                             return false;
                         }
                         match self.static_type(iterable, types) {
@@ -8004,12 +8027,180 @@ impl Emitter {
             return false;
         }
         let Some(root) = Self::borrow_root(expression) else { return false };
-        if !self.releases_nothing(expression) {
+        let mut types: HashMap<String, ValueType> = variables.iter().map(|(name, value)| (name.clone(), value.value_type)).collect();
+        if !self.releases_nothing(expression, &types) {
             return false;
         }
-        let mut types: HashMap<String, ValueType> = variables.iter().map(|(name, value)| (name.clone(), value.value_type)).collect();
         types.insert(name.to_string(), declared_type);
         self.borrow_holds(rest, &[name, root], &mut types)
+    }
+
+    /// Whether a call of `name` on an object whose type is `class_id` runs
+    /// a quiet method (see quiet_method), whichever class the object is:
+    /// `class_id` or any subclass or implementer, none of which can be made
+    /// later from a generic class.
+    fn call_is_quiet(&self, class_id: u32, name: &str) -> bool {
+        // A copy of a generic class that could be one of these: one whose
+        // parents or interfaces are `class_id`, or a copy of a generic one
+        // (which `class_id` could be).
+        let generic = self.classes[class_id as usize].instance_of.is_some();
+        let later = self.generics.class_templates.values().any(|template| {
+            template.parent_class.iter().chain(&template.interfaces).any(|&ancestor| ancestor == class_id || self.is_subclass(ancestor, class_id))
+                || (generic && (template.applied_parent.is_some() || !template.applied_interfaces.is_empty()))
+        });
+        if self.quiet_methods.is_empty() || later || self.may_gain_subclasses(class_id) {
+            return false;
+        }
+        let mut found = false;
+        for candidate in 0..self.classes.len() as u32 {
+            if candidate != class_id && !self.is_subclass(candidate, class_id) {
+                continue;
+            }
+            if self.classes[candidate as usize].is_abstract {
+                continue;
+            }
+            match self.find_implementation(candidate, name) {
+                Some(implementer) if self.quiet_methods.contains(&(implementer, name.to_string())) => found = true,
+                _ => return false,
+            }
+        }
+        found
+    }
+
+    /// A quiet method can't throw, and can't run any other code, store a
+    /// reference, or let go of one, so a call to it can skip the exception
+    /// check, and a borrowed value stays valid across it. It returns a
+    /// number or bool (or nothing), and its body only declares and assigns
+    /// number and bool locals, stores numbers and bools in its own fields,
+    /// branches, loops, and returns, using literals, its number and bool
+    /// parameters and locals, its own number and bool fields, arithmetic that
+    /// can't throw (no int division, modulo, power or shifts), comparisons,
+    /// and math functions that can't throw.
+    fn quiet_method(&self, class_id: u32, method: &Function) -> bool {
+        let scalar = |value_type: ValueType| matches!(value_type, ValueType::Int | ValueType::Double | ValueType::Bool);
+        if method.is_static
+            || method.is_abstract
+            || method.is_extern
+            || method.binds_values
+            || !method.type_params.is_empty()
+            || method.name == "__construct"
+            || !(scalar(method.return_type) || method.return_type == ValueType::Void)
+        {
+            return false;
+        }
+        let mut types = HashMap::new();
+        for parameter in &method.parameters {
+            if parameter.variadic {
+                return false;
+            }
+            if scalar(parameter.value_type) {
+                types.insert(parameter.name.clone(), parameter.value_type);
+            }
+        }
+        self.quiet_statements(class_id, method, &method.body, &mut types)
+    }
+
+    fn quiet_statements(&self, class_id: u32, method: &Function, statements: &[Statement], types: &mut HashMap<String, ValueType>) -> bool {
+        let fits = |wanted: ValueType, actual: Option<ValueType>| {
+            actual.is_some_and(|actual| actual == wanted || (wanted == ValueType::Double && actual == ValueType::Int))
+        };
+        statements.iter().all(|statement| match &statement.kind {
+            StatementKind::Declare(declared_type, name, value) => {
+                let quiet = matches!(declared_type, ValueType::Int | ValueType::Double | ValueType::Bool)
+                    && fits(*declared_type, self.quiet_value(class_id, method, value, types));
+                types.insert(name.clone(), *declared_type);
+                quiet
+            }
+            StatementKind::Assign(name, value) => match types.get(name).copied() {
+                Some(wanted) => fits(wanted, self.quiet_value(class_id, method, value, types)),
+                None => false,
+            },
+            StatementKind::AssignMember(Expr::Variable(this), property, value) if this == "this" => {
+                match self.find_property(class_id, property) {
+                    Ok((_, property_type @ (ValueType::Int | ValueType::Double | ValueType::Bool), ..)) => {
+                        fits(property_type, self.quiet_value(class_id, method, value, types))
+                    }
+                    _ => false,
+                }
+            }
+            StatementKind::Return(None) => method.return_type == ValueType::Void,
+            StatementKind::Return(Some(value)) => fits(method.return_type, self.quiet_value(class_id, method, value, types)),
+            StatementKind::If { condition, then_body, else_body } => {
+                self.quiet_value(class_id, method, condition, types) == Some(ValueType::Bool)
+                    && self.quiet_statements(class_id, method, then_body, &mut types.clone())
+                    && self.quiet_statements(class_id, method, else_body, &mut types.clone())
+            }
+            StatementKind::While { condition, body } | StatementKind::DoWhile { body, condition } => {
+                self.quiet_value(class_id, method, condition, types) == Some(ValueType::Bool)
+                    && self.quiet_statements(class_id, method, body, &mut types.clone())
+            }
+            _ => false,
+        })
+    }
+
+    /// The type of `expression` in a quiet method (see quiet_method), if it
+    /// is quiet: a number or a bool.
+    fn quiet_value(&self, class_id: u32, method: &Function, expression: &Expr, types: &HashMap<String, ValueType>) -> Option<ValueType> {
+        const QUIET_MATH: [&str; 20] = [
+            "qiq_stdlib_floor", "qiq_stdlib_ceil", "qiq_stdlib_sqrt", "qiq_stdlib_exp", "qiq_stdlib_log10", "qiq_stdlib_log2",
+            "qiq_stdlib_sin", "qiq_stdlib_cos", "qiq_stdlib_tan", "qiq_stdlib_asin", "qiq_stdlib_acos", "qiq_stdlib_atan",
+            "qiq_stdlib_atan2", "qiq_stdlib_hypot", "qiq_stdlib_deg2rad", "qiq_stdlib_rad2deg", "qiq_stdlib_pi", "qiq_stdlib_is_nan",
+            "qiq_stdlib_is_finite", "qiq_stdlib_is_infinite",
+        ];
+        let value = |expression: &Expr| self.quiet_value(class_id, method, expression, types);
+        let number = |value_type: Option<ValueType>| matches!(value_type, Some(ValueType::Int | ValueType::Double));
+        match expression {
+            // (One is what `x++` adds: 1 or 1.0, as x is.)
+            Expr::Number(_) | Expr::One => Some(ValueType::Int),
+            Expr::Decimal(_) => Some(ValueType::Double),
+            Expr::Boolean(_) => Some(ValueType::Bool),
+            Expr::Variable(name) => types.get(name).copied(),
+            Expr::Member(object, property) if matches!(object.as_ref(), Expr::Variable(this) if this == "this") => {
+                match self.find_property(class_id, property) {
+                    Ok((_, property_type @ (ValueType::Int | ValueType::Double | ValueType::Bool), ..)) => Some(property_type),
+                    _ => None,
+                }
+            }
+            Expr::Negate(operand) => value(operand).filter(|value_type| number(Some(*value_type))),
+            Expr::Not(operand) => value(operand).filter(|value_type| *value_type == ValueType::Bool),
+            Expr::Binary(op, left, right) => {
+                let (left, right) = (value(left), value(right));
+                if !number(left) || !number(right) {
+                    return None;
+                }
+                let double = left == Some(ValueType::Double) || right == Some(ValueType::Double);
+                match op {
+                    BinaryOp::Add | BinaryOp::Subtract | BinaryOp::Multiply => Some(if double { ValueType::Double } else { ValueType::Int }),
+                    BinaryOp::Divide if left == Some(ValueType::Double) && right == Some(ValueType::Double) => Some(ValueType::Double),
+                    BinaryOp::BitAnd | BinaryOp::BitOr | BinaryOp::BitXor if !double => Some(ValueType::Int),
+                    _ => None,
+                }
+            }
+            Expr::Compare(_, left, right) => {
+                let (left, right) = (value(left), value(right));
+                ((number(left) && number(right)) || (left == Some(ValueType::Bool) && right == Some(ValueType::Bool))).then_some(ValueType::Bool)
+            }
+            Expr::Logical(_, left, right) => {
+                (value(left) == Some(ValueType::Bool) && value(right) == Some(ValueType::Bool)).then_some(ValueType::Bool)
+            }
+            Expr::Ternary(condition, yes, no) => {
+                let (yes, no) = (value(yes), value(no));
+                (value(condition) == Some(ValueType::Bool) && yes.is_some() && yes == no).then_some(yes?)
+            }
+            Expr::Call(name, arguments) => {
+                let arguments: Option<Vec<ValueType>> = arguments.iter().map(value).collect();
+                let arguments = arguments?;
+                if name == "to_double" && arguments.len() == 1 && number(Some(arguments[0])) {
+                    return Some(ValueType::Double);
+                }
+                let symbol = self.module_functions.get(method.module as usize)?.get(name)?;
+                if !QUIET_MATH.contains(&symbol.as_str()) || !arguments.iter().all(|argument| number(Some(*argument))) {
+                    return None;
+                }
+                Some(if symbol.starts_with("qiq_stdlib_is_") { ValueType::Bool } else { ValueType::Double })
+            }
+            _ => None,
+        }
     }
 
     /// Emits a declaration's value for a local that borrows it (see
@@ -15132,7 +15323,10 @@ impl Emitter {
                     ));
                     result
                 };
-                self.emit_exception_check(body);
+                // A quiet method can't throw (see quiet_method).
+                if !self.call_is_quiet(class_id, method_name) {
+                    self.emit_exception_check(body);
+                }
                 Ok(self.own(Value {
                     value_type: if returns_static {
                         ValueType::Class(class_id)
@@ -19942,7 +20136,7 @@ mod tests {
         let retains = |body: &str| {
             let source = format!(
                 "import sqrt from \"std/math\";
-                class B {{ public double x = 1.0; public B other; public string label = \"b\"; function get(): double {{ return this->x; }} }}
+                class B {{ public double x = 1.0; public B other; public string label = \"b\"; function get(): double {{ return this->x; }} function touch(): double {{ this->label = \"t\"; return this->x; }} }}
                 function f(B[] bs, map[string, B] named): double {{ double total = 0.0; {body} return total; }}
                 double d = f([new B()], {{}});"
             );
@@ -19960,16 +20154,79 @@ mod tests {
         assert_eq!(retains("B first = bs[0]; foreach (bs as b) { if (b->x > first->x) { total += 1.0; } }"), 1);
         // Code that could make the array or map let go of the value, or
         // the local itself kept or changed: owned, as before.
-        assert_eq!(retains("B b = bs[0]; total = b->get();"), 1);
+        assert_eq!(retains("B b = bs[0]; total = b->touch();"), 1);
         assert_eq!(retains("B b = bs[0]; bs[0] = new B(); total = b->x;"), 1);
         assert_eq!(retains("B b = bs[0]; b->other = null; total = b->x;"), 1);
         // (A parameter that's assigned is copied into a variable first.)
         assert_eq!(retains("B b = bs[0]; bs = []; total = b->x;"), 2);
         assert_eq!(retains("B b = bs[0]; print(b->label); total = b->x;"), 2);
-        assert_eq!(retains("foreach (bs as b) { total += b->get(); }"), 2);
-        assert_eq!(retains("foreach (named as key => b) { total += b->get(); }"), 3);
+        assert_eq!(retains("foreach (bs as b) { total += b->touch(); }"), 2);
+        assert_eq!(retains("foreach (named as key => b) { total += b->touch(); }"), 3);
+        // A quiet method (see quiet_method) can't change anything either.
+        assert_eq!(retains("B b = bs[0]; total = b->get();"), 0);
+        assert_eq!(retains("foreach (bs as b) { total += b->get(); }"), 1);
         assert_eq!(retains("foreach (bs as b) { array_pop(bs); total += b->x; }"), 2);
         assert!(retains("B b = bs[0]; function(): double c = fn() => b->x; total = c();") >= 1);
+    }
+
+    #[test]
+    fn quiet_methods_skip_the_exception_check() {
+        // How many exception checks `f`'s body has, calling `call` on each
+        // element of an S[].
+        let checks = |classes: &str, call: &str| {
+            let source = format!(
+                "import sqrt, log from \"std/math\";
+                {classes}
+                function f(S[] items): double {{ double total = 0.0; foreach (items as item) {{ total += {call}; }} return total; }}
+                double d = f([]);"
+            );
+            let ir = compile_source(&source).unwrap_or_else(|error| panic!("{error}\n{source}"));
+            let start = ir.find("define double @f(").unwrap();
+            let function = &ir[start..];
+            function[..function.find("\n}").unwrap()].matches("load ptr, ptr @qiq_pending_exception").count()
+        };
+        let interface = |a: &str, b: &str| {
+            format!("interface S {{ function m(): double; }} class A implements S {{ public double x = 1.0; public int n = 2; public string s = \"s\"; function m(): double {{ {a} }} }} class B implements S {{ public double x = 3.0; public double y = 2.0; public int n = 4; public string s = \"s\"; function m(): double {{ {b} }} }}")
+        };
+        let quiet = checks(&interface("return this->x;", "return this->y;"), "item->m()");
+        // Arithmetic, locals, loops, field stores and math that can't throw:
+        // as quiet as reading a field.
+        for body in [
+            "double t = this->x * 2.0 + to_double(this->n); int i = 0; while (i < 3) { t = t + sqrt(t); i++; } this->n = i; return t;",
+            "if (this->n > 1 && !(this->x < 0.0)) { return -this->x; } return this->x / 2.0;",
+            "int k = this->n * 3 - 1; return k > 2 ? 1.5 : 2.5;",
+        ] {
+            assert_eq!(checks(&interface(body, "return this->y;"), "item->m()"), quiet, "{body}");
+        }
+        // One implementation that can throw, call code, or let go of a
+        // reference: the call keeps its check.
+        for body in [
+            "return to_double(this->n / 2);",
+            "return to_double(this->n % 2);",
+            "return log(this->x, 2.0);",
+            "this->s = \"t\"; return this->x;",
+            "return this->x + to_double(len(this->s));",
+            "print(1); return this->x;",
+            "throw new Exception(\"no\");",
+            "return to_double(to_int(this->x));",
+        ] {
+            assert_eq!(checks(&interface(body, "return this->y;"), "item->m()"), quiet + 1, "{body}");
+            assert_eq!(checks(&interface("return this->x;", body), "item->m()"), quiet + 1, "{body}");
+        }
+        // A class whose method a subclass overrides with one that throws,
+        // and a method that calls another.
+        let base = "class S { public double x = 1.0; function m(): double { return this->x; } function twice(): double { return this->m() * 2.0; } }";
+        assert_eq!(checks(base, "item->m()"), quiet);
+        assert_eq!(checks(&format!("{base} class T extends S {{ function m(): double {{ throw new Exception(\"no\"); }} }}"), "item->m()"), quiet + 1);
+        assert_eq!(checks(base, "item->twice()"), quiet + 1);
+        // A generic class that implements the interface could have a copy
+        // made later, whose method isn't known yet; one that doesn't can't
+        // be the object.
+        let generic = |implements: &str| {
+            format!("{} class G<T> {implements} {{ function m(): double {{ return 1.0; }} }}", interface("return this->x;", "return this->y;"))
+        };
+        assert_eq!(checks(&generic("implements S"), "item->m()"), quiet + 1);
+        assert_eq!(checks(&generic(""), "item->m()"), quiet);
     }
 
     #[test]
