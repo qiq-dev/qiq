@@ -15,12 +15,23 @@
 
 #include "qiq_runtime.h"
 
+// A string or char key of up to QIQ_SHORT_KEY bytes is copied into its
+// entry too, in what would be padding, so a search for it compares the
+// probe's bytes (which the caller has just made, so are in the cache) with
+// the copy instead of reading the stored string, which in a large map
+// usually isn't.
+#define QIQ_SHORT_KEY 7
+
 typedef struct {
     uint64_t key;
     uint64_t value;
     uint64_t hash;
-    bool live;
+    uint8_t live : 1;
+    uint8_t short_key : 1;     // short_text holds the key's bytes
+    uint8_t short_length : 3;  // how many
+    char short_text[QIQ_SHORT_KEY];
 } QiqEntry;
+_Static_assert(sizeof(QiqEntry) == 32, "QiqEntry must stay 32 bytes");
 
 typedef struct {
     uint32_t key_type;     // 0 int, 1 double, 2 bool, 3 string, 4 char
@@ -132,6 +143,7 @@ QIQ_ALWAYS_INLINE int qiq_keys_equal(uint32_t type, uint64_t left, uint64_t righ
         }
         case 3:
         case 4:
+            // (See qiq_entry_has for keys copied into their entries.)
             // Strings are shared, not copied, so a lookup often passes the
             // very string the map holds (a key from an array, map_keys(), or
             // the variable it was inserted with); then there's no need to
@@ -149,6 +161,20 @@ static QiqMap *qiq_require_map(void *handle, const char *message) {
     return (QiqMap *)handle;
 }
 
+// Whether `entry` holds `key`: for a short string key, by its copy.
+QIQ_ALWAYS_INLINE bool qiq_entry_has(const QiqEntry *entry, uint32_t type, uint64_t key) {
+    if ((type == 3 || type == 4) && entry->short_key && entry->key != key) {
+        const char *probe = (const char *)(uintptr_t)key;
+        size_t length = entry->short_length;
+        // As strcmp compares: the copy's bytes, then the probe ends there.
+        for (size_t at = 0; at < length; at++) {
+            if (probe[at] != entry->short_text[at]) return false;
+        }
+        return probe[length] == '\0';
+    }
+    return qiq_keys_equal(type, entry->key, key);
+}
+
 // Searches the index for `key`: the slot of its live entry (*found true),
 // or the empty slot the search ended at (*found false), where it's added.
 QIQ_ALWAYS_INLINE size_t qiq_probe_typed(const QiqMap *map, uint32_t type, uint64_t key, uint64_t hash, bool *found) {
@@ -161,7 +187,7 @@ QIQ_ALWAYS_INLINE size_t qiq_probe_typed(const QiqMap *map, uint32_t type, uint6
         }
         if ((tagged & ~(uint64_t)UINT32_MAX) != QIQ_TAG(hash)) continue;
         const QiqEntry *entry = &map->entries[QIQ_POSITION(tagged)];
-        if (entry->live && entry->hash == hash && qiq_keys_equal(type, entry->key, key)) {
+        if (entry->live && entry->hash == hash && qiq_entry_has(entry, type, key)) {
             *found = true;
             return slot;
         }
@@ -237,7 +263,17 @@ QIQ_ALWAYS_INLINE bool qiq_search(QiqMap *map, uint64_t key, size_t *slot, uint6
 // entries must have room.
 static inline void qiq_add_at(QiqMap *map, size_t slot, uint64_t key, uint64_t value, uint64_t hash) {
     size_t position = map->used++;
-    map->entries[position] = (QiqEntry){key, value, hash, true};
+    QiqEntry *entry = &map->entries[position];
+    *entry = (QiqEntry){.key = key, .value = value, .hash = hash, .live = true};
+    if (map->key_type == 3 || map->key_type == 4) {
+        const char *text = (const char *)(uintptr_t)key;
+        size_t length = strnlen(text, QIQ_SHORT_KEY + 1);
+        if (length <= QIQ_SHORT_KEY) {
+            entry->short_key = true;
+            entry->short_length = (uint8_t)length;
+            memcpy(entry->short_text, text, length);
+        }
+    }
     map->index[slot] = QIQ_SLOT(hash, position);
     map->length++;
     map->additions++;

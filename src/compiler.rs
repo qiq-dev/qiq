@@ -1207,6 +1207,9 @@ struct Capture {
     value_type: ValueType,
     /// A foreach or catch variable, which can't be reassigned.
     read_only: bool,
+    /// Copied into the closure, rather than shared through a cell: a
+    /// variable nothing assigns after it's bound (see copyable_names).
+    by_value: bool,
 }
 
 /// The per-function state of the emitter, saved while an anonymous function
@@ -5603,6 +5606,9 @@ impl Emitter {
         self.temporaries = vec![Vec::new()];
         self.owned_slots.clear();
         self.boxed = captured_names(&program.statements);
+        for name in copyable_names(&[], &program.statements) {
+            self.boxed.remove(&name);
+        }
         self.in_closure = false;
         self.current_module = 0;
         self.handlers = vec!["unwind".to_string()];
@@ -5897,6 +5903,10 @@ impl Emitter {
         self.current_class = owner_class;
         self.current_method = Some(function.name.clone());
         self.boxed = captured_names(&function.body);
+        let parameter_names: Vec<&str> = function.parameters.iter().map(|parameter| parameter.name.as_str()).collect();
+        for name in copyable_names(&parameter_names, &function.body) {
+            self.boxed.remove(&name);
+        }
         let closure = self.closure_context.take();
         self.in_closure = closure.is_some();
         self.closure_has_this = false;
@@ -5922,6 +5932,15 @@ impl Emitter {
                 let field = OBJECT_HEADER_FIELDS + 1 + index;
                 let at = format!("%capture{index}.at");
                 let bits = format!("%capture{index}.bits");
+                if capture.by_value {
+                    // Borrowed from the closure, which its caller holds.
+                    parameter_stores.push_str(&format!(
+                        "  {at} = getelementptr inbounds i64, ptr %env, i64 {field}\n  {bits} = load i64, ptr {at}, align 8\n"
+                    ));
+                    let value = self.decode_payload(capture.value_type, &bits, &mut parameter_stores)?;
+                    variables.insert(capture.name.clone(), Value { slot: None, ..value });
+                    continue;
+                }
                 let register = if capture.name == "this" { "%this".to_string() } else { format!("%capture{index}") };
                 parameter_stores.push_str(&format!(
                     "  {at} = getelementptr inbounds i64, ptr %env, i64 {field}\n  {bits} = load i64, ptr {at}, align 8\n  {register} = inttoptr i64 {bits} to ptr\n"
@@ -12296,12 +12315,14 @@ impl Emitter {
             let Some(variable) = variables.get(&name) else {
                 continue;
             };
-            let read_only = match variable.slot.as_deref() {
-                _ if name == "this" => true,
-                Some(slot) if slot.starts_with("cell") => slot.starts_with("cellro") || slot.starts_with("cellptrro"),
-                _ => return Err(format!("internal error: captured variable '{name}' isn't in a cell")),
+            // A variable not in a cell is one nothing assigns once it's bound
+            // (see copyable_names): copied.
+            let (read_only, by_value) = match variable.slot.as_deref() {
+                _ if name == "this" => (true, false),
+                Some(slot) if slot.starts_with("cell") => (slot.starts_with("cellro") || slot.starts_with("cellptrro"), false),
+                _ => (true, true),
             };
-            captures.push((Capture { name, value_type: variable.value_type, read_only }, variable.clone()));
+            captures.push((Capture { name, value_type: variable.value_type, read_only, by_value }, variable.clone()));
         }
         let return_type = match closure.return_type {
             Some(return_type) => return_type,
@@ -12335,7 +12356,7 @@ impl Emitter {
         // The closure object's class: the function pointer, then the captures.
         let mut properties = vec![Property { name: "function".to_string(), value_type: ValueType::Int, visibility: Visibility::Private, default: None, default_at: (0, 0), readonly: false }];
         for (capture, _) in &captures {
-            let field_type = if capture.name == "this" {
+            let field_type = if capture.name == "this" || capture.by_value {
                 capture.value_type
             } else {
                 ValueType::Class(self.cell_class(capture.value_type))
@@ -12387,6 +12408,17 @@ impl Emitter {
             "  {object} = call nonnull ptr @qiq_object_new(i64 {field_count}, i64 {class_id})\n  {at} = getelementptr inbounds i64, ptr {object}, i64 {OBJECT_HEADER_FIELDS}\n  store ptr @{symbol}, ptr {at}, align 8, {CODE_POINTER}\n"
         ));
         for (index, (capture, variable)) in captures.iter().enumerate() {
+            if capture.by_value {
+                let value = self.emit_expression(&Expr::Variable(capture.name.clone()), variables, body)?;
+                self.take(&value, body);
+                let encoded = self.encode_payload(&value, body)?;
+                let field = self.new_register();
+                body.push_str(&format!(
+                    "  {field} = getelementptr inbounds i64, ptr {object}, i64 {}\n  store i64 {encoded}, ptr {field}, align 8\n",
+                    OBJECT_HEADER_FIELDS + 1 + index
+                ));
+                continue;
+            }
             let pointer = if capture.name == "this" {
                 variable.operand.clone()
             } else {
@@ -12414,6 +12446,10 @@ impl Emitter {
         self.handlers = vec!["unwind".to_string()];
         self.handler_scopes = vec![0];
         self.boxed = captured_names(&closure.body);
+        let parameter_names: Vec<&str> = closure.parameters.iter().map(|parameter| parameter.name.as_str()).collect();
+        for name in copyable_names(&parameter_names, &closure.body) {
+            self.boxed.remove(&name);
+        }
         self.in_closure = true;
         self.closure_has_this = captures.iter().any(|(capture, _)| capture.name == "this");
         self.current_method_is_static = false;
@@ -12421,6 +12457,8 @@ impl Emitter {
         for (index, (capture, _)) in captures.iter().enumerate() {
             let value = if capture.name == "this" {
                 Value { value_type: capture.value_type, operand: "%this".to_string(), slot: None }
+            } else if capture.by_value {
+                Value { value_type: capture.value_type, operand: format!("%capture{index}"), slot: None }
             } else {
                 Value { value_type: capture.value_type, operand: String::new(), slot: Some(format!("cellptr:%capture{index}")) }
             };
@@ -17435,6 +17473,97 @@ fn captured_names(statements: &[Statement]) -> std::collections::BTreeSet<String
     captured
 }
 
+/// The variables a closure can copy rather than share through a cell:
+/// bound once and never assigned after, so every closure sees the one value.
+/// The parameters, and the variables declared once at the top of
+/// `statements` (not in a loop, a branch or any other block, which can bind
+/// them again), that no statement assigns, here or in any closure; and not
+/// declared again anywhere inside.
+fn copyable_names(parameters: &[&str], statements: &[Statement]) -> std::collections::BTreeSet<String> {
+    let mut once: std::collections::BTreeMap<String, usize> = parameters.iter().map(|name| (name.to_string(), 1)).collect();
+    for statement in statements {
+        if let StatementKind::Declare(_, name, _) | StatementKind::DeclareArray(_, name, _) | StatementKind::DeclareMap(_, name, _) = &statement.kind {
+            *once.entry(name.clone()).or_insert(0) += 1;
+        }
+    }
+    let mut excluded = std::collections::BTreeSet::new();
+    fn expression(expression: &Expr, excluded: &mut std::collections::BTreeSet<String>) {
+        match expression {
+            Expr::Closure(closure) => {
+                for parameter in &closure.parameters {
+                    excluded.insert(parameter.name.clone());
+                }
+                nested(&closure.body, excluded);
+            }
+            Expr::InstanceOf(operand, _, binding) => {
+                if let Some(binding) = binding {
+                    excluded.insert(binding.clone());
+                }
+                expression_walk(operand, excluded);
+            }
+            Expr::Nullsafe(object, name, rest) => {
+                excluded.insert(name.clone());
+                expression_walk(object, excluded);
+                expression_walk(rest, excluded);
+            }
+            _ => {
+                for part in expression_parts(expression) {
+                    expression_walk(part, excluded);
+                }
+            }
+        }
+    }
+    fn expression_walk(part: &Expr, excluded: &mut std::collections::BTreeSet<String>) {
+        expression(part, excluded);
+    }
+    // Statements inside a block: anything they declare is declared again.
+    fn nested(statements: &[Statement], excluded: &mut std::collections::BTreeSet<String>) {
+        for statement in statements {
+            match &statement.kind {
+                StatementKind::Declare(_, name, _) | StatementKind::DeclareArray(_, name, _) | StatementKind::DeclareMap(_, name, _) => {
+                    excluded.insert(name.clone());
+                }
+                StatementKind::Foreach { key_name, value_name, .. } => {
+                    excluded.insert(value_name.clone());
+                    excluded.extend(key_name.iter().cloned());
+                }
+                StatementKind::Try { catches, .. } => {
+                    excluded.extend(catches.iter().map(|clause| clause.name.clone()));
+                }
+                _ => {}
+            }
+            walk(statement, excluded);
+        }
+    }
+    // Assignments and closures anywhere in a statement.
+    fn walk(statement: &Statement, excluded: &mut std::collections::BTreeSet<String>) {
+        if let StatementKind::Assign(name, _) = &statement.kind {
+            excluded.insert(name.clone());
+        }
+        let (expressions, blocks) = statement_parts(statement);
+        for part in expressions {
+            expression(part, excluded);
+        }
+        for block in blocks {
+            nested(block, excluded);
+        }
+    }
+    for statement in statements {
+        match &statement.kind {
+            StatementKind::Foreach { key_name, value_name, .. } => {
+                excluded.insert(value_name.clone());
+                excluded.extend(key_name.iter().cloned());
+            }
+            StatementKind::Try { catches, .. } => {
+                excluded.extend(catches.iter().map(|clause| clause.name.clone()));
+            }
+            _ => {}
+        }
+        walk(statement, &mut excluded);
+    }
+    once.into_iter().filter(|(name, count)| *count == 1 && !excluded.contains(name)).map(|(name, _)| name).collect()
+}
+
 /// An index that has the same value each time it's evaluated while an
 /// array's elements change: a number, a variable other than `excluded`, or
 /// +, - and * of them.
@@ -20370,6 +20499,27 @@ mod tests {
         assert_eq!(retains("foreach (bs as b) { total += b->get(); }"), 1);
         assert_eq!(retains("foreach (bs as b) { array_pop(bs); total += b->x; }"), 2);
         assert!(retains("B b = bs[0]; function(): double c = fn() => b->x; total = c();") >= 1);
+    }
+
+    #[test]
+    fn captures_nothing_assigns_are_copied() {
+        // How many objects `f` makes: the closure, and a cell for each
+        // captured variable that's shared.
+        let objects = |body: &str| {
+            let source = format!("function f(int k, string s): function(): int {{ {body} }} function(): int g = f(1, \"a\");");
+            let ir = compile_source(&source).unwrap_or_else(|error| panic!("{error}\n{source}"));
+            let start = ir.find("define ptr @f(").unwrap();
+            let function = &ir[start..];
+            function[..function.find("\n}").unwrap()].matches("@qiq_object_new(").count()
+        };
+        assert_eq!(objects("return fn() => k + len(s);"), 1);
+        assert_eq!(objects("int twice = k * 2; return fn() => twice;"), 1);
+        // Assigned before or after, by the closure, or declared in a block
+        // (which can run more than once): shared.
+        assert_eq!(objects("k = 3; return fn() => k;"), 2);
+        assert_eq!(objects("function(): int r = fn() => k; k = 2; return r;"), 2);
+        assert_eq!(objects("return function(): int { k++; return k; };"), 2);
+        assert_eq!(objects("if (k > 0) { int j = k; return fn() => j; } return fn() => 0;"), 3);
     }
 
     #[test]

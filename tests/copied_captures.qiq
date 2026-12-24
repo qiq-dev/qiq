@@ -1,0 +1,85 @@
+// A captured variable that nothing assigns once it's bound is copied into
+// the closure; one that's assigned anywhere stays shared through a cell.
+// Either way, every closure sees what the variable holds.
+class Box {
+    function __construct(public int n) {}
+}
+
+function adder(int k, double scale, bool flip, ?int maybe, string label, Box box): function(int): string {
+    // Copied: none of these is assigned.
+    return fn(int x) => label + " "
+        + to_string(to_double(flip ? -x : x) * scale + to_double(k + (maybe ?? 0) + box->n));
+}
+
+function counter(int start): function(): int {
+    // Shared: `start` is assigned by the closure.
+    return function(): int {
+        start++;
+        return start;
+    };
+}
+
+function later(int value): function(): int {
+    // Shared: assigned after the closure is made, which sees the change.
+    function(): int read = fn() => value;
+    value = value * 10;
+    return read;
+}
+
+function nested(int a): function(int): function(int): int {
+    // Copied through two closures.
+    return fn(int b) => fn(int c) => a * 100 + b * 10 + c;
+}
+
+function boxes(): void {
+    Box box = new Box(1);
+    function(): int read = fn() => box->n;
+    // The box's field changes, which a copy of the reference sees too.
+    box->n = 2;
+    println(read());
+    function(): void grow = function(): void {
+        box->n = box->n + 1;
+    };
+    grow();
+    grow();
+    println(read(), box->n);
+}
+
+function loops(): void {
+    // A variable declared in a loop is a new one each time round.
+    (function(): int)[] made = [];
+    int i = 0;
+    while (i < 3) {
+        int copy = i * i;
+        made[] = fn() => copy;
+        i++;
+    }
+    foreach (made as f) {
+        print(f(), "");
+    }
+    println();
+    // A foreach variable, the same.
+    (function(): string)[] named = [];
+    foreach (["a", "b"] as letter) {
+        named[] = fn() => letter;
+    }
+    println(named[0](), named[1]());
+}
+
+function(int): string add = adder(2, 0.5, true, 3, "sum", new Box(4));
+println(add(10), add(20));
+function(): int count = counter(5);
+println(count(), count(), counter(0)());
+println(later(7)());
+println(nested(1)(2)(3));
+boxes();
+loops();
+// At the top level too: `base` is copied, `total` is shared.
+int base = 40;
+int total = 0;
+function(int): void addTo = function(int n): void {
+    total = total + n + base;
+};
+addTo(1);
+addTo(2);
+println(total);

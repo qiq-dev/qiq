@@ -133,6 +133,56 @@ function strings(): void {
 }
 strings();
 
+// Keys of up to 7 bytes are copied into the map's entries and compared
+// there; longer ones aren't. Keys either side of that, keys that share
+// their first bytes, the empty key, multi-byte characters, and fresh
+// strings with a stored key's text.
+function shortKeys(): void {
+    string[] keys = ["", "a", "ab", "abcdefg", "abcdefgh", "abcdefghi", "abcdef", "abcdefh", "é", "日本語", "日本", "x\ty"];
+    map[string, int] m = {};
+    int i = 0;
+    while (i < len(keys)) {
+        m[keys[i]] = i;
+        i++;
+    }
+    i = 0;
+    bool right = true;
+    while (i < len(keys)) {
+        // Rebuilt from bytes, so not the stored string itself.
+        string fresh = "" + keys[i] + "";
+        if (m[fresh] != i || !map_key_exists(fresh, m)) {
+            right = false;
+            println("WRONG for", keys[i]);
+        }
+        i++;
+    }
+    println("short keys", right, len(m));
+    foreach (["abcdefgx", "abcdefgh!", "abcde", "abcdefgi", "b", "日", "x\tz"] as absent) {
+        if (map_key_exists("" + absent, m)) {
+            println("WRONG: found", absent);
+        }
+    }
+    // Removed and added again, then the entries compacted.
+    unset(m["abcdefg"]);
+    unset(m["ab"]);
+    println(m["abcdefg"] ?? -1, m["abcdefgh"], len(m));
+    m["ab" + ""] = 100;
+    int n = 0;
+    while (n < 400) {
+        string key = "r" + to_string(n);
+        m[key] = n;
+        unset(m[key]);
+        n++;
+    }
+    println(m["ab"], m["abcdefgh"], m["日本語"], m[""], len(m));
+    map[char, int] chars = {};
+    foreach ("héllo日" as letter) {
+        chars[letter] = (chars[letter] ?? 0) + 1;
+    }
+    println(chars['l'], chars['é'], chars['日'], len(chars));
+}
+shortKeys();
+
 // A random run, checked against arrays.
 int seed = 11;
 int[] model = new int[500];
