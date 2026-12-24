@@ -5217,6 +5217,9 @@ struct Emitter {
     closure_functions: String,
     /// The comparison adapters usort's calls have made (see compare_adapter).
     compare_adapters: Vec<String>,
+    /// The body of the closure emit_closure made last: usort's comparison
+    /// adapter calls it directly when the comparison is written in place.
+    last_closure: Option<String>,
     next_closure: usize,
     /// The synthetic class of the cell for each captured value type.
     cell_classes: Vec<(ValueType, u32)>,
@@ -5471,6 +5474,7 @@ impl Emitter {
             closure_has_this: false,
             closure_functions: String::new(),
             compare_adapters: Vec::new(),
+            last_closure: None,
             next_closure: 0,
             cell_classes: Vec::new(),
             box_classes: Vec::new(),
@@ -5771,7 +5775,7 @@ impl Emitter {
             ir.push_str(&self.emit_dispatch_table(*owner, method_name, Some(supplied)));
         }
         ir.push_str(
-            "\ndeclare i32 @printf(ptr, ...)\ndeclare i32 @strcmp(ptr, ptr)\ndeclare ptr @calloc(i64, i64)\ndeclare ptr @qiq_map_new(i32, i32)\ndeclare void @qiq_retain(ptr)\ndeclare void @qiq_release(ptr)\ndeclare ptr @qiq_object_new(i64, i64)\ndeclare void @qiq_map_set(ptr, i64, i64)\ndeclare i64 @qiq_map_get(ptr, i64)\ndeclare i64 @qiq_map_iteration_end(ptr)\ndeclare i64 @qiq_map_version(ptr)\ndeclare zeroext i1 @qiq_map_entry_live(ptr, i64, i64)\ndeclare zeroext i1 @qiq_map_find(ptr, i64, ptr)\ndeclare zeroext i1 @qiq_map_has(ptr, i64)\ndeclare void @qiq_map_remove(ptr, i64)\ndeclare ptr @qiq_map_keys(ptr, i64, i32)\ndeclare ptr @qiq_map_values(ptr, i64, i32)\ndeclare zeroext i1 @qiq_map_contains_value(ptr, i64, ptr)\ndeclare zeroext i1 @qiq_values_equal(ptr, ptr, ptr)\ndeclare zeroext i1 @qiq_nullable_equals(ptr, ptr, i64)\ndeclare i64 @qiq_map_key_at(ptr, i64)\ndeclare i64 @qiq_map_value_at(ptr, i64)\ndeclare ptr @qiq_map_merge(ptr, ptr)\ndeclare ptr @qiq_array_sort(ptr, i64, i32, i32, i1 zeroext)\ndeclare ptr @qiq_array_usort(ptr, i64, i32, ptr, ptr)\ndeclare i64 @qiq_array_index_of(ptr, i64, ptr, i64)\ndeclare ptr @qiq_array_slice(ptr, i64, i32, i64, i64, i1 zeroext)\ndeclare ptr @qiq_array_reverse(ptr, i64, i32)\ndeclare ptr @qiq_array_unique(ptr, i64, i32, ptr)\ndeclare i64 @qiq_array_sum_int(ptr)\ndeclare double @qiq_array_sum_double(ptr)\ndeclare i64 @qiq_array_sum_nullable_int(ptr)\ndeclare double @qiq_array_sum_nullable_double(ptr)\ndeclare ptr @qiq_map_filter_keys(ptr, ptr, i1 zeroext)\ndeclare ptr @qiq_map_filter_entries(ptr, ptr, ptr, i1 zeroext)\ndeclare ptr @qiq_map_flip(ptr, i32, i32)\ndeclare i64 @qiq_string_len(ptr)\ndeclare ptr @qiq_sprintf(ptr, ptr, ptr, i64)\ndeclare void @qiq_bind_values(ptr, ptr, i64)\ndeclare ptr @qiq_json_encode(ptr, i64, i1 zeroext)\ndeclare i64 @qiq_json_decode(ptr, ptr)\ndeclare i64 @qiq_csv_decode(ptr, ptr, ptr)\ndeclare ptr @qiq_csv_encode(ptr, ptr, ptr, ptr)\ndeclare i32 @qiq_string_equality(ptr, ptr)\ndeclare i32 @qiq_string_compare(ptr, ptr)\ndeclare ptr @qiq_string_char_at(ptr, i64)\ndeclare ptr @qiq_string_index(ptr, i64)\ndeclare ptr @qiq_string_index_or_null(ptr, i64)\ndeclare ptr @qiq_string_slice(ptr, i64, i64)\ndeclare ptr @qiq_array_slice_range(ptr, i64, i32, i64, i64)\ndeclare ptr @qiq_string_concat(ptr, ptr)\ndeclare i64 @qiq_int_divide(i64, i64)\ndeclare i64 @qiq_int_modulo(i64, i64)\ndeclare i64 @qiq_int_power(i64, i64)\ndeclare i64 @qiq_int_power_unchecked(i64, i64)\ndeclare i64 @qiq_int_shift_left(i64, i64)\ndeclare i64 @qiq_int_shift_right(i64, i64)\ndeclare double @llvm.pow.f64(double, double)\ndeclare double @llvm.fabs.f64(double)\ndeclare void @llvm.assume(i1)\ndeclare i64 @qiq_math_min_int(ptr)\ndeclare i64 @qiq_math_max_int(ptr)\ndeclare double @qiq_math_min_double(ptr)\ndeclare double @qiq_math_max_double(ptr)\ndeclare i64 @qiq_math_clamp_int(i64, i64, i64)\ndeclare double @qiq_math_clamp_double(double, double, double)\ndeclare void @qiq_uncaught(ptr, ptr, ptr, i64, ptr)\ndeclare void @qiq_fibers_finish()\ndeclare ptr @qiq_array_new(i64, i64, i32)\ndeclare void @qiq_set_arguments(i32, ptr)\ndeclare void @qiq_check_callable(ptr)\ndeclare void @qiq_array_push(ptr, i64, i64)\ndeclare i64 @qiq_range_plan(i64, i64, i64, i1 zeroext, ptr)\ndeclare ptr @qiq_range_int(i64, i64, i64, i1 zeroext)\ndeclare ptr @qiq_range_count(i64)\ndeclare ptr @qiq_range_double(double, double, double, i1 zeroext)\ndeclare ptr @qiq_range_char(ptr, ptr, i64, i1 zeroext)\ndeclare i64 @qiq_array_pop(ptr, i64)\ndeclare i64 @qiq_array_shift(ptr, i64)\ndeclare void @qiq_array_insert(ptr, i64, i64, i64)\ndeclare ptr @qiq_array_splice(ptr, i64, i64, i64, i1 zeroext, ptr)\ndeclare ptr @qiq_array_with_tail(i64, ptr, i64, i32)\ndeclare i64 @qiq_array_length(ptr)\ndeclare i64 @qiq_len_string(ptr)\ndeclare i64 @qiq_len_array(ptr)\ndeclare i64 @qiq_len_map(ptr)\ndeclare void @qiq_array_check_index(ptr, i64)\ndeclare void @qiq_print_value(ptr, i64)\ndeclare ptr @qiq_describe_value(ptr, i64)\ndeclare void @qiq_print_space()\ndeclare void @qiq_print_newline()\ndeclare i64 @qiq_double_to_int(double)\ndeclare zeroext i8 @qiq_int_to_byte(i64)\ndeclare i64 @qiq_string_to_int(ptr)\ndeclare double @qiq_string_to_double(ptr)\ndeclare ptr @qiq_int_to_string(i64)\ndeclare ptr @qiq_double_to_string(double)\n",
+            "\ndeclare i32 @printf(ptr, ...)\ndeclare i32 @strcmp(ptr, ptr)\ndeclare ptr @calloc(i64, i64)\ndeclare ptr @qiq_map_new(i32, i32)\ndeclare void @qiq_retain(ptr)\ndeclare void @qiq_release(ptr)\ndeclare ptr @qiq_object_new(i64, i64)\ndeclare void @qiq_map_set(ptr, i64, i64)\ndeclare i64 @qiq_map_get(ptr, i64)\ndeclare i64 @qiq_map_iteration_end(ptr)\ndeclare i64 @qiq_map_version(ptr)\ndeclare zeroext i1 @qiq_map_entry_live(ptr, i64, i64)\ndeclare zeroext i1 @qiq_map_find(ptr, i64, ptr)\ndeclare zeroext i1 @qiq_map_has(ptr, i64)\ndeclare void @qiq_map_remove(ptr, i64)\ndeclare ptr @qiq_map_keys(ptr, i64, i32)\ndeclare ptr @qiq_map_values(ptr, i64, i32)\ndeclare zeroext i1 @qiq_map_contains_value(ptr, i64, ptr)\ndeclare zeroext i1 @qiq_values_equal(ptr, ptr, ptr)\ndeclare zeroext i1 @qiq_nullable_equals(ptr, ptr, i64)\ndeclare i64 @qiq_map_key_at(ptr, i64)\ndeclare i64 @qiq_map_value_at(ptr, i64)\ndeclare ptr @qiq_map_merge(ptr, ptr)\ndeclare ptr @qiq_array_sort(ptr, i64, i32, i32, i1 zeroext)\ndeclare ptr @qiq_array_usort_inline(ptr, i64, i32, ptr, ptr)\ndeclare i64 @qiq_array_index_of(ptr, i64, ptr, i64)\ndeclare ptr @qiq_array_slice(ptr, i64, i32, i64, i64, i1 zeroext)\ndeclare ptr @qiq_array_reverse(ptr, i64, i32)\ndeclare ptr @qiq_array_unique(ptr, i64, i32, ptr)\ndeclare i64 @qiq_array_sum_int(ptr)\ndeclare double @qiq_array_sum_double(ptr)\ndeclare i64 @qiq_array_sum_nullable_int(ptr)\ndeclare double @qiq_array_sum_nullable_double(ptr)\ndeclare ptr @qiq_map_filter_keys(ptr, ptr, i1 zeroext)\ndeclare ptr @qiq_map_filter_entries(ptr, ptr, ptr, i1 zeroext)\ndeclare ptr @qiq_map_flip(ptr, i32, i32)\ndeclare i64 @qiq_string_len(ptr)\ndeclare ptr @qiq_sprintf(ptr, ptr, ptr, i64)\ndeclare void @qiq_bind_values(ptr, ptr, i64)\ndeclare ptr @qiq_json_encode(ptr, i64, i1 zeroext)\ndeclare i64 @qiq_json_decode(ptr, ptr)\ndeclare i64 @qiq_csv_decode(ptr, ptr, ptr)\ndeclare ptr @qiq_csv_encode(ptr, ptr, ptr, ptr)\ndeclare i32 @qiq_string_equality(ptr, ptr)\ndeclare i32 @qiq_string_compare(ptr, ptr)\ndeclare ptr @qiq_string_char_at(ptr, i64)\ndeclare ptr @qiq_string_index(ptr, i64)\ndeclare ptr @qiq_string_index_or_null(ptr, i64)\ndeclare ptr @qiq_string_slice(ptr, i64, i64)\ndeclare ptr @qiq_array_slice_range(ptr, i64, i32, i64, i64)\ndeclare ptr @qiq_string_concat(ptr, ptr)\ndeclare i64 @qiq_int_divide(i64, i64)\ndeclare i64 @qiq_int_modulo(i64, i64)\ndeclare i64 @qiq_int_power(i64, i64)\ndeclare i64 @qiq_int_power_unchecked(i64, i64)\ndeclare i64 @qiq_int_shift_left(i64, i64)\ndeclare i64 @qiq_int_shift_right(i64, i64)\ndeclare double @llvm.pow.f64(double, double)\ndeclare double @llvm.fabs.f64(double)\ndeclare void @llvm.assume(i1)\ndeclare i64 @qiq_math_min_int(ptr)\ndeclare i64 @qiq_math_max_int(ptr)\ndeclare double @qiq_math_min_double(ptr)\ndeclare double @qiq_math_max_double(ptr)\ndeclare i64 @qiq_math_clamp_int(i64, i64, i64)\ndeclare double @qiq_math_clamp_double(double, double, double)\ndeclare void @qiq_uncaught(ptr, ptr, ptr, i64, ptr)\ndeclare void @qiq_fibers_finish()\ndeclare ptr @qiq_array_new(i64, i64, i32)\ndeclare void @qiq_set_arguments(i32, ptr)\ndeclare void @qiq_check_callable(ptr)\ndeclare void @qiq_array_push(ptr, i64, i64)\ndeclare i64 @qiq_range_plan(i64, i64, i64, i1 zeroext, ptr)\ndeclare ptr @qiq_range_int(i64, i64, i64, i1 zeroext)\ndeclare ptr @qiq_range_count(i64)\ndeclare ptr @qiq_range_double(double, double, double, i1 zeroext)\ndeclare ptr @qiq_range_char(ptr, ptr, i64, i1 zeroext)\ndeclare i64 @qiq_array_pop(ptr, i64)\ndeclare i64 @qiq_array_shift(ptr, i64)\ndeclare void @qiq_array_insert(ptr, i64, i64, i64)\ndeclare ptr @qiq_array_splice(ptr, i64, i64, i64, i1 zeroext, ptr)\ndeclare ptr @qiq_array_with_tail(i64, ptr, i64, i32)\ndeclare i64 @qiq_array_length(ptr)\ndeclare i64 @qiq_len_string(ptr)\ndeclare i64 @qiq_len_array(ptr)\ndeclare i64 @qiq_len_map(ptr)\ndeclare void @qiq_array_check_index(ptr, i64)\ndeclare void @qiq_print_value(ptr, i64)\ndeclare ptr @qiq_describe_value(ptr, i64)\ndeclare void @qiq_print_space()\ndeclare void @qiq_print_newline()\ndeclare i64 @qiq_double_to_int(double)\ndeclare zeroext i8 @qiq_int_to_byte(i64)\ndeclare i64 @qiq_string_to_int(ptr)\ndeclare double @qiq_string_to_double(ptr)\ndeclare ptr @qiq_int_to_string(i64)\ndeclare ptr @qiq_double_to_string(double)\n",
         );
         ir.push_str(&extern_declarations);
         ir.push('\n');
@@ -12042,6 +12046,7 @@ impl Emitter {
                 OBJECT_HEADER_FIELDS + 1 + index
             ));
         }
+        self.last_closure = Some(symbol);
         Ok(self.own(Value { value_type: ValueType::Function(type_id), operand: object, slot: None }))
     }
 
@@ -12294,12 +12299,14 @@ impl Emitter {
                 ));
             }
             "usort" => {
+                self.last_closure = None;
                 let compare = self.emit_callback("usort", &arguments[1], &[element, element], Some(ValueType::Int), variables, body)?;
+                let known = if matches!(arguments[1], Expr::Closure(_)) { self.last_closure.take() } else { None };
                 body.push_str(&format!("  call void @qiq_check_callable(ptr {})\n", compare.operand));
                 self.emit_exception_check(body);
-                let adapter = self.compare_adapter(element);
+                let adapter = self.compare_adapter(element, known.as_deref());
                 body.push_str(&format!(
-                    "  {register} = call ptr @qiq_array_usort(ptr {}, i64 {size}, i32 {flags}, ptr @{adapter}, ptr {})\n",
+                    "  {register} = call ptr @qiq_array_usort_inline(ptr {}, i64 {size}, i32 {flags}, ptr @{adapter}, ptr {})\n",
                     array.operand, compare.operand
                 ));
             }
@@ -12376,18 +12383,29 @@ impl Emitter {
         Ok(self.own(result(array_type, register)))
     }
 
-    /// The function usort's runtime sort calls for each comparison: it loads
-    /// two elements of type `element` and calls the closure with them. One
-    /// for each element type.
-    fn compare_adapter(&mut self, element: ValueType) -> String {
+    /// The function usort's sort calls for each comparison: it loads two
+    /// elements of type `element` and calls the closure with them. One for
+    /// each element type, and one for each comparison written in place
+    /// (`known`, its body), which it calls directly, so the sort, which is
+    /// inlined at each usort call, can inline it.
+    fn compare_adapter(&mut self, element: ValueType, known: Option<&str>) -> String {
         let llvm = element.llvm();
-        let symbol = format!("qiq.compare.{}", llvm.replace('*', "p"));
+        let symbol = match known {
+            Some(function) => format!("qiq.compare.{}.{function}", llvm.replace('*', "p")),
+            None => format!("qiq.compare.{}", llvm.replace('*', "p")),
+        };
         if self.compare_adapters.contains(&symbol) {
             return symbol;
         }
         self.compare_adapters.push(symbol.clone());
+        let call = match known {
+            Some(function) => format!("  %result = call i64 @{function}(ptr %closure, {llvm} %a, {llvm} %b)\n"),
+            None => format!(
+                "  %at = getelementptr inbounds i64, ptr %closure, i64 {OBJECT_HEADER_FIELDS}\n  %function = load ptr, ptr %at, align 8, {CODE_POINTER}\n  %result = call i64 %function(ptr %closure, {llvm} %a, {llvm} %b)\n"
+            ),
+        };
         self.closure_functions.push_str(&format!(
-            "define internal i64 @{symbol}(ptr %closure, ptr %left, ptr %right) {{\nentry:\n  %a = load {llvm}, ptr %left, align 1\n  %b = load {llvm}, ptr %right, align 1\n  %at = getelementptr inbounds i64, ptr %closure, i64 {OBJECT_HEADER_FIELDS}\n  %function = load ptr, ptr %at, align 8, {CODE_POINTER}\n  %result = call i64 %function(ptr %closure, {llvm} %a, {llvm} %b)\n  ret i64 %result\n}}\n\n"
+            "define internal i64 @{symbol}(ptr %closure, ptr %left, ptr %right) {{\nentry:\n  %a = load {llvm}, ptr %left, align 1\n  %b = load {llvm}, ptr %right, align 1\n{call}  ret i64 %result\n}}\n\n"
         ));
         symbol
     }
@@ -18693,8 +18711,15 @@ mod tests {
     fn array_basics_check_their_types() {
         assert!(compile_source("int[] a = sort([3, 1]); string[] b = rsort([\"x\"]); bool f = in_array(1, [1]); int i = array_search(\"a\", [\"a\"]); int[] s = array_slice([1, 2], 1); int[] r = array_reverse([1]); double d = array_sum([1.5]); int[] u = array_unique([1, 1]);").is_ok());
         let ir = compile_source("class P { public int n; } P[] p = []; P[] q = usort(p, fn(a, b) => a->n - b->n); int[] r = usort([1], fn(x, y) => x - y);").unwrap();
-        // One comparison adapter per element type.
+        // One comparison adapter per comparison written in place, calling it
+        // directly.
         assert_eq!(ir.matches("define internal i64 @qiq.compare.").count(), 2, "{ir}");
+        assert_eq!(ir.matches("%result = call i64 @qiq.closure.").count(), 2, "{ir}");
+        // A function value: one adapter per element type, calling whatever
+        // function it holds.
+        let ir = compile_source("function f(int a, int b): int { return a - b; } function(int, int): int g = f; int[] r = usort([1], g); int[] s = usort([2], g);").unwrap();
+        assert_eq!(ir.matches("define internal i64 @qiq.compare.").count(), 1, "{ir}");
+        assert_eq!(ir.matches("%result = call i64 %function(").count(), 1, "{ir}");
         let error = |source: &str| compile_source(source).unwrap_err();
         assert!(error("print(sort([[1], [2]]));").contains("for other types, use usort with a comparison function"));
         assert!(error("print(in_array(\"1\", [1, 2]));").contains("in_array looks for an int in a int[], found string"));

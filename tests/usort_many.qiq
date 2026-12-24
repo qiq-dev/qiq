@@ -1,0 +1,178 @@
+// usort on arrays long enough for every part of its merge sort: runs sorted
+// by insertion, merged in passes, and runs already in order. Each result is
+// checked against a simple insertion sort, which is stable too.
+class Item {
+    function __construct(public int key, public int order) {}
+}
+
+function insertionSort(int[] values, int modulus): int[] {
+    int[] sorted = [];
+    foreach (values as value) {
+        sorted[] = value;
+    }
+    int i = 1;
+    while (i < len(sorted)) {
+        int value = sorted[i];
+        int j = i;
+        while (j > 0 && value % modulus < sorted[j - 1] % modulus) {
+            sorted[j] = sorted[j - 1];
+            j--;
+        }
+        sorted[j] = value;
+        i++;
+    }
+    return sorted;
+}
+
+function randomInts(int count, int seed): int[] {
+    int[] values = [];
+    int i = 0;
+    while (i < count) {
+        seed = (seed * 1103515245 + 12345) % 2147483648;
+        values[] = seed % 1000;
+        i++;
+    }
+    return values;
+}
+
+function same(int[] left, int[] right): bool {
+    if (len(left) != len(right)) {
+        return false;
+    }
+    int i = 0;
+    while (i < len(left)) {
+        if (left[i] != right[i]) {
+            return false;
+        }
+        i++;
+    }
+    return true;
+}
+
+function byTens(int a, int b): int {
+    return a % 10 - b % 10;
+}
+
+function check(): void {
+    // Lengths around the run length (12) and its powers of two, so the
+    // last run of a pass has no partner, or a short one.
+    int[] counts = [0, 1, 2, 11, 12, 13, 23, 24, 25, 47, 48, 49, 97, 1000, 4099];
+    foreach (counts as count) {
+        int[] values = randomInts(count, count + 7);
+        // Stable: elements equal by the comparison keep their order.
+        int[] byDigit = usort(values, fn(a, b) => a % 10 - b % 10);
+        int[] byName = usort(values, byTens);
+        int modulus = 7;
+        int[] captured = usort(values, fn(a, b) => a % modulus - b % modulus);
+        println(count, same(byDigit, insertionSort(values, 10)), same(byName, byDigit),
+            same(captured, insertionSort(values, 7)), same(usort(values, fn(a, b) => a - b), sort(values)));
+    }
+
+    // Already sorted, reversed, and all equal.
+    int[] ordered = range(0, 999);
+    println(same(usort(ordered, fn(a, b) => a - b), ordered), same(usort(rsort(ordered), fn(a, b) => a - b), ordered));
+    int[] equal = randomInts(500, 3);
+    println(same(usort(equal, fn(a, b) => 0), equal));
+
+    // A comparison chosen at run time.
+    function(int, int): int compare = fn(a, b) => b - a;
+    if (len(ordered) > 5) {
+        compare = fn(a, b) => a - b;
+    }
+    println(same(usort(rsort(ordered), compare), ordered));
+
+    // Objects, stable by key, and bytes and bools.
+    Item[] items = [];
+    int i = 0;
+    while (i < 300) {
+        items[] = new Item((i * 37) % 11, i);
+        i++;
+    }
+    Item[] sortedItems = usort(items, fn(a, b) => a->key - b->key);
+    bool stable = true;
+    i = 1;
+    while (i < len(sortedItems)) {
+        Item before = sortedItems[i - 1];
+        Item after = sortedItems[i];
+        if (before->key > after->key || (before->key == after->key && before->order > after->order)) {
+            stable = false;
+        }
+        i++;
+    }
+    println(len(sortedItems), stable, sortedItems[0]->key, sortedItems[299]->key);
+    bool[] flags = [];
+    i = 0;
+    while (i < 40) {
+        flags[] = i % 3 == 0;
+        i++;
+    }
+    bool[] flagsSorted = usort(flags, fn(a, b) => (a ? 1 : 0) - (b ? 1 : 0));
+    println(flagsSorted[0], flagsSorted[26], flagsSorted[27], flagsSorted[39]);
+    byte[] bytes = [5, 3, 200, 0, 7, 3, 1, 9, 8, 2, 6, 4, 255, 11, 10];
+    println(usort(bytes, fn(a, b) => to_int(b) - to_int(a)));
+
+    // Strings, sorted while the comparison builds new strings.
+    string[] words = [];
+    i = 0;
+    while (i < 60) {
+        words[] = "w" + to_string((i * 17) % 60);
+        i++;
+    }
+    string[] wordsSorted = usort(words, fn(a, b) => strcmp(a + "", b + ""));
+    println(wordsSorted[0], wordsSorted[1], wordsSorted[59]);
+
+    // A comparison that changes the array being sorted: the sort works on
+    // a copy, so it sees the elements as they were.
+    int[] changing = randomInts(100, 9);
+    int[] changed = usort(changing, function(int a, int b): int {
+        changing[] = a;
+        return a - b;
+    });
+    println(same(changed, sort(randomInts(100, 9))), len(changing) > 100);
+
+    // A sort inside a comparison.
+    int[] outer = usort([3, 1, 2], fn(a, b) => len(usort(randomInts(a * 10, a), fn(x, y) => x - y)) - b * 10);
+    println(outer);
+
+    // Throwing in the insertion runs and in a merge pass leaves no result,
+    // and every element is let go.
+    Item[] many = [];
+    i = 0;
+    while (i < 200) {
+        many[] = new Item(i % 13, i);
+        i++;
+    }
+    int calls = 0;
+    foreach ([5, 150, 600] as limit) {
+        calls = 0;
+        try {
+            Item[] never = usort(many, function(Item a, Item b): int {
+                calls++;
+                if (calls == limit) {
+                    throw new Exception("stop at " + to_string(limit));
+                }
+                return a->key - b->key;
+            });
+            println("not thrown", len(never));
+        } catch (Exception e) {
+            println("error:", e->getMessage());
+        }
+    }
+    println(len(many), many[0]->key, many[199]->key);
+
+    // A null array or a null comparison.
+    int[] missing = null;
+    try {
+        println(usort(missing, fn(a, b) => a - b));
+    } catch (Exception e) {
+        println("error:", e->getMessage());
+    }
+    function(int, int): int nothing = null;
+    try {
+        println(usort([2, 1], nothing));
+    } catch (Exception e) {
+        println("error:", e->getMessage());
+    }
+}
+
+check();

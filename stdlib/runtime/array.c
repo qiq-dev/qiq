@@ -395,29 +395,19 @@ static void *qiq_array_pick(void *array, int64_t size, int32_t flags, const int6
     return result;
 }
 
-// What qiq_array_sort compares: an element kind for sort and rsort, or a
-// comparison function compiled for usort.
+// What qiq_array_sort compares: an element kind for sort and rsort.
 typedef struct {
     const char *data;
     int64_t size;
     int kind;            // 0 int, 1 double, 2 string or char, 3 byte; 10 + one of
-                         // those for its nullable form; -1 for `compare`
+                         // those for its nullable form
     bool descending;
-    int64_t (*compare)(void *closure, const void *left, const void *right);
-    void *closure;
-    bool failed;         // the comparison threw
 } QiqSortOrder;
 
 // <0, 0, or >0 for elements `left` and `right` (indexes into the data).
 static int qiq_sort_compare(QiqSortOrder *order, int64_t left, int64_t right) {
-    const char *a = order->data + left * order->size;
-    const char *b = order->data + right * order->size;
     int result;
-    if (order->kind < 0) {
-        int64_t compared = order->compare(order->closure, a, b);
-        if (qiq_pending_exception != NULL) order->failed = true;
-        result = compared < 0 ? -1 : compared > 0 ? 1 : 0;
-    } else {
+    {
         uint64_t x = qiq_load(order->data, left, order->size), y = qiq_load(order->data, right, order->size);
         int kind = order->kind;
         if (kind >= 10) {
@@ -453,17 +443,15 @@ static int qiq_sort_compare(QiqSortOrder *order, int64_t left, int64_t right) {
 
 // A stable merge sort of the indexes `items[0..count)`, using `scratch`.
 static void qiq_merge_sort(QiqSortOrder *order, int64_t *items, int64_t *scratch, int64_t count) {
-    if (count < 2 || order->failed) return;
+    if (count < 2) return;
     int64_t half = count / 2;
     qiq_merge_sort(order, items, scratch, half);
     qiq_merge_sort(order, items + half, scratch, count - half);
-    if (order->failed) return;
     int64_t left = 0, right = half, out = 0;
     while (left < half && right < count) {
         // Equal elements keep their order: the left one first.
         if (qiq_sort_compare(order, items[right], items[left]) < 0) scratch[out++] = items[right++];
         else scratch[out++] = items[left++];
-        if (order->failed) return;
     }
     while (left < half) scratch[out++] = items[left++];
     while (right < count) scratch[out++] = items[right++];
@@ -479,7 +467,7 @@ static void *qiq_array_sorted(void *array, int64_t size, int32_t flags, QiqSortO
     order->data = QIQ_ARRAY_DATA(array);
     order->size = size;
     qiq_merge_sort(order, items, items + count, count);
-    void *result = order->failed ? NULL : qiq_array_pick(array, size, flags, items, count);
+    void *result = qiq_array_pick(array, size, flags, items, count);
     free(items);
     return result;
 }
@@ -521,7 +509,7 @@ QIQ_VALUE_SORT(qiq_sort_bytes, uint8_t)
 QIQ_GUARDED(void *, qiq_array_sort, NULL, (void *array, int64_t size, int32_t flags, int32_t kind, bool descending),
             (array, size, flags, kind, descending)) {
     if (kind == 2 || kind >= 10) {
-        QiqSortOrder order = {NULL, 0, kind, descending, NULL, NULL, false};
+        QiqSortOrder order = {NULL, 0, kind, descending};
         return qiq_array_sorted(array, size, flags, &order);
     }
     qiq_require_array(array);
@@ -548,16 +536,104 @@ QIQ_GUARDED(void *, qiq_array_sort, NULL, (void *array, int64_t size, int32_t fl
     return result;
 }
 
-// usort(array, compare): `compare` is compiled for the element type, and
-// calls the closure with two elements. Compiled code doesn't jump out of
-// this function when it throws; it leaves the exception pending, which stops
-// the sort, and the compiled code that called usort sees it.
-QIQ_GUARDED(void *, qiq_array_usort, NULL,
-            (void *array, int64_t size, int32_t flags, int64_t (*compare)(void *, const void *, const void *), void *closure),
-            (array, size, flags, compare, closure)) {
+// usort, inlined into compiled code: each usort call compiles its own copy,
+// with its comparison function as a constant, so LLVM can call the
+// comparison directly and inline it. The elements are sorted in a copy of
+// the array (which holds its own references to them), by a stable
+// bottom-up merge sort on the values themselves.
+typedef int64_t (*QiqCompare)(void *closure, const void *left, const void *right);
+
+// A copy of `array` for usort to sort, or NULL (with the exception pending)
+// for a null array.
+__attribute__((noinline)) void *qiq_array_usort_copy(void *array, int64_t size, int32_t flags);
+QIQ_GUARDED(void *, qiq_array_usort_copy, NULL, (void *array, int64_t size, int32_t flags), (array, size, flags)) {
     qiq_require_array(array);
-    QiqSortOrder order = {NULL, 0, -1, false, compare, closure, false};
-    return qiq_array_sorted(array, size, flags, &order);
+    return qiq_array_pick(array, size, flags, NULL, QIQ_ARRAY_LENGTH(array));
+}
+
+// Sorts `values[0..count)` by `compare`, stably; false if it threw (the
+// exception is left pending, and the values are some order of the same
+// elements).
+#define QIQ_USORT(name, type)                                                                              \
+    __attribute__((always_inline)) static inline bool name(type *values, int64_t count, QiqCompare compare, \
+                                                          void *closure) {                                \
+        enum { RUN = 12 };                                                                                 \
+        /* Insertion sort for each run of RUN elements. */                                                 \
+        for (int64_t start = 0; start < count; start += RUN) {                                             \
+            int64_t end = start + RUN < count ? start + RUN : count;                                       \
+            for (int64_t i = start + 1; i < end; i++) {                                                    \
+                type value = values[i];                                                                    \
+                int64_t j = i;                                                                             \
+                while (j > start) {                                                                        \
+                    int64_t compared = compare(closure, &value, &values[j - 1]);                           \
+                    if (__builtin_expect(qiq_pending_exception != NULL, 0)) {                              \
+                        values[j] = value;                                                                 \
+                        return false;                                                                      \
+                    }                                                                                      \
+                    if (compared >= 0) break;                                                              \
+                    values[j] = values[j - 1];                                                             \
+                    j--;                                                                                   \
+                }                                                                                          \
+                values[j] = value;                                                                         \
+            }                                                                                              \
+        }                                                                                                  \
+        if (count <= RUN) return true;                                                                     \
+        type *scratch = malloc((size_t)count * sizeof(type));                                              \
+        if (scratch == NULL) qiq_fatal("out of memory sorting an array");                                  \
+        type *from = values, *to = scratch;                                                                \
+        bool ok = true;                                                                                    \
+        for (int64_t width = RUN; width < count && ok; width *= 2) {                                       \
+            for (int64_t start = 0; start < count; start += 2 * width) {                                   \
+                int64_t middle = start + width < count ? start + width : count;                            \
+                int64_t end = start + 2 * width < count ? start + 2 * width : count;                       \
+                int64_t left = start, right = middle, out = start;                                         \
+                if (ok && middle < end) {                                                                  \
+                    /* Already in order: the two runs need no merging. */                                  \
+                    int64_t compared = compare(closure, &from[middle], &from[middle - 1]);                 \
+                    if (__builtin_expect(qiq_pending_exception != NULL, 0)) ok = false;                    \
+                    else if (compared >= 0) left = right = end;                                            \
+                }                                                                                          \
+                while (ok && left < middle && right < end) {                                               \
+                    /* Equal elements keep their order: the left one first. */                             \
+                    int64_t compared = compare(closure, &from[right], &from[left]);                        \
+                    if (__builtin_expect(qiq_pending_exception != NULL, 0)) {                              \
+                        ok = false;                                                                        \
+                        break;                                                                             \
+                    }                                                                                      \
+                    to[out++] = compared < 0 ? from[right++] : from[left++];                               \
+                }                                                                                          \
+                if (left == end) {                                                                         \
+                    memcpy(to + out, from + start, (size_t)(end - start) * sizeof(type));                  \
+                    continue;                                                                              \
+                }                                                                                          \
+                memcpy(to + out, from + left, (size_t)(middle - left) * sizeof(type));                     \
+                out += middle - left;                                                                      \
+                memcpy(to + out, from + right, (size_t)(end - right) * sizeof(type));                      \
+            }                                                                                              \
+            type *swap = from;                                                                             \
+            from = to;                                                                                     \
+            to = swap;                                                                                     \
+        }                                                                                                  \
+        /* `from` holds every element, whether or not the sort finished. */                                \
+        if (from != values) memcpy(values, from, (size_t)count * sizeof(type));                            \
+        free(scratch);                                                                                     \
+        return ok;                                                                                         \
+    }
+QIQ_USORT(qiq_usort_words, uint64_t)
+QIQ_USORT(qiq_usort_bytes, uint8_t)
+
+__attribute__((always_inline)) void *qiq_array_usort_inline(void *array, int64_t size, int32_t flags, QiqCompare compare,
+                                                            void *closure) {
+    void *result = qiq_array_usort_copy(array, size, flags);
+    if (result == NULL) return NULL;
+    int64_t count = QIQ_ARRAY_LENGTH(result);
+    bool ok = size == 1 ? qiq_usort_bytes(QIQ_ARRAY_DATA(result), count, compare, closure)
+                        : qiq_usort_words(QIQ_ARRAY_DATA(result), count, compare, closure);
+    if (__builtin_expect(!ok, 0)) {
+        qiq_release(result);
+        return NULL;
+    }
+    return result;
 }
 
 // in_array and array_search: the index of the first element equal to

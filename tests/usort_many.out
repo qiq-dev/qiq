@@ -1,0 +1,30 @@
+0 true true true true
+1 true true true true
+2 true true true true
+11 true true true true
+12 true true true true
+13 true true true true
+23 true true true true
+24 true true true true
+25 true true true true
+47 true true true true
+48 true true true true
+49 true true true true
+97 true true true true
+1000 true true true true
+4099 true true true true
+true true
+true
+true
+300 true 0 10
+false true true true
+[255, 200, 11, 10, 9, 8, 7, 6, 5, 4, 3, 3, 2, 1, 0]
+w0 w1 w9
+true true
+[1, 2, 3]
+error: stop at 5
+error: stop at 150
+error: stop at 600
+200 0 4
+error: array is null
+error: called a null function
