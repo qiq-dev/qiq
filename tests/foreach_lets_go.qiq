@@ -1,0 +1,124 @@
+import gc_collect_cycles from "std/memory";
+
+// A foreach lets go of its collection, and of the key and value it holds,
+// when the loop ends, not when the function returns: in top-level code,
+// which never returns, they used to stay until the program exited. Each
+// case loops over values in reference cycles, drops the collection, and
+// asks the cycle collector how many values it freed (none, while the loop
+// still held them).
+class Node {
+    public int id = 0;
+    public Node other = null;
+}
+
+function pairs(int count): Node[] {
+    Node[] nodes = [];
+    int i = 0;
+    while (i < count) {
+        Node a = new Node();
+        Node b = new Node();
+        a->id = i;
+        a->other = b;
+        b->other = a;
+        nodes[] = a;
+        i++;
+    }
+    return nodes;
+}
+
+class Bag implements Iterable<Node> {
+    public Node[] items = [];
+    function iterator(): Iterator<Node> { return new BagIterator(this->items); }
+}
+
+class BagIterator implements Iterator<Node> {
+    private Node[] items;
+    private int position = 0;
+    function __construct(Node[] items) { this->items = items; }
+    function hasNext(): bool { return this->position < len(this->items); }
+    function next(): Node { Node item = this->items[this->position]; this->position++; return item; }
+}
+
+// An array, with elements the loop borrows.
+Node[] nodes = pairs(3);
+int sum = 0;
+foreach (nodes as node) {
+    sum += node->id;
+}
+nodes = [];
+println("array", sum, gc_collect_cycles());
+
+// Left by a break.
+nodes = pairs(3);
+foreach (nodes as node) {
+    if (node->id == 1) {
+        break;
+    }
+}
+nodes = [];
+println("break", gc_collect_cycles());
+
+// A body that replaces the array, so the loop holds each element itself.
+nodes = pairs(3);
+sum = 0;
+foreach (nodes as node) {
+    sum += node->id;
+    nodes = [];
+}
+println("held elements", sum, gc_collect_cycles());
+
+// A map, with keys and values.
+map[string, Node] named = {};
+foreach (pairs(2) as node) {
+    named["n" + to_string(node->id)] = node;
+}
+string keys = "";
+foreach (named as key => node) {
+    keys = keys + key;
+}
+named = {};
+println("map", keys, gc_collect_cycles());
+
+// An object that's Iterable.
+Bag bag = new Bag();
+bag->items = pairs(2);
+sum = 0;
+foreach (bag as node) {
+    sum += node->id + 1;
+}
+bag = new Bag();
+println("iterable", sum, gc_collect_cycles());
+
+// In a loop at the top level, each time round.
+int round = 0;
+int freed = 0;
+while (round < 3) {
+    nodes = pairs(2);
+    foreach (nodes as node) {
+        sum += node->id;
+    }
+    nodes = [];
+    freed += gc_collect_cycles();
+    round++;
+}
+println("rounds", freed);
+
+// A string's characters.
+string letters = "";
+foreach ("héllo" as letter) {
+    letters = letter + letters;
+}
+println("string", letters);
+
+// In a function, where the loop ends before the function returns.
+function count(): int {
+    Node[] local = pairs(2);
+    foreach (local as node) {
+        if (node->id > 5) {
+            return -1;
+        }
+    }
+    local = [];
+    return gc_collect_cycles();
+}
+println("function", count());

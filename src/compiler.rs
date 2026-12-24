@@ -7174,6 +7174,9 @@ impl Emitter {
                     };
                     // The loop holds its own reference, so reassigning the
                     // variable it came from inside the loop can't free it.
+                    // It lets go of that, and of everything held inside the
+                    // loop, when the loop ends (see let_go_since).
+                    let first_slot = self.owned_slots.len();
                     let collection = self.hold(collection, &mut body);
                     // An object: an Iterable<T>'s iterator, or an Iterator<T>.
                     if let ValueType::Class(class_id) = collection.value_type {
@@ -7182,6 +7185,8 @@ impl Emitter {
                         body.push_str(&ir);
                         if loop_terminated {
                             terminated = true;
+                        } else {
+                            self.let_go_since(first_slot, &mut body);
                         }
                         continue;
                     }
@@ -7376,6 +7381,7 @@ impl Emitter {
                         "{increment_label}:\n  {index_next} = add i64 {index_at_body}, 1\n  store i64 {index_next}, ptr {slot}, align 8\n  br label %{test_label}\n"
                     ));
                     body.push_str(&format!("{end_label}:\n"));
+                    self.let_go_since(first_slot, &mut body);
                 }
             }
         }
@@ -8485,6 +8491,20 @@ impl Emitter {
         let slot = self.owned_slot();
         self.store_owned(&slot, &operand, body);
         Value { operand, ..value }
+    }
+
+    /// Releases what the owned slots made since the first `first` hold, and
+    /// empties them, so the release before each return finds nothing
+    /// there. A foreach does this where the loop ends, for its collection,
+    /// key and value, and the variables its body declared: none of them can
+    /// be used after the loop (variables are block-scoped, and a closure's
+    /// slots are its own), and otherwise they'd stay until the function
+    /// returns, and in a program's top-level code, which never returns,
+    /// until it exits.
+    fn let_go_since(&mut self, first: usize, body: &mut String) {
+        for slot in self.owned_slots[first..].to_vec() {
+            self.store_owned(&slot, "null", body);
+        }
     }
 
     /// Releases the owned slots before each `ret` in a function's IR.
