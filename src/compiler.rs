@@ -5407,7 +5407,7 @@ const ARRAY_DATA_OFFSET: usize = 8;
 /// only accesses that are certainly to a header or an element are tagged.
 const TBAA_ARRAY_HEADER: &str = "!tbaa !9001";
 const TBAA_ARRAY_ELEMENT: &str = "!tbaa !9002";
-const TBAA_DEFINITIONS: &str = "\nattributes #9990 = { cold }\n!9000 = !{!\"qiq\"}\n!9003 = !{!\"array header\", !9000, i64 0}\n!9004 = !{!\"array element\", !9000, i64 0}\n!9001 = !{!9003, !9003, i64 0}\n!9002 = !{!9004, !9004, i64 0}\n";
+const TBAA_DEFINITIONS: &str = "\nattributes #9990 = { cold }\n!9010 = !{}\n!9000 = !{!\"qiq\"}\n!9003 = !{!\"array header\", !9000, i64 0}\n!9004 = !{!\"array element\", !9000, i64 0}\n!9001 = !{!9003, !9003, i64 0}\n!9002 = !{!9004, !9004, i64 0}\n";
 /// The attribute group of calls that only happen when an exception is
 /// thrown (defined with TBAA_DEFINITIONS): marked cold, LLVM keeps them out
 /// of line, and its hot/cold splitting (see src/qiq.rs) moves the code
@@ -5417,6 +5417,12 @@ const TBAA_DEFINITIONS: &str = "\nattributes #9990 = { cold }\n!9000 = !{!\"qiq\
 const COLD: &str = "#9990";
 
 /// A check's failing branch: rarely taken.
+/// On the store and loads of a function value's code pointer, which is set
+/// when the closure object is made and never changes: LLVM may then take a
+/// load from the store before it, across calls it can't see into, and so
+/// call the function directly (and inline it) when it knows which closure
+/// it has, as when map/filter/reduce calls its argument.
+const CODE_POINTER: &str = "!invariant.group !9010";
 const UNLIKELY_TRUE: &str = "!prof !{!\"branch_weights\", i32 1, i32 1048575}";
 const LIKELY_TRUE: &str = "!prof !{!\"branch_weights\", i32 1048575, i32 1}";
 
@@ -12011,7 +12017,7 @@ impl Emitter {
         let object = self.new_register();
         let at = self.new_register();
         body.push_str(&format!(
-            "  {object} = call nonnull ptr @qiq_object_new(i64 {field_count}, i64 {class_id})\n  {at} = getelementptr inbounds i64, ptr {object}, i64 {OBJECT_HEADER_FIELDS}\n  store ptr @{symbol}, ptr {at}, align 8\n"
+            "  {object} = call nonnull ptr @qiq_object_new(i64 {field_count}, i64 {class_id})\n  {at} = getelementptr inbounds i64, ptr {object}, i64 {OBJECT_HEADER_FIELDS}\n  store ptr @{symbol}, ptr {at}, align 8, {CODE_POINTER}\n"
         ));
         for (index, (capture, variable)) in captures.iter().enumerate() {
             let pointer = if capture.name == "this" {
@@ -12111,7 +12117,7 @@ impl Emitter {
         let at = self.new_register();
         let function = self.new_register();
         body.push_str(&format!(
-            "  {at} = getelementptr inbounds i64, ptr {}, i64 {OBJECT_HEADER_FIELDS}\n  {function} = load ptr, ptr {at}, align 8\n",
+            "  {at} = getelementptr inbounds i64, ptr {}, i64 {OBJECT_HEADER_FIELDS}\n  {function} = load ptr, ptr {at}, align 8, {CODE_POINTER}\n",
             callee.operand
         ));
         let operands = operands.join(", ");
@@ -12167,7 +12173,7 @@ impl Emitter {
         let object = self.new_register();
         let at = self.new_register();
         body.push_str(&format!(
-            "  {object} = call nonnull ptr @qiq_object_new(i64 {}, i64 {class_id})\n  {at} = getelementptr inbounds i64, ptr {object}, i64 {OBJECT_HEADER_FIELDS}\n  store ptr @qiq.reference.{symbol}, ptr {at}, align 8\n",
+            "  {object} = call nonnull ptr @qiq_object_new(i64 {}, i64 {class_id})\n  {at} = getelementptr inbounds i64, ptr {object}, i64 {OBJECT_HEADER_FIELDS}\n  store ptr @qiq.reference.{symbol}, ptr {at}, align 8, {CODE_POINTER}\n",
             OBJECT_HEADER_FIELDS + 1
         ));
         Ok(self.own(Value { value_type, operand: object, slot: None }))
@@ -12371,7 +12377,7 @@ impl Emitter {
         }
         self.compare_adapters.push(symbol.clone());
         self.closure_functions.push_str(&format!(
-            "define internal i64 @{symbol}(ptr %closure, ptr %left, ptr %right) {{\nentry:\n  %a = load {llvm}, ptr %left, align 1\n  %b = load {llvm}, ptr %right, align 1\n  %at = getelementptr inbounds i64, ptr %closure, i64 {OBJECT_HEADER_FIELDS}\n  %function = load ptr, ptr %at, align 8\n  %result = call i64 %function(ptr %closure, {llvm} %a, {llvm} %b)\n  ret i64 %result\n}}\n\n"
+            "define internal i64 @{symbol}(ptr %closure, ptr %left, ptr %right) {{\nentry:\n  %a = load {llvm}, ptr %left, align 1\n  %b = load {llvm}, ptr %right, align 1\n  %at = getelementptr inbounds i64, ptr %closure, i64 {OBJECT_HEADER_FIELDS}\n  %function = load ptr, ptr %at, align 8, {CODE_POINTER}\n  %result = call i64 %function(ptr %closure, {llvm} %a, {llvm} %b)\n  ret i64 %result\n}}\n\n"
         ));
         symbol
     }

@@ -1,0 +1,86 @@
+// Calls through function values and `array[] = value`, whose common cases
+// compiled code does inline: a function value's code is known once the
+// closure is made, and an array with room takes the value in place. The
+// rare cases still behave: a null function or array throws, and a full
+// array grows.
+
+function twice(int x): int {
+    return x * 2;
+}
+
+function show(int[] values): string {
+    string text = "";
+    foreach (values as value) {
+        text = text + (text == "" ? "" : ",") + to_string(value);
+    }
+    return text;
+}
+
+function apply(int[] values, function(int): int change): int[] {
+    int[] result = [];
+    foreach (values as value) {
+        result[] = change(value);
+    }
+    return result;
+}
+
+// A closure, a named function used as a value, and one chosen at run time.
+int[] values = [1, 2, 3, 4, 5];
+println(show(apply(values, fn(int x) => x + 1)));
+println(show(apply(values, twice)));
+function(int): int chosen = len(values) > 3 ? twice : fn(int x) => -x;
+println(show(apply(values, chosen)));
+int offset = 10;
+println(show(apply(values, fn(int x) => x + offset)));
+
+// usort calls its comparison through a function value too.
+string[] words = ["pear", "fig", "banana", "kiwi"];
+words = usort(words, fn(string a, string b) => len(a) - len(b));
+println(implode(",", words));
+
+// A null function value throws when called.
+function(int): int missing = null;
+try {
+    println(missing(1));
+} catch (RuntimeException e) {
+    println("caught:", e->getMessage());
+}
+try {
+    apply(values, missing);
+} catch (RuntimeException e) {
+    println("caught:", e->getMessage());
+}
+
+// Pushing: growing from empty, past the first few capacities, for 8-byte
+// and 1-byte elements.
+int[] numbers = [];
+byte[] bytes = [];
+bool[] flags = [];
+int i = 0;
+while (i < 1000) {
+    numbers[] = i;
+    bytes[] = to_byte(i % 256);
+    flags[] = i % 3 == 0;
+    i++;
+}
+int sum = 0;
+int byteSum = 0;
+int trues = 0;
+i = 0;
+while (i < 1000) {
+    sum += numbers[i];
+    byteSum += to_int(bytes[i]);
+    if (flags[i]) {
+        trues++;
+    }
+    i++;
+}
+println(len(numbers), sum, len(bytes), byteSum, len(flags), trues);
+
+// Pushing to a null array throws.
+int[] nothing = null;
+try {
+    nothing[] = 1;
+} catch (RuntimeException e) {
+    println("caught:", e->getMessage());
+}

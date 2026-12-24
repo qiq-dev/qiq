@@ -550,7 +550,15 @@ int64_t qiq_stdlib_gc_collect_cycles(void) {
     return qiq_collect_cycles();
 }
 
-// Before calling a function value: a null one throws.
-QIQ_GUARDED_VOID(qiq_check_callable, (void *function), (function)) {
-    if (function == NULL) qiq_throw(QIQ_RUNTIME_EXCEPTION, "called a null function");
+// Before calling a function value: a null one throws. The check is inlined
+// into compiled code (the runtime is linked in before optimizing, as with
+// qiq_retain); only a null function calls the guarded part that throws.
+__attribute__((noinline, cold)) void qiq_check_callable_slow(void *function);
+QIQ_GUARDED_VOID(qiq_check_callable_slow, (void *function), (function)) {
+    (void)function;
+    qiq_throw(QIQ_RUNTIME_EXCEPTION, "called a null function");
+}
+
+__attribute__((always_inline)) void qiq_check_callable(void *function) {
+    if (__builtin_expect(function == NULL, 0)) qiq_check_callable_slow(function);
 }

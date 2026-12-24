@@ -131,13 +131,29 @@ static void qiq_reserve(void *array, int64_t needed, int64_t size) {
     QIQ_ARRAY_CAPACITY(array) = grown;
 }
 
-// array_push(array, value): adds to the end.
-QIQ_GUARDED_VOID(qiq_array_push, (void *array, int64_t size, uint64_t value), (array, size, value)) {
+// array_push(array, value), and `array[] = value`: adds to the end. An
+// array with room is the common case, inlined into compiled code (the
+// runtime is linked in before optimizing, as with qiq_retain); growing it,
+// or a null array, goes to the guarded slow path.
+__attribute__((noinline, cold)) void qiq_array_push_slow(void *array, int64_t size, uint64_t value);
+QIQ_GUARDED_VOID(qiq_array_push_slow, (void *array, int64_t size, uint64_t value), (array, size, value)) {
     qiq_require_array(array);
     int64_t length = QIQ_ARRAY_LENGTH(array);
     qiq_reserve(array, length + 1, size);
     qiq_store(QIQ_ARRAY_DATA(array), length, size, value);
     QIQ_ARRAY_LENGTH(array) = length + 1;
+}
+
+__attribute__((always_inline)) void qiq_array_push(void *array, int64_t size, uint64_t value) {
+    if (__builtin_expect(array != NULL, 1)) {
+        int64_t length = QIQ_ARRAY_LENGTH(array);
+        if (__builtin_expect(length < QIQ_ARRAY_CAPACITY(array), 1)) {
+            qiq_store(QIQ_ARRAY_DATA(array), length, size, value);
+            QIQ_ARRAY_LENGTH(array) = length + 1;
+            return;
+        }
+    }
+    qiq_array_push_slow(array, size, value);
 }
 
 // array_pop(array): removes and returns the last element.
