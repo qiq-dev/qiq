@@ -1,0 +1,27 @@
+ints 10 7 true true
+ints 10 1000 true true
+ints 10 2147483648 true true
+ints 255 7 true true
+ints 255 1000 true true
+ints 255 2147483648 true true
+ints 256 7 true true
+ints 256 1000 true true
+ints 256 2147483648 true true
+ints 257 7 true true
+ints 257 1000 true true
+ints 257 2147483648 true true
+ints 1000 7 true true
+ints 1000 1000 true true
+ints 1000 2147483648 true true
+ints 5000 7 true true
+ints 5000 1000 true true
+ints 5000 2147483648 true true
+doubles 10 true true
+doubles 255 true true
+doubles 256 true true
+doubles 257 true true
+doubles 1000 true true
+doubles 5000 true true
+-++-+-+-+-+-++-+-+-+-+-++-+-+-+-+-++-+-+-+-+-++-+-+-+-+-++-+-+-+-+-++-+-+-+-+-++-+-+-+-+-++-+-+-+-+-++-+-+-+-+-++-+-+-+-+-++-+-+-+-+-++-+-+-+-+-++-+-+-+-+-++-+-+-+-+-++-+-+-+-+-++-+-+-+-+-++-+-+-+-+-++-+-+-+-+-++-+-+-+-+
+nan 400 1 false
+[3, 1, 2] [1, 2, 3] 300 1 1 300

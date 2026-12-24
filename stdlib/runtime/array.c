@@ -522,6 +522,61 @@ QIQ_VALUE_SORT(qiq_sort_ints, int64_t)
 QIQ_VALUE_SORT(qiq_sort_doubles, double)
 QIQ_VALUE_SORT(qiq_sort_bytes, uint8_t)
 
+// sort() of ints and doubles, from QIQ_RADIX_MIN elements: an LSD radix
+// sort, a byte at a time, of keys that order as unsigned numbers as the
+// values order. An int's key is its bits with the sign bit flipped; a
+// double's is its bits with the sign bit set, or all of them flipped when
+// it's negative, so -1.0 comes before -0.5. -0.0 has 0.0's key, so the two
+// keep their order, as the stable merge sort keeps them, which makes the
+// result the merge sort's. A pass whose byte is the same in every key is
+// skipped (ints below 2^31 need 4 passes, not 8). Doubles with a NaN, which
+// is unordered, and shorter arrays use the merge sort.
+enum { QIQ_RADIX_MIN = 256 };
+
+static inline uint64_t qiq_radix_key(uint64_t word, bool doubles) {
+    if (!doubles) return word ^ (UINT64_C(1) << 63);
+    if (word == (UINT64_C(1) << 63)) word = 0;  // -0.0 as 0.0
+    return (word >> 63) ? ~word : word | (UINT64_C(1) << 63);
+}
+
+static void qiq_radix_sort(uint64_t *values, uint64_t *scratch, int64_t count, bool doubles) {
+    // A histogram of each byte of the keys, all in one pass.
+    int64_t (*counts)[256] = calloc(8, sizeof *counts);
+    if (counts == NULL) qiq_fatal("out of memory sorting an array");
+    for (int64_t i = 0; i < count; i++) {
+        uint64_t key = qiq_radix_key(values[i], doubles);
+        for (int byte = 0; byte < 8; byte++) counts[byte][(key >> (8 * byte)) & 0xff]++;
+    }
+    uint64_t first = qiq_radix_key(values[0], doubles);
+    uint64_t *from = values, *to = scratch;
+    for (int byte = 0; byte < 8; byte++) {
+        int shift = 8 * byte;
+        if (counts[byte][(first >> shift) & 0xff] == count) continue;  // every key has this byte
+        int64_t offsets[256];
+        int64_t total = 0;
+        for (int digit = 0; digit < 256; digit++) {
+            offsets[digit] = total;
+            total += counts[byte][digit];
+        }
+        for (int64_t i = 0; i < count; i++) {
+            uint64_t word = from[i];
+            to[offsets[(qiq_radix_key(word, doubles) >> shift) & 0xff]++] = word;
+        }
+        uint64_t *swap = from;
+        from = to;
+        to = swap;
+    }
+    if (from != values) memcpy(values, from, (size_t)count * sizeof(uint64_t));
+    free(counts);
+}
+
+static bool qiq_has_nan(const double *values, int64_t count) {
+    for (int64_t i = 0; i < count; i++) {
+        if (values[i] != values[i]) return true;
+    }
+    return false;
+}
+
 // sort(array) and rsort(array): ints, doubles, strings and chars (by their
 // bytes, so by Unicode code point), or bytes and bools.
 QIQ_GUARDED(void *, qiq_array_sort, NULL, (void *array, int64_t size, int32_t flags, int32_t kind, bool descending),
@@ -538,7 +593,9 @@ QIQ_GUARDED(void *, qiq_array_sort, NULL, (void *array, int64_t size, int32_t fl
     memcpy(values, QIQ_ARRAY_DATA(array), (size_t)(count * size));
     void *scratch = malloc((size_t)(count * size));
     if (scratch == NULL) qiq_fatal("out of memory sorting an array");
-    if (kind == 0) qiq_sort_ints(values, scratch, count);
+    if (kind == 0 && count >= QIQ_RADIX_MIN) qiq_radix_sort(values, scratch, count, false);
+    else if (kind == 0) qiq_sort_ints(values, scratch, count);
+    else if (kind == 1 && count >= QIQ_RADIX_MIN && !qiq_has_nan(values, count)) qiq_radix_sort(values, scratch, count, true);
     else if (kind == 1) qiq_sort_doubles(values, scratch, count);
     else qiq_sort_bytes(values, scratch, count);
     free(scratch);

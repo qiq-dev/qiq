@@ -1,0 +1,181 @@
+// sort and rsort of ints and doubles: from 256 elements a radix sort, below
+// that a merge sort; both give the same order. Each result is checked
+// against an insertion sort written here, which is stable, as both are:
+// -0.0 and 0.0 compare equal, so they keep the order they were in.
+import is_nan from "std/math";
+
+int seed = 12345;
+
+function next(int seed): int {
+    return (seed * 1103515245 + 12345) % 2147483648;
+}
+
+function insertionInts(int[] values): int[] {
+    int[] sorted = values[0:len(values)];
+    int i = 1;
+    while (i < len(sorted)) {
+        int value = sorted[i];
+        int j = i;
+        while (j > 0 && value < sorted[j - 1]) {
+            sorted[j] = sorted[j - 1];
+            j--;
+        }
+        sorted[j] = value;
+        i++;
+    }
+    return sorted;
+}
+
+function insertionDoubles(double[] values): double[] {
+    double[] sorted = values[0:len(values)];
+    int i = 1;
+    while (i < len(sorted)) {
+        double value = sorted[i];
+        int j = i;
+        while (j > 0 && value < sorted[j - 1]) {
+            sorted[j] = sorted[j - 1];
+            j--;
+        }
+        sorted[j] = value;
+        i++;
+    }
+    return sorted;
+}
+
+// The same doubles, bit for bit: to_string tells -0.0 from 0.0.
+function sameDoubles(double[] a, double[] b): bool {
+    if (len(a) != len(b)) {
+        return false;
+    }
+    int i = 0;
+    while (i < len(a)) {
+        if (to_string(a[i]) != to_string(b[i])) {
+            return false;
+        }
+        i++;
+    }
+    return true;
+}
+
+function reversedInts(int[] values): int[] {
+    int[] result = [];
+    int i = len(values) - 1;
+    while (i >= 0) {
+        result[] = values[i];
+        i--;
+    }
+    return result;
+}
+
+function reversedDoubles(double[] values): double[] {
+    double[] result = [];
+    int i = len(values) - 1;
+    while (i >= 0) {
+        result[] = values[i];
+        i--;
+    }
+    return result;
+}
+
+// Ints: small and wide ranges, negatives, duplicates, and the extremes.
+foreach ([10, 255, 256, 257, 1000, 5000] as count) {
+    foreach ([7, 1000, 2147483648] as range) {
+        int[] values = [];
+        int i = 0;
+        while (i < count) {
+            seed = next(seed);
+            int value = seed % range - range / 2;
+            if (range == 2147483648) {
+                value = value * 4294967296 + seed;
+            }
+            values[] = value;
+            i++;
+        }
+        if (count >= 256) {
+            values[3] = -9223372036854775807 - 1;
+            values[5] = 9223372036854775807;
+            values[7] = 0;
+        }
+        int[] expected = insertionInts(values);
+        bool ascending = sort(values) == expected;
+        bool descending = rsort(values) == reversedInts(expected);
+        println("ints", count, range, ascending, descending);
+    }
+}
+
+// Doubles: fractions, negatives, -0.0 and 0.0 mixed, and infinities.
+double infinity = 1.0e308 * 10.0;
+foreach ([10, 255, 256, 257, 1000, 5000] as count) {
+    double[] values = [];
+    int i = 0;
+    while (i < count) {
+        seed = next(seed);
+        double value = to_double(seed % 2001 - 1000) / 8.0;
+        if (seed % 13 == 0) {
+            value = -0.0;
+        } else if (seed % 13 == 1) {
+            value = 0.0;
+        } else if (seed % 97 == 2) {
+            value = infinity;
+        } else if (seed % 97 == 3) {
+            value = -infinity;
+        }
+        values[] = value;
+        i++;
+    }
+    double[] expected = insertionDoubles(values);
+    double[] sorted = sort(values);
+    double[] backwards = rsort(values);
+    println("doubles", count, sameDoubles(sorted, expected), sameDoubles(backwards, reversedDoubles(expected)));
+}
+
+// The order of -0.0 and 0.0, which compare equal, shown.
+double[] zeros = [];
+int z = 0;
+while (z < 300) {
+    zeros[] = z % 3 == 0 ? -0.0 : (z % 3 == 1 ? 0.0 : to_double(z % 5) - 2.0);
+    z++;
+}
+double[] sortedZeros = sort(zeros);
+string signs = "";
+foreach (sortedZeros as value) {
+    if (value == 0.0) {
+        signs = signs + (to_string(value) == "-0" ? "-" : "+");
+    }
+}
+println(signs);
+
+// With a NaN: the merge sort, as before; every other value in order.
+double[] withNan = [];
+int k = 0;
+while (k < 400) {
+    seed = next(seed);
+    withNan[] = k == 200 ? infinity - infinity : to_double(seed % 1000);
+    k++;
+}
+double[] sortedNan = sort(withNan);
+int nans = 0;
+bool ordered = true;
+double previous = -infinity;
+foreach (sortedNan as value) {
+    if (is_nan(value)) {
+        nans++;
+    } else {
+        if (value < previous) {
+            ordered = false;
+        }
+        previous = value;
+    }
+}
+println("nan", len(sortedNan), nans, ordered);
+
+// The array sorted is unchanged.
+int[] original = [3, 1, 2];
+int[] big = [];
+int b = 0;
+while (b < 300) {
+    big[] = 300 - b;
+    b++;
+}
+int[] sortedBig = sort(big);
+println(original, sort(original), big[0], big[299], sortedBig[0], sortedBig[299]);

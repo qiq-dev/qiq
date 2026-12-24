@@ -8433,12 +8433,6 @@ impl Emitter {
         expression: &Expr,
         types: &HashMap<String, ValueType>,
     ) -> Option<ValueType> {
-        const QUIET_MATH: [&str; 20] = [
-            "qiq_stdlib_floor", "qiq_stdlib_ceil", "qiq_stdlib_sqrt", "qiq_stdlib_exp", "qiq_stdlib_log10", "qiq_stdlib_log2",
-            "qiq_stdlib_sin", "qiq_stdlib_cos", "qiq_stdlib_tan", "qiq_stdlib_asin", "qiq_stdlib_acos", "qiq_stdlib_atan",
-            "qiq_stdlib_atan2", "qiq_stdlib_hypot", "qiq_stdlib_deg2rad", "qiq_stdlib_rad2deg", "qiq_stdlib_pi", "qiq_stdlib_is_nan",
-            "qiq_stdlib_is_finite", "qiq_stdlib_is_infinite",
-        ];
         let value = |expression: &Expr| self.quiet_value(class_id, method, functions, expression, types);
         let number = |value_type: Option<ValueType>| matches!(value_type, Some(ValueType::Int | ValueType::Double));
         match expression {
@@ -16284,8 +16278,9 @@ impl Emitter {
                     ));
                     register
                 };
-                // A quiet function can't throw (see quiet_functions).
-                if !self.quiet_functions.contains_key(&symbol) {
+                // A quiet function can't throw (see quiet_functions), nor can
+                // the math functions in QUIET_MATH.
+                if !self.quiet_functions.contains_key(&symbol) && !QUIET_MATH.contains(&symbol.as_str()) {
                     self.emit_exception_check(body);
                 }
                 Ok(self.own(Value {
@@ -17479,6 +17474,16 @@ fn sprintf_arguments_required(format: &str) -> Result<usize, String> {
 /// arrays, maps, and objects.
 /// The math functions from std/math, by symbol, that take and return
 /// numbers, so can't reach the program's values (see releases_nothing).
+/// The math functions from std/math that can't throw: C's math functions
+/// with nothing around them (stdlib/runtime/math.c), so a call to one skips
+/// the exception check. (log isn't one: it throws for a bad base.)
+const QUIET_MATH: [&str; 20] = [
+    "qiq_stdlib_floor", "qiq_stdlib_ceil", "qiq_stdlib_sqrt", "qiq_stdlib_exp", "qiq_stdlib_log10", "qiq_stdlib_log2",
+    "qiq_stdlib_sin", "qiq_stdlib_cos", "qiq_stdlib_tan", "qiq_stdlib_asin", "qiq_stdlib_acos", "qiq_stdlib_atan",
+    "qiq_stdlib_atan2", "qiq_stdlib_hypot", "qiq_stdlib_deg2rad", "qiq_stdlib_rad2deg", "qiq_stdlib_pi", "qiq_stdlib_is_nan",
+    "qiq_stdlib_is_finite", "qiq_stdlib_is_infinite",
+];
+
 fn is_pure_math(symbol: &str) -> bool {
     const PURE_MATH: [&str; 22] = [
         "qiq_stdlib_floor", "qiq_stdlib_ceil", "qiq_stdlib_round", "qiq_stdlib_sqrt", "qiq_stdlib_exp", "qiq_stdlib_log",
@@ -20831,6 +20836,29 @@ mod tests {
         assert_eq!(retains("function g(I i, int n): int { print(i->w); return n; }"), 1);
         assert_eq!(retains("function h(I i): void { print(i->w); } function g(I i, int n): int { h(i); return n; }"), 1);
         assert_eq!(retains("function g(I i, int n): int { throw new Exception(\"x\"); }"), 1);
+    }
+
+    #[test]
+    fn math_that_cant_throw_skips_the_exception_check() {
+        // How many exception checks follow calls in `g`, which calls `call`.
+        let checks = |call: &str| {
+            let source = format!(
+                "import sqrt, sin, atan2, floor, log from \"std/math\";
+                function g(double x): double {{ print(1); return {call}; }}
+                double d = g(2.0);"
+            );
+            let ir = compile_source(&source).unwrap_or_else(|error| panic!("{error}\n{source}"));
+            let start = ir.find("define double @g(").unwrap();
+            let function = &ir[start..];
+            function[..function.find("\n}").unwrap()].matches("%pending").count()
+        };
+        // print's check is always there.
+        let baseline = checks("x");
+        for call in ["sqrt(x)", "sin(x) + atan2(x, 1.0)", "floor(sqrt(x))"] {
+            assert_eq!(checks(call), baseline, "{call}");
+        }
+        // log throws for a bad base.
+        assert!(checks("log(x, 2.0)") > baseline);
     }
 
     #[test]
