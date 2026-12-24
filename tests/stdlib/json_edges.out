@@ -1,0 +1,86 @@
+0 -0
+-0 0
+1 -1
+-1 1
+0.1 -0.1
+0.2 -0.2
+0.30000000000000004 -0.30000000000000004
+24.75 -24.75
+0.3333333333333333 -0.3333333333333333
+0.6666666666666666 -0.6666666666666666
+100 -100
+1000000000000000 -1000000000000000
+999999999999999 -999999999999999
+999999999999999.9 -999999999999999.9
+10000000000000000 -10000000000000000
+1.0e+17 -1.0e+17
+1.0e+18 -1.0e+18
+1.0e+21 -1.0e+21
+0.001 -0.001
+0.00123 -0.00123
+0.000999 -0.000999
+0.0001 -0.0001
+1.0e-5 -1.0e-5
+1.005 -1.005
+4.35 -4.35
+8.41 -8.41
+12345678.9 -12345678.9
+123456.000001 -123456.000001
+9007199254740992 -9007199254740992
+5.0e-324 -5.0e-324
+1.7976931348623157e+308 -1.7976931348623157e+308
+2.2250738585072014e-308 -2.2250738585072014e-308
+1.0e-310 -1.0e-310
+0.07 -0.07
+3.0e-5 -3.0e-5
+123456789012345.67 -123456789012345.67
+doubles that read back differently: 0
+[0,-0,-0,0.5,100,0.01,2500,1.0e+22,1.0e+23,1.5e-22,1.0e-23,123456789012345,123456789012345.6,1.2345678901234568e+18]
+[1.0e-6,0.30000000000000004,1.7976931348623157e+308,5.0e-324,0,9007199254740992,-1.225,0,1.0e+22]
+$[0]: number is outside the double range
+$[0]: number is outside the double range
+$[0]: number is outside the double range
+[0, 0, 7, -7, 999999999999999999, -999999999999999999, 1000000000000000000, 9223372036854775807, -9223372036854775808]
+$[0]: number is outside the int range
+$[0]: number is outside the int range
+$[0]: number is outside the int range
+$[0]: expected int, found a number with a fraction or exponent
+$[0]: expected int, found a number with a fraction or exponent
+syntax error at line 1, column 3: expected ',' or ']'
+syntax error at line 1, column 3: expected a digit
+[0,1,255]
+$[0]: number is outside the byte range (0 to 255)
+$[0]: number is outside the byte range (0 to 255)
+{"x":1.5,"y":-2,"label":"a","count":3,"mark":"m","level":9}
+{"x":1.5,"y":-2,"label":"a","count":3,"mark":"m","level":9}
+{"x":2,"y":0,"label":"second","count":0,"mark":null,"level":0}
+{"x":4,"y":0,"label":"none","count":0,"mark":null,"level":0}
+{"x":0,"y":0,"label":"none","count":0,"mark":null,"level":0}
+{"x":5,"y":0,"label":"escaped key","count":6,"mark":null,"level":0}
+{"x":0,"y":0,"label":"tab\tnew\nline \"q\" back\\slash / é 😀","count":0,"mark":null,"level":0}
+{"x":0,"y":0,"label":"café plain UTF-8","count":0,"mark":"é","level":0}
+{"x":0,"y":0,"label":"none","count":0,"mark":"€","level":0}
+$.mark: expected char, found a string that isn't one character
+$.mark: expected char, found a string that isn't one character
+{"x":0,"y":0,"label":"","count":0,"mark":null,"level":0}
+$.x: expected double, found a string
+$.count: expected int, found a number with a fraction or exponent
+$.label: expected string, found a number
+$.label: strings can't contain \u0000
+syntax error at line 1, column 17: expected a valid escape (\" \\ \/ \b \f \n \r \t \uXXXX)
+syntax error at line 1, column 24: unexpected end of JSON, expected '"' to end the string
+syntax error at line 1, column 10: expected ':' after the key
+syntax error at line 1, column 9: expected a string key
+$: expected Labeled, found an array
+$.level: number is outside the byte range (0 to 255)
+$.kids[1].kids[0].value: expected int, found a string
+$["quote"d"]: expected int, found a string
+$[""]: expected int, found a string
+$.two: key "two" is not a valid int
+$["the second"].y: expected double, found a bool
+$.kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids:
+0
+$.kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids:
+["","plain","quote \" and backslash \\","tab\tnewline\ncarriage\r","café €","end\\","\"","\u0001\u001f"]
+{"x":0.5,"y":0,"label":"none","count":0,"mark":"q","level":0}
+{"0.5":1,"-0":2,"1.0e+20":3,"0.1":4} {"-5":true,"0":false}

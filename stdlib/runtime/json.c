@@ -10,6 +10,7 @@
 // against the descriptor. Errors are returned up the parse (freeing what was
 // built) and thrown as JsonException at the top, so bad input doesn't leak.
 #include <errno.h>
+#include <float.h>
 #include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -159,6 +160,59 @@ static int64_t qiq_class_fields(int64_t class_id, QiqFieldVisitor visit, void *c
     return field_count;
 }
 
+// A class's public fields, read from qiq_class_json once, the first time
+// json_encode or json_decode meets the class.
+typedef struct {
+    const char *name;
+    size_t name_length;
+    int64_t slot;
+    const char *descriptor;
+    bool first_of_name;  // no earlier field has this name
+} QiqJsonField;
+
+typedef struct {
+    int64_t field_count;  // all fields, public or not
+    size_t count;
+    QiqJsonField *fields;
+} QiqJsonClass;
+
+static QiqJsonClass **qiq_json_classes;
+static size_t qiq_json_class_capacity;
+
+static bool qiq_collect_field(void *context, const char *name, size_t name_length, int64_t slot, const char *descriptor) {
+    QiqJsonClass *class = context;
+    QiqJsonField *grown = realloc(class->fields, (class->count + 1) * sizeof *grown);
+    if (grown == NULL) qiq_fatal("out of memory");
+    class->fields = grown;
+    bool first = true;
+    for (size_t index = 0; index < class->count && first; index++) {
+        first = !(grown[index].name_length == name_length && memcmp(grown[index].name, name, name_length) == 0);
+    }
+    grown[class->count++] = (QiqJsonField){name, name_length, slot, descriptor, first};
+    return true;
+}
+
+static const QiqJsonClass *qiq_json_class(int64_t class_id) {
+    size_t index = (size_t)class_id;
+    if (index >= qiq_json_class_capacity) {
+        size_t capacity = qiq_json_class_capacity ? qiq_json_class_capacity : 64;
+        while (capacity <= index) capacity *= 2;
+        QiqJsonClass **grown = realloc(qiq_json_classes, capacity * sizeof *grown);
+        if (grown == NULL) qiq_fatal("out of memory");
+        memset(grown + qiq_json_class_capacity, 0, (capacity - qiq_json_class_capacity) * sizeof *grown);
+        qiq_json_classes = grown;
+        qiq_json_class_capacity = capacity;
+    }
+    if (qiq_json_classes[index] == NULL) {
+        QiqJsonClass *class = calloc(1, sizeof *class);
+        if (class == NULL) qiq_fatal("out of memory");
+        bool special = qiq_class_json[class_id][0] == '!';
+        class->field_count = qiq_class_fields(class_id, special ? NULL : qiq_collect_field, class);
+        qiq_json_classes[index] = class;
+    }
+    return qiq_json_classes[index];
+}
+
 // ---------------------------------------------------------------------------
 // Output buffer
 
@@ -279,7 +333,9 @@ static void qiq_encode_string(QiqBuffer *out, const char *text) {
     qiq_buffer_add(out, "\"", 1);
     const unsigned char *cursor = (const unsigned char *)text;
     const unsigned char *run = cursor;
-    for (; *cursor != '\0'; cursor++) {
+    for (;; cursor++) {
+        while (*cursor >= 0x20 && *cursor != '"' && *cursor != '\\') cursor++;
+        if (*cursor == '\0') break;
         const char *escape = NULL;
         char unicode[8];
         switch (*cursor) {
@@ -309,13 +365,48 @@ static void qiq_encode_string(QiqBuffer *out, const char *text) {
 // json_encode writes it: plain notation unless the exponent is below -4 or
 // above 17 ("1.0e+20"), and no ".0" on whole numbers.
 static void qiq_format_double(char *out, size_t size, double value) {
-    char scientific[40];
-    int precision = 1;
-    for (; precision < 17; precision++) {
-        snprintf(scientific, sizeof scientific, "%.*e", precision - 1, value);
-        if (strtod(scientific, NULL) == value) break;
+    static const double powers[] = {1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8};
+    double magnitude = fabs(value);
+    char *dst = out;
+    if (signbit(value)) *dst++ = '-';
+    // Most doubles in JSON have few digits: the fewest decimals k for which
+    // n / 10^k, with n an integer below 10^15, is `value` again. Such n is
+    // unique, so it's what the general case would find too.
+    if (magnitude == 0.0 || (magnitude >= 1e-3 && magnitude < 1e15)) {
+        for (int decimals = 0; decimals <= 8; decimals++) {
+            double scaled = magnitude * powers[decimals];
+            if (scaled >= 1e15) break;
+            double whole = nearbyint(scaled);
+            if (whole / powers[decimals] != magnitude) continue;
+            char digits[24];
+            int count = 0;
+            uint64_t number = (uint64_t)whole;
+            do {
+                digits[count++] = (char)('0' + number % 10);
+                number /= 10;
+            } while (number != 0);
+            // digits holds n backwards; at least decimals + 1 digits.
+            while (count <= decimals) digits[count++] = '0';
+            for (int index = count - 1; index >= decimals; index--) *dst++ = digits[index];
+            if (decimals > 0) {
+                *dst++ = '.';
+                for (int index = decimals - 1; index >= 0; index--) *dst++ = digits[index];
+            }
+            *dst = '\0';
+            return;
+        }
     }
-    snprintf(scientific, sizeof scientific, "%.*e", precision - 1, fabs(value));
+    // The fewest significant digits that read back. A normal double has
+    // nearly 16 digits of precision, so if it has a representation of 15 or
+    // fewer, rounding to 15 digits gives it, padded with zeros: try 15, then
+    // 16 and 17. Subnormals have less precision, so they search from 1.
+    char scientific[40];
+    int precision = magnitude < DBL_MIN ? 1 : 15;
+    for (; precision < 17; precision++) {
+        snprintf(scientific, sizeof scientific, "%.*e", precision - 1, magnitude);
+        if (strtod(scientific, NULL) == magnitude) break;
+    }
+    if (precision == 17) snprintf(scientific, sizeof scientific, "%.*e", precision - 1, magnitude);
     char digits[24];
     size_t count = 0;
     const char *cursor = scientific;
@@ -324,9 +415,7 @@ static void qiq_format_double(char *out, size_t size, double value) {
     }
     while (count > 1 && digits[count - 1] == '0') count--;
     int decimal_point = value == 0.0 ? 1 : atoi(cursor + 1) + 1;
-    char *dst = out;
     char *end = out + size - 1;
-    if (signbit(value)) *dst++ = '-';
     if (decimal_point < 0 ? decimal_point < -3 : decimal_point > 17) {
         int exponent = decimal_point - 1;
         *dst++ = digits[0];
@@ -529,7 +618,11 @@ static void qiq_encode_value(QiqEncoder *encoder, const char *descriptor, uint64
         QiqObjectEncoding object = {encoder, slots, true};
         size_t start = encoder->out.length;
         qiq_buffer_add(&encoder->out, "{", 1);
-        qiq_class_fields(slots[0], qiq_encode_field, &object);
+        const QiqJsonClass *class = qiq_json_class(slots[0]);
+        for (size_t index = 0; index < class->count; index++) {
+            const QiqJsonField *field = &class->fields[index];
+            if (!qiq_encode_field(&object, field->name, field->name_length, field->slot, field->descriptor)) break;
+        }
         encoder->depth--;
         if (object.first) {
             encoder->out.length = start;
@@ -559,6 +652,18 @@ QIQ_GUARDED(char *, qiq_json_encode, NULL, (const char *descriptor, uint64_t pay
 // ---------------------------------------------------------------------------
 // json_decode
 
+// One step of the path to a value: a key (not NUL-terminated) or, when key
+// is NULL, an index.
+typedef struct {
+    const char *key;
+    size_t key_length;
+    int64_t index;
+} QiqPathPart;
+
+// Objects and arrays nest at most QIQ_JSON_MAX_DEPTH deep, each adding one
+// part, and one more is pushed before the depth is checked.
+#define QIQ_JSON_PATH_PARTS (QIQ_JSON_MAX_DEPTH + 2)
+
 typedef struct {
     const char *text;
     const char *cursor;
@@ -566,9 +671,22 @@ typedef struct {
     bool failed;
     bool syntax;   // the error is a syntax error
     char error[512];
-    char path[512];
+    // Where the parse is, as the keys and indexes leading to it; written out
+    // as text ("$.orders[3].id") only for an error.
+    QiqPathPart *path;
     size_t path_length;
 } QiqDecoder;
+
+static void qiq_decoder_start(QiqDecoder *decoder, const char *text, QiqPathPart *path) {
+    decoder->text = text;
+    decoder->cursor = text;
+    decoder->depth = 0;
+    decoder->failed = false;
+    decoder->syntax = false;
+    decoder->error[0] = '\0';
+    decoder->path = path;
+    decoder->path_length = 0;
+}
 
 static void qiq_skip_space(QiqDecoder *decoder) {
     while (*decoder->cursor == ' ' || *decoder->cursor == '\t' || *decoder->cursor == '\n' || *decoder->cursor == '\r') {
@@ -601,7 +719,28 @@ static void qiq_syntax_error(QiqDecoder *decoder, const char *expected) {
 static void qiq_path_error(QiqDecoder *decoder, const char *message) {
     if (decoder->failed) return;
     decoder->failed = true;
-    snprintf(decoder->error, sizeof decoder->error, "$%.*s: %s", (int)decoder->path_length, decoder->path, message);
+    // The path as text, at most 511 bytes: a part that doesn't fit is left
+    // out.
+    char path[512];
+    size_t length = 0;
+    for (size_t index = 0; index < decoder->path_length; index++) {
+        const QiqPathPart *part = &decoder->path[index];
+        int written;
+        if (part->key == NULL) {
+            written = snprintf(path + length, sizeof path - length, "[%lld]", (long long)part->index);
+        } else {
+            const char *key = part->key;
+            size_t key_length = part->key_length;
+            bool plain = key_length > 0 && ((*key >= 'a' && *key <= 'z') || (*key >= 'A' && *key <= 'Z') || *key == '_');
+            for (size_t at = 0; at < key_length && plain; at++) {
+                char c = key[at];
+                plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+            }
+            written = snprintf(path + length, sizeof path - length, plain ? ".%.*s" : "[\"%.*s\"]", (int)key_length, key);
+        }
+        if (written > 0 && length + (size_t)written < sizeof path) length += (size_t)written;
+    }
+    snprintf(decoder->error, sizeof decoder->error, "$%.*s: %s", (int)length, path, message);
 }
 
 // The kind of JSON value starting at the cursor, for type errors.
@@ -625,21 +764,17 @@ static void qiq_type_error(QiqDecoder *decoder, const char *descriptor, const ch
     qiq_path_error(decoder, message);
 }
 
+// Push a step onto the path; each returns the length to restore after.
 static size_t qiq_path_push_index(QiqDecoder *decoder, int64_t index) {
     size_t saved = decoder->path_length;
-    int written = snprintf(decoder->path + saved, sizeof decoder->path - saved, "[%lld]", (long long)index);
-    if (written > 0 && saved + (size_t)written < sizeof decoder->path) decoder->path_length += (size_t)written;
+    if (saved < QIQ_JSON_PATH_PARTS) decoder->path[decoder->path_length++] = (QiqPathPart){NULL, 0, index};
     return saved;
 }
 
-static size_t qiq_path_push_key(QiqDecoder *decoder, const char *key) {
+// The key must stay readable until the path is restored.
+static size_t qiq_path_push_key(QiqDecoder *decoder, const char *key, size_t key_length) {
     size_t saved = decoder->path_length;
-    bool plain = (*key >= 'a' && *key <= 'z') || (*key >= 'A' && *key <= 'Z') || *key == '_';
-    for (const char *c = key; *c && plain; c++) {
-        plain = (*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') || (*c >= '0' && *c <= '9') || *c == '_';
-    }
-    int written = snprintf(decoder->path + saved, sizeof decoder->path - saved, plain ? ".%s" : "[\"%s\"]", key);
-    if (written > 0 && saved + (size_t)written < sizeof decoder->path) decoder->path_length += (size_t)written;
+    if (saved < QIQ_JSON_PATH_PARTS) decoder->path[decoder->path_length++] = (QiqPathPart){key, key_length, 0};
     return saved;
 }
 
@@ -752,6 +887,63 @@ static bool qiq_parse_string(QiqDecoder *decoder, QiqBuffer *out) {
         qiq_buffer_add(out, simple, 1);
         decoder->cursor++;
     }
+}
+
+// Parses a JSON string at the cursor into `*text` and `*length`: the JSON's
+// own bytes when the string has no escapes, else `out`'s (the caller frees
+// out.data). Returns false on a syntax error.
+static bool qiq_parse_string_view(QiqDecoder *decoder, QiqBuffer *out, const char **text, size_t *length) {
+    const char *start = decoder->cursor + 1;
+    const unsigned char *c = (const unsigned char *)start;
+    while (*c >= 0x20 && *c != '"' && *c != '\\') c++;
+    if (*c == '"') {
+        *text = start;
+        *length = (size_t)((const char *)c - start);
+        decoder->cursor = (const char *)c + 1;
+        return true;
+    }
+    if (!qiq_parse_string(decoder, out)) return false;
+    *text = out->data;
+    *length = out->length;
+    return true;
+}
+
+static const double qiq_powers_of_ten[] = {1e0,  1e1,  1e2,  1e3,  1e4,  1e5,  1e6,  1e7,  1e8,  1e9,  1e10, 1e11,
+                                           1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22};
+
+// A number token qiq_scan_number accepted, as a double, when it has at most
+// 15 digits and its power of ten is within 10^22 either way: then the digits
+// and the power are both exact doubles, and the one multiplication or
+// division between them rounds correctly, as strtod does. Returns false for
+// other numbers.
+static bool qiq_fast_double(const char *token, size_t length, double *out) {
+    const char *c = token;
+    const char *end = token + length;
+    bool negative = *c == '-';
+    if (negative) c++;
+    uint64_t digits = 0;
+    int count = 0;
+    int exponent = 0;
+    for (; c < end && *c >= '0' && *c <= '9'; c++, count++) digits = digits * 10 + (uint64_t)(*c - '0');
+    if (c < end && *c == '.') {
+        for (c++; c < end && *c >= '0' && *c <= '9'; c++, count++, exponent--) digits = digits * 10 + (uint64_t)(*c - '0');
+    }
+    if (count > 15) return false;
+    if (c < end) {
+        // 'e' or 'E', an optional sign, then digits.
+        c++;
+        bool below = *c == '-';
+        if (*c == '+' || *c == '-') c++;
+        if (end - c > 3) return false;
+        int power = 0;
+        for (; c < end; c++) power = power * 10 + (*c - '0');
+        exponent += below ? -power : power;
+    }
+    if (exponent < -22 || exponent > 22) return false;
+    double value = (double)digits;
+    value = exponent < 0 ? value / qiq_powers_of_ten[-exponent] : value * qiq_powers_of_ten[exponent];
+    *out = negative ? -value : value;
+    return true;
 }
 
 // Reads a number token; `*integer` says whether it has no fraction or
@@ -941,9 +1133,8 @@ static bool qiq_decode_key(QiqDecoder *decoder, char kind, const char *text, uin
     }
     case 'i': {
         bool integer;
-        QiqDecoder scan = *decoder;
-        scan.cursor = text;
-        scan.failed = false;
+        QiqDecoder scan;
+        qiq_decoder_start(&scan, text, decoder->path);
         size_t length = *text == '\0' ? 0 : qiq_scan_number(&scan, &integer);
         if (length == 0 || text[length] != '\0' || !integer) break;
         errno = 0;
@@ -974,22 +1165,6 @@ static bool qiq_decode_key(QiqDecoder *decoder, char kind, const char *text, uin
     snprintf(message, sizeof message, "key \"%.200s\" is not a valid %s", text, expected);
     qiq_path_error(decoder, message);
     return false;
-}
-
-typedef struct {
-    const char *key;
-    int64_t slot;
-    const char *descriptor;
-} QiqFieldLookup;
-
-static bool qiq_find_field(void *context, const char *name, size_t name_length, int64_t slot, const char *descriptor) {
-    QiqFieldLookup *lookup = context;
-    if (strlen(lookup->key) == name_length && memcmp(lookup->key, name, name_length) == 0) {
-        lookup->slot = slot;
-        lookup->descriptor = descriptor;
-        return false;
-    }
-    return true;
 }
 
 // A JSON array of exactly as many values as the tuple has, as a tuple.
@@ -1057,12 +1232,17 @@ static bool qiq_decode_object(QiqDecoder *decoder, const char *descriptor, uint6
     const char *value_descriptor = is_map ? qiq_skip_descriptor(key_descriptor) : NULL;
     void *container;
     int64_t class_id = 0;
+    const QiqJsonClass *class = NULL;
+    // Keys usually come in the class's order: the field after the last one
+    // is tried first.
+    size_t next_field = 0;
     if (is_map) {
         static const char key_tags[] = {['i'] = 0, ['d'] = 1, ['b'] = 2, ['s'] = 3, ['c'] = 4};
         container = qiq_map_new((uint32_t)key_tags[(unsigned char)*key_descriptor], qiq_contents_flags(value_descriptor));
     } else {
         class_id = strtol(descriptor + 1, NULL, 10);
-        container = qiq_object_new(qiq_class_fields(class_id, NULL, NULL), class_id);
+        class = qiq_json_class(class_id);
+        container = qiq_object_new(class->field_count, class_id);
         // The properties' defaults, as `new` sets them; the JSON's values
         // replace them (releasing them), and the others keep them.
         if (qiq_class_defaults[class_id] != NULL) qiq_class_defaults[class_id](container);
@@ -1080,11 +1260,20 @@ static bool qiq_decode_object(QiqDecoder *decoder, const char *descriptor, uint6
                 ok = false;
                 break;
             }
+            // A map's key is converted from NUL-terminated text; an object's
+            // is compared where it is.
             QiqBuffer key = {0};
-            if (!qiq_parse_string(decoder, &key)) {
+            const char *key_text;
+            size_t key_length;
+            bool parsed = is_map ? qiq_parse_string(decoder, &key) : qiq_parse_string_view(decoder, &key, &key_text, &key_length);
+            if (!parsed) {
                 free(key.data);
                 ok = false;
                 break;
+            }
+            if (is_map) {
+                key_text = key.data;
+                key_length = key.length;
             }
             qiq_skip_space(decoder);
             if (*decoder->cursor != ':') {
@@ -1094,7 +1283,7 @@ static bool qiq_decode_object(QiqDecoder *decoder, const char *descriptor, uint6
                 break;
             }
             decoder->cursor++;
-            size_t saved = qiq_path_push_key(decoder, key.data);
+            size_t saved = qiq_path_push_key(decoder, key_text, key_length);
             if (is_map) {
                 uint64_t map_key;
                 uint64_t value;
@@ -1109,18 +1298,27 @@ static bool qiq_decode_object(QiqDecoder *decoder, const char *descriptor, uint6
                     }
                 }
             } else {
-                QiqFieldLookup lookup = {key.data, -1, NULL};
-                qiq_class_fields(class_id, qiq_find_field, &lookup);
-                if (lookup.slot < 0) {
+                // The first field with this name.
+                const QiqJsonField *field = NULL;
+                if (next_field < class->count) {
+                    const QiqJsonField *guess = &class->fields[next_field];
+                    if (guess->first_of_name && guess->name_length == key_length && memcmp(guess->name, key_text, key_length) == 0) field = guess;
+                }
+                for (size_t index = 0; field == NULL && index < class->count; index++) {
+                    const QiqJsonField *candidate = &class->fields[index];
+                    if (candidate->name_length == key_length && memcmp(candidate->name, key_text, key_length) == 0) field = candidate;
+                }
+                if (field == NULL) {
                     // Keys the class doesn't have are ignored.
                     ok = qiq_skip_value(decoder);
                 } else {
+                    next_field = (size_t)(field - class->fields) + 1;
                     uint64_t value;
-                    ok = qiq_decode_value(decoder, lookup.descriptor, &value);
+                    ok = qiq_decode_value(decoder, field->descriptor, &value);
                     if (ok) {
                         int64_t *slots = container;
-                        void *old = qiq_is_reference_descriptor(*lookup.descriptor) ? (void *)(intptr_t)slots[lookup.slot] : NULL;
-                        slots[lookup.slot] = (int64_t)value;
+                        void *old = qiq_is_reference_descriptor(*field->descriptor) ? (void *)(intptr_t)slots[field->slot] : NULL;
+                        slots[field->slot] = (int64_t)value;
                         qiq_release(old);
                     }
                 }
@@ -1217,44 +1415,49 @@ static bool qiq_decode_value(QiqDecoder *decoder, const char *descriptor, uint64
             qiq_type_error(decoder, descriptor, "a string");
             return false;
         }
-        QiqBuffer text = {0};
-        if (!qiq_parse_string(decoder, &text)) {
-            free(text.data);
+        QiqBuffer buffer = {0};
+        const char *bytes;
+        size_t length;
+        if (!qiq_parse_string_view(decoder, &buffer, &bytes, &length)) {
+            free(buffer.data);
             return false;
         }
         if (kind == 'c') {
-            const char *bytes = text.data;
             size_t width = 0;
-            if (*bytes != '\0') {
+            if (length > 0) {
                 unsigned char lead = (unsigned char)*bytes;
                 width = lead < 0x80 ? 1 : (lead & 0xe0) == 0xc0 ? 2 : (lead & 0xf0) == 0xe0 ? 3 : 4;
             }
-            if (width == 0 || bytes[width] != '\0') {
-                free(text.data);
+            if (width == 0 || width != length) {
+                free(buffer.data);
                 qiq_path_error(decoder, "expected char, found a string that isn't one character");
                 return false;
             }
         }
-        *out = (uint64_t)(uintptr_t)qiq_string_from(text.data, text.length);
-        free(text.data);
+        *out = (uint64_t)(uintptr_t)qiq_string_from(bytes, length);
+        free(buffer.data);
         return true;
     }
     if (first == '-' || (first >= '0' && first <= '9')) {
         bool integer;
         size_t length = qiq_scan_number(decoder, &integer);
         if (length == 0) return false;
+        const char *number = decoder->cursor;
+        decoder->cursor += length;
         char token[64];
         bool fits = length < sizeof token;
-        if (fits) {
-            memcpy(token, decoder->cursor, length);
-            token[length] = '\0';
-        }
-        decoder->cursor += length;
         if (kind == 'd') {
-            double value = fits ? strtod(token, NULL) : 0.0;
-            if (!fits || !isfinite(value)) {
-                qiq_path_error(decoder, "number is outside the double range");
-                return false;
+            double value;
+            if (!qiq_fast_double(number, length, &value)) {
+                if (fits) {
+                    memcpy(token, number, length);
+                    token[length] = '\0';
+                }
+                value = fits ? strtod(token, NULL) : 0.0;
+                if (!fits || !isfinite(value)) {
+                    qiq_path_error(decoder, "number is outside the double range");
+                    return false;
+                }
             }
             memcpy(out, &value, sizeof value);
             return true;
@@ -1264,9 +1467,22 @@ static bool qiq_decode_value(QiqDecoder *decoder, const char *descriptor, uint64
                 qiq_type_error(decoder, descriptor, "a number with a fraction or exponent");
                 return false;
             }
-            errno = 0;
-            long long value = fits ? strtoll(token, NULL, 10) : 0;
-            bool overflow = !fits || errno == ERANGE;
+            long long value = 0;
+            bool overflow = false;
+            if (length <= 18) {
+                // At most 18 digits: it fits.
+                const char *c = number + (*number == '-');
+                for (; c < number + length; c++) value = value * 10 + (*c - '0');
+                if (*number == '-') value = -value;
+            } else {
+                if (fits) {
+                    memcpy(token, number, length);
+                    token[length] = '\0';
+                }
+                errno = 0;
+                value = fits ? strtoll(token, NULL, 10) : 0;
+                overflow = !fits || errno == ERANGE;
+            }
             if (overflow || (kind == 'y' && (value < 0 || value > 255))) {
                 qiq_path_error(decoder, kind == 'y' ? "number is outside the byte range (0 to 255)" : "number is outside the int range");
                 return false;
@@ -1300,7 +1516,9 @@ static bool qiq_decode_value(QiqDecoder *decoder, const char *descriptor, uint64
 // Returns the decoded value as a payload; references hold one reference.
 QIQ_GUARDED(uint64_t, qiq_json_decode, 0, (const char *text, const char *descriptor), (text, descriptor)) {
     if (text == NULL) qiq_throw(QIQ_RUNTIME_EXCEPTION, "json_decode: the text is null");
-    QiqDecoder decoder = {text, text, 0, false, false, {0}, {0}, 0};
+    QiqPathPart path[QIQ_JSON_PATH_PARTS];
+    QiqDecoder decoder;
+    qiq_decoder_start(&decoder, text, path);
     uint64_t value = 0;
     bool ok = qiq_decode_value(&decoder, descriptor, &value);
     if (ok) {
@@ -1313,7 +1531,8 @@ QIQ_GUARDED(uint64_t, qiq_json_decode, 0, (const char *text, const char *descrip
     }
     if (!ok && !decoder.syntax) {
         // A type error: if the text isn't valid JSON at all, say that instead.
-        QiqDecoder check = {text, text, 0, false, false, {0}, {0}, 0};
+        QiqDecoder check;
+        qiq_decoder_start(&check, text, path);
         if (qiq_skip_value(&check)) {
             qiq_skip_space(&check);
             if (*check.cursor != '\0') qiq_syntax_error(&check, "the end of the JSON");

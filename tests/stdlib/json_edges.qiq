@@ -1,0 +1,201 @@
+// Edge cases of json_encode and json_decode: doubles written in the fewest
+// digits that read back, numbers read without strtod where that's exact,
+// strings and keys with and without escapes, keys in any order, and the
+// paths in error messages, including ones too long to show whole.
+class Point {
+    public double x;
+    public double y;
+    public string label = "none";
+    public int count;
+}
+
+class Labeled extends Point {
+    public char mark;
+    public byte level;
+}
+
+class Node {
+    public int value;
+    public Node[] kids;
+}
+
+function tryDecode(string text): void {
+    try {
+        Labeled point = json_decode(text);
+        println(json_encode(point));
+    } catch (JsonException e) {
+        println(e->getMessage());
+    }
+}
+
+function tryNumbers(string text): void {
+    try {
+        int[] values = json_decode(text);
+        println(values);
+    } catch (JsonException e) {
+        println(e->getMessage());
+    }
+}
+
+function tryBytes(string text): void {
+    try {
+        byte[] values = json_decode(text);
+        println(json_encode(values));
+    } catch (JsonException e) {
+        println(e->getMessage());
+    }
+}
+
+function tryDoubles(string text): void {
+    try {
+        double[] values = json_decode(text);
+        println(json_encode(values));
+    } catch (JsonException e) {
+        println(e->getMessage());
+    }
+}
+
+function tryNode(string text): void {
+    try {
+        Node node = json_decode(text);
+        println(node->value);
+    } catch (JsonException e) {
+        println(e->getMessage());
+    }
+}
+
+// Doubles as written: whole numbers, few decimals, many digits, tiny, huge,
+// negative zero, and values that need 16 or 17 digits.
+double[] samples = [0.0, -0.0, 1.0, -1.0, 0.1, 0.2, 0.1 + 0.2, 24.75, 1.0 / 3.0, 2.0 / 3.0, 100.0, 1e15, 1e15 - 1.0,
+    999999999999999.9,
+    1e16, 1e17, 1e18, 1e21, 0.001, 0.00123, 0.000999, 0.0001, 0.00001, 1.005, 4.35, 8.41, 12345678.9, 123456.000001,
+    9007199254740993.0,
+    5e-324, 1.7976931348623157e308, 2.2250738585072014e-308, 1e-310, 0.07, 3.0e-5, 123456789012345.67];
+foreach (samples as sample) {
+    println(json_encode(sample), json_encode(-sample));
+}
+
+// Each of these reads back as itself.
+int differ = 0;
+int i = 1;
+while (i <= 20000) {
+    double[] values = [to_double(i) * 0.1, 1.0 / to_double(i), to_double(i) * 1e-7, to_double(i) * 1234.5678,
+        to_double(i * i) * 1e10,
+        to_double(i) / 7.0 * 1e-300, to_double(i) * 0.01 + 0.005];
+    double[] back = json_decode(json_encode(values));
+    int index = 0;
+    while (index < len(values)) {
+        if (back[index] != values[index]) {
+            differ++;
+        }
+        index++;
+    }
+    i++;
+}
+println("doubles that read back differently:", differ);
+
+// Doubles read: with and without a fraction or exponent, at the edges of
+// the exact range (15 digits, 10^22), and past them.
+tryDoubles("[0, -0, -0.0, 0.5, 1E+2, 1e-2, 2.5e3, 1e22, 1e23, 1.5e-22, 1e-23, 123456789012345, 123456789012345.6, 1234567890123456789]");
+tryDoubles("[0.000001, 0.30000000000000004, 1.7976931348623157e308, 5e-324, 1e-400, 9007199254740993, -12.25e-1, 0e0, 1e0022]");
+tryDoubles("[1e400]");
+tryDoubles("[-1e309]");
+tryDoubles("[0.1234567890123456789012345678901234567890123456789012345678901234567890]");
+
+// Ints and bytes: up to 18 digits are read directly, longer ones checked
+// for overflow.
+tryNumbers("[0, -0, 7, -7, 999999999999999999, -999999999999999999, 1000000000000000000, 9223372036854775807, -9223372036854775808]");
+tryNumbers("[9223372036854775808]");
+tryNumbers("[-9223372036854775809]");
+tryNumbers("[12345678901234567890123456789012345678901234567890123456789012345678901234567890]");
+tryNumbers("[1.0]");
+tryNumbers("[1e2]");
+tryNumbers("[01]");
+tryNumbers("[-]");
+tryBytes("[0, 1, 255]");
+tryBytes("[256]");
+tryBytes("[-1]");
+
+// Objects: keys in the class's order, in another order, repeated (the last
+// wins), unknown (skipped, whatever they hold), missing (defaults), and
+// written with escapes.
+tryDecode("{\"x\": 1.5, \"y\": -2, \"label\": \"a\", \"count\": 3, \"mark\": \"m\", \"level\": 9}");
+tryDecode("{\"level\": 9, \"mark\": \"m\", \"count\": 3, \"label\": \"a\", \"y\": -2, \"x\": 1.5}");
+tryDecode("{\"x\": 1, \"x\": 2, \"label\": \"first\", \"label\": \"second\"}");
+tryDecode("{\"skip\": {\"a\": [1, {\"b\": \"c\\\"}\"}], \"d\": null}, \"x\": 4, \"more\": [true, false, -1.5e3, \"\\u00e9\"]}");
+tryDecode("{}");
+tryDecode("{\"\\u0078\": 5, \"lab\\u0065l\": \"escaped key\", \"co\\u0075nt\": 6}");
+tryDecode("{\"label\": \"tab\\tnew\\nline \\\"q\\\" back\\\\slash \\/ \\u00e9 \\ud83d\\ude00\"}");
+tryDecode("{\"label\": \"café plain UTF-8\", \"mark\": \"é\"}");
+tryDecode("{\"mark\": \"€\"}");
+tryDecode("{\"mark\": \"ab\"}");
+tryDecode("{\"mark\": \"\"}");
+tryDecode("{\"label\": \"\"}");
+
+// Errors, and the path to where they are.
+tryDecode("{\"x\": \"one\"}");
+tryDecode("{\"count\": 1.5}");
+tryDecode("{\"label\": 5}");
+tryDecode("{\"label\": \"bad \\u0000 nul\"}");
+tryDecode("{\"label\": \"bad \\q escape\"}");
+tryDecode("{\"label\": \"unterminated");
+tryDecode("{\"label\" 5}");
+tryDecode("{\"x\": 1,}");
+tryDecode("[1]");
+tryDecode("{\"level\": 300}");
+tryNode("{\"value\": 1, \"kids\": [{\"value\": 2}, {\"value\": 3, \"kids\": [{\"value\": \"x\"}]}]}");
+try {
+    map[string, int] counts = json_decode("{\"plain\": 1, \"with space\": 2, \"\": 3, \"quote\\\"d\": \"x\"}");
+} catch (JsonException e) {
+    println(e->getMessage());
+}
+try {
+    map[string, int] counts = json_decode("{\"a\": 1, \"\": \"x\"}");
+} catch (JsonException e) {
+    println(e->getMessage());
+}
+try {
+    map[int, int] counts = json_decode("{\"1\": 1, \"two\": 2}");
+} catch (JsonException e) {
+    println(e->getMessage());
+}
+try {
+    map[string, Point] points = json_decode("{\"first\": {\"x\": 1}, \"the second\": {\"y\": true}}");
+} catch (JsonException e) {
+    println(e->getMessage());
+}
+
+// A path longer than the message can hold, and one past the nesting limit.
+string deep = "";
+string close = "";
+int level = 0;
+while (level < 70) {
+    deep = deep + "{\"value\": " + to_string(level) + ", \"kids\": [";
+    close = close + "]}";
+    level++;
+}
+tryNode(deep + "{\"value\": \"bottom\"}" + close);
+tryNode(deep + "{\"value\": 70}" + close);
+deep = "";
+close = "";
+level = 0;
+while (level < 300) {
+    deep = deep + "{\"kids\": [";
+    close = close + "]}";
+    level++;
+}
+tryNode(deep + "{}" + close);
+
+// Strings written: plain, escaped, control characters, and UTF-8.
+string[] texts = ["", "plain", "quote \" and backslash \\", "tab\tnewline\ncarriage\r", "café €", "end\\", "\"",
+    chr(1) + chr(31) + chr(127)];
+println(json_encode(texts));
+
+// Classes: inherited fields first; maps with double and int keys.
+Labeled labeled = new Labeled();
+labeled->x = 0.5;
+labeled->mark = 'q';
+println(json_encode(labeled));
+map[double, int] byDouble = {0.5 => 1, -0.0 => 2, 1e20 => 3, 0.1 => 4};
+map[int, bool] byInt = {-5 => true, 0 => false};
+println(json_encode(byDouble), json_encode(byInt));
