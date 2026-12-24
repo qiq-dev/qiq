@@ -6019,8 +6019,14 @@ impl Emitter {
         let mut scope_open = false;
         // Loops cache arrays for their own statement only (see emit_array_cache).
         let cache_level = self.array_cache.len();
+        // Statements already emitted as part of an earlier one (see emit_swap).
+        let mut skip = 0;
 
         for (statement_index, statement) in statements.iter().enumerate() {
+            if skip > 0 {
+                skip -= 1;
+                continue;
+            }
             self.array_cache.truncate(cache_level);
             self.position = Some((statement.line, statement.column));
             if terminated {
@@ -6032,6 +6038,10 @@ impl Emitter {
             self.open_scope();
             scope_open = true;
             self.emit_array_cache(&statement.kind, &variables, &mut body)?;
+            if self.emit_swap(&statements[statement_index..], &variables, &mut body)? {
+                skip = 2;
+                continue;
+            }
             match &statement.kind {
                 StatementKind::Declare(declared_type, name, expression) => {
                     if variables.contains_key(name) {
@@ -13612,6 +13622,46 @@ impl Emitter {
         self.array_cache.iter().rev().find(|(cached, ..)| *cached == key).map(|(_, length, data)| (length.clone(), data.clone()))
     }
 
+    /// `T held = a[i]; a[i] = a[j]; a[j] = held;` (see swap_of), when
+    /// `held` isn't used after it: the two elements trade places, which
+    /// needs no reference counting, as two loads and two stores. Both
+    /// indexes are checked first, as the statements would check them, so
+    /// one out of range throws before anything changes, as it would. Returns
+    /// whether `statements` started with one.
+    fn emit_swap(&mut self, statements: &[Statement], variables: &HashMap<String, Value>, body: &mut String) -> Result<bool, String> {
+        let Some((name, held_type, held, i, j)) = swap_of(statements) else { return Ok(false) };
+        let Some(array) = variables.get(name).cloned() else { return Ok(false) };
+        if variables.contains_key(held) || self.boxed.contains(held) || self.element_of(array.value_type) != Some(held_type) {
+            return Ok(false);
+        }
+        // Nothing after it may use or declare `held`.
+        let mut used = std::collections::BTreeSet::new();
+        let mut declared = std::collections::BTreeSet::new();
+        for statement in &statements[3..] {
+            statement_names(statement, &mut used, &mut declared);
+        }
+        if used.contains(held) || declared.contains(held) || declared.contains(&format!("\u{1}{held}")) {
+            return Ok(false);
+        }
+        let array_expression = Expr::Variable(name.to_string());
+        let array = self.emit_expression(&array_expression, variables, body)?;
+        let first = self.emit_expression(i, variables, body)?;
+        let second = self.emit_expression(j, variables, body)?;
+        if first.value_type != ValueType::Int || second.value_type != ValueType::Int {
+            return Ok(false);
+        }
+        let cached = self.cached_array(&array_expression, variables);
+        let first_address = self.emit_element_address(&array, held_type, &first.operand, cached.clone(), body);
+        let second_address = self.emit_element_address(&array, held_type, &second.operand, cached, body);
+        let (llvm, align) = (held_type.llvm(), held_type.alignment());
+        let a = self.new_register();
+        let b = self.new_register();
+        body.push_str(&format!(
+            "  {a} = load {llvm}, ptr {first_address}, align {align}, {TBAA_ARRAY_ELEMENT}\n  {b} = load {llvm}, ptr {second_address}, align {align}, {TBAA_ARRAY_ELEMENT}\n  store {llvm} {b}, ptr {first_address}, align {align}, {TBAA_ARRAY_ELEMENT}\n  store {llvm} {a}, ptr {second_address}, align {align}, {TBAA_ARRAY_ELEMENT}\n"
+        ));
+        Ok(true)
+    }
+
     /// Checks `index` against the array's bounds (throwing OutOfRangeException,
     /// or RuntimeException for a null array) and returns the element's address.
     /// The check is inline (see emit_fast_path); only a null array or an
@@ -16972,6 +17022,45 @@ fn captured_names(statements: &[Statement]) -> std::collections::BTreeSet<String
     captured
 }
 
+/// An index that has the same value each time it's evaluated while an
+/// array's elements change: a number, a variable other than `excluded`, or
+/// +, - and * of them.
+fn steady_index(expression: &Expr, excluded: &[&str]) -> bool {
+    match expression {
+        Expr::Number(_) => true,
+        Expr::Variable(name) => !excluded.contains(&name.as_str()),
+        Expr::Binary(BinaryOp::Add | BinaryOp::Subtract | BinaryOp::Multiply, a, b) => steady_index(a, excluded) && steady_index(b, excluded),
+        _ => false,
+    }
+}
+
+/// Whether two steady indexes (see steady_index) are written the same.
+fn same_index(a: &Expr, b: &Expr) -> bool {
+    match (a, b) {
+        (Expr::Number(x), Expr::Number(y)) => x == y,
+        (Expr::Variable(x), Expr::Variable(y)) => x == y,
+        (Expr::Binary(op, a1, b1), Expr::Binary(other, a2, b2)) => op == other && same_index(a1, a2) && same_index(b1, b2),
+        _ => false,
+    }
+}
+
+/// A swap of two elements of an array variable, written as
+/// `T held = a[i]; a[i] = a[j]; a[j] = held;`, with steady indexes: the
+/// array's name, the held variable's type and name, and the two indexes.
+/// The caller checks the rest (see Emitter::emit_swap).
+fn swap_of(statements: &[Statement]) -> Option<(&str, ValueType, &str, &Expr, &Expr)> {
+    let [first, second, third, ..] = statements else { return None };
+    let StatementKind::Declare(held_type, held, Expr::Index(array, i)) = &first.kind else { return None };
+    let Expr::Variable(name) = &**array else { return None };
+    let excluded = [name.as_str(), held.as_str()];
+    let is_array = |expression: &Expr| matches!(expression, Expr::Variable(other) if other == name);
+    let StatementKind::AssignIndex(target, i2, Expr::Index(source, j)) = &second.kind else { return None };
+    let StatementKind::AssignIndex(target2, j2, Expr::Variable(value)) = &third.kind else { return None };
+    let steady = steady_index(i, &excluded) && steady_index(j, &excluded);
+    let shaped = is_array(target) && is_array(source) && is_array(target2) && value == held;
+    (steady && shaped && same_index(i, i2) && same_index(j, j2)).then_some((name.as_str(), *held_type, held.as_str(), &**i, &**j))
+}
+
 /// The expressions and statement lists directly inside a statement.
 fn statement_parts(statement: &Statement) -> (Vec<&Expr>, Vec<&[Statement]>) {
     match &statement.kind {
@@ -19754,6 +19843,25 @@ mod tests {
             function method(Q[] qs): double {{ return qs[0]->get(); }}
             double d = method([new Q()]);"), "method");
         assert!(method.contains("call void @qiq_retain("), "{method}");
+    }
+
+    #[test]
+    fn swaps_of_array_elements_skip_reference_counting() {
+        // How many retains and releases `f` has.
+        let counts = |body: &str| {
+            let source = format!("function f(string[] a, int i, int j): void {{ {body} }} f([\"x\", \"y\"], 0, 1);");
+            let ir = compile_source(&source).unwrap_or_else(|error| panic!("{error}\n{source}"));
+            let start = ir.find("define void @f(").unwrap();
+            let function = &ir[start..start + ir[start..].find("\n}").unwrap()];
+            function.matches("call void @qiq_retain(").count() + function.matches("call void @qiq_release(").count()
+        };
+        assert_eq!(counts("string t = a[i]; a[i] = a[j]; a[j] = t;"), 0);
+        assert_eq!(counts("string t = a[i + 1]; a[i + 1] = a[j * 2]; a[j * 2] = t;"), 0);
+        // Not a swap: the held value is used after, an index reads the
+        // array, or the second index differs.
+        assert!(counts("string t = a[i]; a[i] = a[j]; a[j] = t; print(t);") > 0);
+        assert!(counts("string t = a[i]; a[i] = a[len(a) - 1]; a[len(a) - 1] = t;") > 0);
+        assert!(counts("string t = a[i]; a[i] = a[j]; a[i] = t;") > 0);
     }
 
     #[test]

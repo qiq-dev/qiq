@@ -1,0 +1,106 @@
+// `T held = a[i]; a[i] = a[j]; a[j] = held;` swaps two elements, which the
+// compiler does without reference counting when `held` isn't used after.
+// Each swap here is checked against the same statements written so they
+// aren't one (`held` used after), and the program's memory counts with
+// QIQ_DEBUG_MEMORY=1 are the same as without the shortcut.
+
+class Box {
+    public int n;
+    function __construct(int n) {
+        this->n = n;
+    }
+}
+
+function names(Box[] boxes): string {
+    string text = "";
+    foreach (boxes as box) {
+        text = text + (box == null ? "-" : to_string(box->n));
+    }
+    return text;
+}
+
+function swapped(Box[] boxes, int i, int j): string {
+    Box held = boxes[i];
+    boxes[i] = boxes[j];
+    boxes[j] = held;
+    return names(boxes);
+}
+
+// The same, with `held` used after: not a swap the compiler shortcuts.
+function plain(Box[] boxes, int i, int j): string {
+    Box held = boxes[i];
+    boxes[i] = boxes[j];
+    boxes[j] = held;
+    string after = held == null ? "" : "";
+    return names(boxes) + after;
+}
+
+function boxes(): Box[] {
+    return [new Box(1), new Box(2), null, new Box(4)];
+}
+
+// Pairs of indexes, including equal ones, a null element, and ones out of
+// range (which throw before anything changes).
+int[][] pairs = [[0, 3], [3, 0], [1, 1], [2, 0], [0, 4], [5, 1], [-1, 0]];
+foreach (pairs as pair) {
+    Box[] a = boxes();
+    Box[] b = boxes();
+    string x = "";
+    string y = "";
+    try {
+        x = swapped(a, pair[0], pair[1]);
+    } catch (OutOfRangeException e) {
+        x = "out of range " + names(a);
+    }
+    try {
+        y = plain(b, pair[0], pair[1]);
+    } catch (OutOfRangeException e) {
+        y = "out of range " + names(b);
+    }
+    println(pair[0], pair[1], x, x == y ? "same" : "DIFFERENT: " + y);
+}
+
+// Other element types, and indexes computed with + and *.
+string[] words = ["a", "b", "c", "d"];
+int k = 1;
+string w = words[k + 1];
+words[k + 1] = words[k * 3];
+words[k * 3] = w;
+println(implode("", words));
+
+int[] numbers = [5, 6, 7];
+int t = numbers[0];
+numbers[0] = numbers[2];
+numbers[2] = t;
+println(numbers[0], numbers[1], numbers[2]);
+
+?int[] maybe = [1, null, 3];
+?int m = maybe[0];
+maybe[0] = maybe[1];
+maybe[1] = m;
+println(maybe[0] == null, maybe[1]);
+
+// An index read from the array itself changes as the swap goes, so this
+// isn't shortcut, and does what the statements say.
+int[] order = [1, 0, 5];
+int o = order[order[0]];
+order[order[0]] = order[order[1]];
+order[order[1]] = o;
+println(order[0], order[1], order[2]);
+
+// A bubble sort of objects, swapping in a loop.
+Box[] sorting = [new Box(3), new Box(1), new Box(2), new Box(5), new Box(4)];
+int pass = 0;
+while (pass < len(sorting)) {
+    int i = 0;
+    while (i + 1 < len(sorting) - pass) {
+        if (sorting[i]->n > sorting[i + 1]->n) {
+            Box held = sorting[i];
+            sorting[i] = sorting[i + 1];
+            sorting[i + 1] = held;
+        }
+        i++;
+    }
+    pass++;
+}
+println(names(sorting));
