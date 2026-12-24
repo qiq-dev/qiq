@@ -1,0 +1,128 @@
+// Quiet functions: a function that can't throw (only numbers and bools,
+// arithmetic that can't fail, and calls to functions like it) is called
+// without an exception check. Functions that only look quiet, because
+// something they call can throw, keep theirs: their exceptions still reach
+// the caller with every frame of their trace.
+import sqrt from "std/math";
+
+// Recursion, which LLVM can partly turn into a loop once the checks are gone.
+function fib(int n): int {
+    if (n < 2) {
+        return n;
+    }
+    return fib(n - 1) + fib(n - 2);
+}
+
+// Mutual recursion.
+function isEven(int n): bool {
+    return n == 0 ? true : isOdd(n - 1);
+}
+
+function isOdd(int n): bool {
+    return n == 0 ? false : isEven(n - 1);
+}
+
+// Loops, locals, math, a default, and a void call.
+function norm(double x, double y, double scale = 1.0): double {
+    double total = 0.0;
+    int i = 0;
+    while (i < 2) {
+        total = total + (i == 0 ? x * x : y * y);
+        i++;
+    }
+    return sqrt(total) * scale;
+}
+
+function nothing(int n): void {
+    int doubled = n * 2;
+}
+
+function steps(int n): int {
+    nothing(n);
+    int count = 0;
+    int x = n;
+    while (x > 1) {
+        x = (x & 1) == 0 ? x >> 1 : 3 * x + 1;
+        count++;
+    }
+    return count;
+}
+
+println(fib(25), isEven(10), isOdd(10), isEven(7));
+println(norm(3.0, 4.0), norm(3.0, 4.0, 2.0), steps(27));
+
+// A chain whose end divides: none of it is quiet, and the exception passes
+// through each function, which its trace shows.
+function divide(int n): int {
+    return 100 / n;
+}
+
+function middle(int n): int {
+    return n < 0 ? 0 : divide(n);
+}
+
+function outer(int n): int {
+    return middle(n) + 1;
+}
+
+try {
+    println(outer(0));
+} catch (DivisionByZeroException e) {
+    println(e->getMessage());
+    foreach (e->getTrace() as frame) {
+        println(frame);
+    }
+}
+
+// Mutual recursion that throws at the bottom.
+function down(int n): int {
+    return n == 0 ? 1 % n : up(n - 1);
+}
+
+function up(int n): int {
+    return down(n);
+}
+
+try {
+    println(up(3));
+} catch (DivisionByZeroException e) {
+    println(e->getMessage());
+    foreach (e->getTrace() as frame) {
+        println(frame);
+    }
+}
+
+// A quiet function called from a method, and on values a loop borrows.
+class Point {
+    function __construct(public double x, public double y) {}
+
+    function length(): double {
+        return norm(this->x, this->y);
+    }
+}
+
+Point[] points = [new Point(3.0, 4.0), new Point(6.0, 8.0)];
+double total = 0.0;
+foreach (points as point) {
+    total += point->length() + norm(point->x, point->y, 0.5);
+}
+println(total);
+
+// Throwing directly, after quiet calls in the same function.
+function checked(int n): int {
+    int value = fib(n);
+    if (value > 50) {
+        throw new RuntimeException("too big: " + to_string(value));
+    }
+    return value;
+}
+
+try {
+    println(checked(9));
+    println(checked(10));
+} catch (RuntimeException e) {
+    println(e->getMessage());
+    foreach (e->getTrace() as frame) {
+        println(frame);
+    }
+}

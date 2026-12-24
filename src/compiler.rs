@@ -1285,6 +1285,10 @@ struct Parameter {
     variadic: bool,
 }
 
+/// See Compiler::quiet_functions: by symbol, (parameter types, required
+/// parameters, return type).
+type QuietFunctions = HashMap<String, (Vec<ValueType>, usize, ValueType)>;
+
 #[derive(Debug, Clone)]
 struct Function {
     name: String,
@@ -5256,6 +5260,10 @@ struct Emitter {
     /// The methods that are quiet (see quiet_method), by the class that
     /// declares them and their name; found before any call is emitted.
     quiet_methods: HashSet<(u32, String)>,
+    /// The free functions that are quiet (see quiet_functions), by symbol,
+    /// with their parameter types, how many parameters a call must pass,
+    /// and their return type; found before any call is emitted.
+    quiet_functions: QuietFunctions,
     /// The functions, by symbol, that let go of nothing they're given (see
     /// harmless_functions); found before any call is emitted.
     harmless: HashSet<String>,
@@ -5493,6 +5501,7 @@ impl Emitter {
             emitted_classes: Vec::new(),
             late_parents: Vec::new(),
             quiet_methods: HashSet::new(),
+            quiet_functions: HashMap::new(),
             harmless: HashSet::new(),
             borrow_arguments: false,
             field_writes: None,
@@ -5586,14 +5595,16 @@ impl Emitter {
             }
         }
         self.field_writes = Some(self.find_field_writes(program));
-        // Before any call is emitted, too: which methods are quiet.
+        // Before any call is emitted, too: which functions and methods are
+        // quiet (methods may call quiet functions).
+        self.quiet_functions = self.quiet_functions(program);
         let quiet: Vec<(u32, String)> = (0..self.classes.len() as u32)
             .flat_map(|class_id| {
                 let this = &self;
                 this.classes[class_id as usize]
                     .methods
                     .iter()
-                    .filter(move |method| this.quiet_method(class_id, method))
+                    .filter(move |method| this.quiet_method(class_id, method, &this.quiet_functions))
                     .map(move |method| (class_id, method.name.clone()))
             })
             .collect();
@@ -7925,7 +7936,9 @@ impl Emitter {
         match expression {
             Expr::Call(name, arguments) => {
                 let symbol = self.module_functions[self.current_module].get(name).map(String::as_str);
-                let math = symbol.is_some_and(is_pure_math);
+                // A quiet function (see quiet_functions) runs none of the
+                // program's other code, and lets go of nothing.
+                let math = symbol.is_some_and(|symbol| is_pure_math(symbol) || self.quiet_functions.contains_key(symbol));
                 let conversion = matches!(name.as_str(), "to_int" | "to_double" | "to_byte" | "len");
                 (math || conversion) && arguments.iter().all(|argument| self.releases_nothing(argument, types))
             }
@@ -8288,20 +8301,68 @@ impl Emitter {
     /// parameters and locals, its own number and bool fields, arithmetic that
     /// can't throw (no int division, modulo, power or shifts), comparisons,
     /// and math functions that can't throw.
-    fn quiet_method(&self, class_id: u32, method: &Function) -> bool {
-        let scalar = |value_type: ValueType| matches!(value_type, ValueType::Int | ValueType::Double | ValueType::Bool);
+    ///
+    /// It may also call quiet functions (see quiet_functions).
+    fn quiet_method(&self, class_id: u32, method: &Function, functions: &QuietFunctions) -> bool {
         if method.is_static
             || method.is_abstract
             || method.is_extern
             || method.binds_values
             || !method.type_params.is_empty()
             || method.name == "__construct"
-            || !(scalar(method.return_type) || method.return_type == ValueType::Void)
         {
             return false;
         }
+        self.quiet_body(Some(class_id), method, functions)
+    }
+
+    /// A quiet function is a free function that keeps quiet_method's rules
+    /// (without fields, as it has no object), and may call quiet functions,
+    /// itself included: so a call to one can't throw, run any other code,
+    /// store a reference, or let go of one, and skips the exception check.
+    /// Without the check after it, LLVM can also turn a call at the end of
+    /// a quiet function, such as fib's `fib(n - 1) + fib(n - 2)`, into a
+    /// loop. Found as harmless_functions are: starting from every function
+    /// that could be quiet, and dropping those that break a rule, given the
+    /// rest, until none do.
+    fn quiet_functions(&self, program: &Program) -> QuietFunctions {
+        let scalar = |value_type: ValueType| matches!(value_type, ValueType::Int | ValueType::Double | ValueType::Bool);
+        let mut quiet: QuietFunctions = program
+            .functions
+            .iter()
+            .filter(|function| !function.is_extern && !function.binds_values && function.type_params.is_empty())
+            .filter(|function| function.parameters.iter().all(|parameter| !parameter.variadic && scalar(parameter.value_type)))
+            .map(|function| {
+                let required = function.parameters.iter().filter(|parameter| parameter.default.is_none()).count();
+                let types = function.parameters.iter().map(|parameter| parameter.value_type).collect();
+                (function.symbol.clone(), (types, required, function.return_type))
+            })
+            .collect();
+        loop {
+            let dropped: Vec<String> = program
+                .functions
+                .iter()
+                .filter(|function| quiet.contains_key(&function.symbol) && !self.quiet_body(None, function, &quiet))
+                .map(|function| function.symbol.clone())
+                .collect();
+            if dropped.is_empty() {
+                return quiet;
+            }
+            for symbol in dropped {
+                quiet.remove(&symbol);
+            }
+        }
+    }
+
+    /// For quiet_method and quiet_functions: whether `function`'s signature
+    /// and body keep the rules, with `this`'s fields only for a method.
+    fn quiet_body(&self, class_id: Option<u32>, function: &Function, functions: &QuietFunctions) -> bool {
+        let scalar = |value_type: ValueType| matches!(value_type, ValueType::Int | ValueType::Double | ValueType::Bool);
+        if !(scalar(function.return_type) || function.return_type == ValueType::Void) {
+            return false;
+        }
         let mut types = HashMap::new();
-        for parameter in &method.parameters {
+        for parameter in &function.parameters {
             if parameter.variadic {
                 return false;
             }
@@ -8309,42 +8370,52 @@ impl Emitter {
                 types.insert(parameter.name.clone(), parameter.value_type);
             }
         }
-        self.quiet_statements(class_id, method, &method.body, &mut types)
+        self.quiet_statements(class_id, function, functions, &function.body, &mut types)
     }
 
-    fn quiet_statements(&self, class_id: u32, method: &Function, statements: &[Statement], types: &mut HashMap<String, ValueType>) -> bool {
+    fn quiet_statements(
+        &self,
+        class_id: Option<u32>,
+        method: &Function,
+        functions: &QuietFunctions,
+        statements: &[Statement],
+        types: &mut HashMap<String, ValueType>,
+    ) -> bool {
         let fits = |wanted: ValueType, actual: Option<ValueType>| {
             actual.is_some_and(|actual| actual == wanted || (wanted == ValueType::Double && actual == ValueType::Int))
         };
         statements.iter().all(|statement| match &statement.kind {
             StatementKind::Declare(declared_type, name, value) => {
                 let quiet = matches!(declared_type, ValueType::Int | ValueType::Double | ValueType::Bool)
-                    && fits(*declared_type, self.quiet_value(class_id, method, value, types));
+                    && fits(*declared_type, self.quiet_value(class_id, method, functions, value, types));
                 types.insert(name.clone(), *declared_type);
                 quiet
             }
             StatementKind::Assign(name, value) => match types.get(name).copied() {
-                Some(wanted) => fits(wanted, self.quiet_value(class_id, method, value, types)),
+                Some(wanted) => fits(wanted, self.quiet_value(class_id, method, functions, value, types)),
                 None => false,
             },
-            StatementKind::AssignMember(Expr::Variable(this), property, value) if this == "this" => {
-                match self.find_property(class_id, property) {
+            StatementKind::AssignMember(Expr::Variable(this), property, value) if this == "this" && class_id.is_some() => {
+                match self.find_property(class_id.expect("checked above"), property) {
                     Ok((_, property_type @ (ValueType::Int | ValueType::Double | ValueType::Bool), ..)) => {
-                        fits(property_type, self.quiet_value(class_id, method, value, types))
+                        fits(property_type, self.quiet_value(class_id, method, functions, value, types))
                     }
                     _ => false,
                 }
             }
             StatementKind::Return(None) => method.return_type == ValueType::Void,
-            StatementKind::Return(Some(value)) => fits(method.return_type, self.quiet_value(class_id, method, value, types)),
+            StatementKind::Return(Some(value)) => fits(method.return_type, self.quiet_value(class_id, method, functions, value, types)),
+            // A call to a quiet function that returns nothing, or whose
+            // result isn't used.
+            StatementKind::Expression(value @ Expr::Call(..)) => self.quiet_value(class_id, method, functions, value, types).is_some(),
             StatementKind::If { condition, then_body, else_body } => {
-                self.quiet_value(class_id, method, condition, types) == Some(ValueType::Bool)
-                    && self.quiet_statements(class_id, method, then_body, &mut types.clone())
-                    && self.quiet_statements(class_id, method, else_body, &mut types.clone())
+                self.quiet_value(class_id, method, functions, condition, types) == Some(ValueType::Bool)
+                    && self.quiet_statements(class_id, method, functions, then_body, &mut types.clone())
+                    && self.quiet_statements(class_id, method, functions, else_body, &mut types.clone())
             }
             StatementKind::While { condition, body } | StatementKind::DoWhile { body, condition } => {
-                self.quiet_value(class_id, method, condition, types) == Some(ValueType::Bool)
-                    && self.quiet_statements(class_id, method, body, &mut types.clone())
+                self.quiet_value(class_id, method, functions, condition, types) == Some(ValueType::Bool)
+                    && self.quiet_statements(class_id, method, functions, body, &mut types.clone())
             }
             _ => false,
         })
@@ -8352,14 +8423,23 @@ impl Emitter {
 
     /// The type of `expression` in a quiet method (see quiet_method), if it
     /// is quiet: a number or a bool.
-    fn quiet_value(&self, class_id: u32, method: &Function, expression: &Expr, types: &HashMap<String, ValueType>) -> Option<ValueType> {
+    /// A call to a quiet function (see quiet_functions) that returns
+    /// nothing is Void, which nothing but a statement of its own takes.
+    fn quiet_value(
+        &self,
+        class_id: Option<u32>,
+        method: &Function,
+        functions: &QuietFunctions,
+        expression: &Expr,
+        types: &HashMap<String, ValueType>,
+    ) -> Option<ValueType> {
         const QUIET_MATH: [&str; 20] = [
             "qiq_stdlib_floor", "qiq_stdlib_ceil", "qiq_stdlib_sqrt", "qiq_stdlib_exp", "qiq_stdlib_log10", "qiq_stdlib_log2",
             "qiq_stdlib_sin", "qiq_stdlib_cos", "qiq_stdlib_tan", "qiq_stdlib_asin", "qiq_stdlib_acos", "qiq_stdlib_atan",
             "qiq_stdlib_atan2", "qiq_stdlib_hypot", "qiq_stdlib_deg2rad", "qiq_stdlib_rad2deg", "qiq_stdlib_pi", "qiq_stdlib_is_nan",
             "qiq_stdlib_is_finite", "qiq_stdlib_is_infinite",
         ];
-        let value = |expression: &Expr| self.quiet_value(class_id, method, expression, types);
+        let value = |expression: &Expr| self.quiet_value(class_id, method, functions, expression, types);
         let number = |value_type: Option<ValueType>| matches!(value_type, Some(ValueType::Int | ValueType::Double));
         match expression {
             // (One is what `x++` adds: 1 or 1.0, as x is.)
@@ -8368,7 +8448,7 @@ impl Emitter {
             Expr::Boolean(_) => Some(ValueType::Bool),
             Expr::Variable(name) => types.get(name).copied(),
             Expr::Member(object, property) if matches!(object.as_ref(), Expr::Variable(this) if this == "this") => {
-                match self.find_property(class_id, property) {
+                match self.find_property(class_id?, property) {
                     Ok((_, property_type @ (ValueType::Int | ValueType::Double | ValueType::Bool), ..)) => Some(property_type),
                     _ => None,
                 }
@@ -8406,6 +8486,14 @@ impl Emitter {
                     return Some(ValueType::Double);
                 }
                 let symbol = self.module_functions.get(method.module as usize)?.get(name)?;
+                if let Some((parameters, required, return_type)) = functions.get(symbol) {
+                    // Each argument of its parameter's type, and none left
+                    // out that has no default (a literal).
+                    let fits = arguments.len() >= *required
+                        && arguments.len() <= parameters.len()
+                        && parameters.iter().zip(&arguments).all(|(parameter, argument)| parameter == argument);
+                    return fits.then_some(*return_type);
+                }
                 if !QUIET_MATH.contains(&symbol.as_str()) || !arguments.iter().all(|argument| number(Some(*argument))) {
                     return None;
                 }
@@ -16196,7 +16284,10 @@ impl Emitter {
                     ));
                     register
                 };
-                self.emit_exception_check(body);
+                // A quiet function can't throw (see quiet_functions).
+                if !self.quiet_functions.contains_key(&symbol) {
+                    self.emit_exception_check(body);
+                }
                 Ok(self.own(Value {
                     value_type: Self::call_result_type(return_type),
                     operand,
@@ -20743,6 +20834,59 @@ mod tests {
     }
 
     #[test]
+    fn quiet_functions_skip_the_exception_check() {
+        // How many exception checks `g`'s body has, calling `h` (declared
+        // in `functions`) as `call`.
+        let checks = |functions: &str, call: &str| {
+            let source = format!(
+                "import sqrt, log from \"std/math\";
+                {functions}
+                function g(int n): double {{ double total = 0.0; total += {call}; return total; }}
+                double d = g(3);"
+            );
+            let ir = compile_source(&source).unwrap_or_else(|error| panic!("{error}\n{source}"));
+            let start = ir.find("define double @g(").unwrap();
+            let function = &ir[start..];
+            // (Not the unwind block's load, which every function has.)
+            function[..function.find("\n}").unwrap()].matches(" = load ptr, ptr @qiq_pending_exception").count()
+                - function.matches("%unwind.pending = load ptr").count().min(1)
+        };
+        // Arithmetic, locals, loops, math that can't throw, and calls to
+        // quiet functions, recursion and mutual recursion included.
+        for (functions, call) in [
+            ("function h(int n): int { if (n < 2) { return n; } return h(n - 1) + h(n - 2); }", "to_double(h(n))"),
+            ("function h(double x): double { double t = x; int i = 0; while (i < 3) { t = t + sqrt(t); i++; } return t; }", "h(2.0)"),
+            ("function h(int n): bool { return n == 0 ? true : k(n - 1); } function k(int n): bool { return n == 0 ? false : h(n - 1); }", "h(n) ? 1.0 : 0.0"),
+            ("function h(double x, double y = 2.0): double { return x * y; }", "h(1.0)"),
+            ("function k(int n): void { int m = n * 2; } function h(int n): double { k(n); return 1.5; }", "h(n)"),
+            ("function k(double x): double { return -x; } function h(double x): double { return k(x) + k(1.0); }", "h(2.5)"),
+        ] {
+            assert_eq!(checks(functions, call), 0, "{functions}");
+        }
+        // A function that can throw, run other code, or reach a reference,
+        // or that calls one, directly or not: the call keeps its check.
+        for (functions, call) in [
+            ("function h(int n): int { return n / 2; }", "to_double(h(n))"),
+            ("function h(int n): int { return n % 2; }", "to_double(h(n))"),
+            ("function h(double x): double { return log(x, 2.0); }", "h(2.0)"),
+            ("function h(int n): double { print(n); return 1.0; }", "h(n)"),
+            ("function h(int n): double { if (n > 9) { throw new Exception(\"no\"); } return 1.0; }", "h(n)"),
+            ("function h(string s): double { return 1.0; }", "h(\"s\")"),
+            ("function h(int n): string { return \"s\"; }", "to_double(len(h(n)))"),
+            ("function k(int n): int { return n / 2; } function h(int n): int { return n < 1 ? 0 : k(n); }", "to_double(h(n))"),
+            (
+                "function k(int n): int { return n / 2; } function j(int n): int { return n < 1 ? 0 : k(n); } function h(int n): int { return j(n) + 1; }",
+                "to_double(h(n))",
+            ),
+            ("function h(int n): int { return n < 1 ? 0 : k(n - 1); } function k(int n): int { return n < 1 ? 1 / n : h(n - 1); }", "to_double(h(n))"),
+            ("function h(int ...ns): double { return 1.0; }", "h(1, 2)"),
+        ] {
+            // (At least: len() of a string has a check of its own.)
+            assert!(checks(functions, call) >= 1, "{functions}");
+        }
+    }
+
+    #[test]
     fn quiet_methods_skip_the_exception_check() {
         // How many exception checks `f`'s body has, calling `call` on each
         // element of an S[].
@@ -22528,7 +22672,8 @@ mod tests {
 
     #[test]
     fn calls_are_followed_by_exception_checks() {
-        let ir = compile_source("function f(): int { return 1; } print(f());").unwrap();
+        // (f prints, so it isn't quiet: see quiet_functions.)
+        let ir = compile_source("function f(): int { print(0); return 1; } print(f());").unwrap();
         let main = main_ir(&ir);
         // An exception is placed at the call (line 1 of the source string) on its way to the handler.
         assert!(main.contains("%v0 = call i64 @f()\n  %pending0 = load ptr, ptr @qiq_pending_exception, align 8\n  %thrown0 = icmp ne ptr %pending0, null\n  br i1 %thrown0, label %locate0, label %ok0\nlocate0:\n  store ptr null, ptr @qiq_pending_exception, align 8\n  call void @qiq_stdlib.exceptions.Exception___locate(ptr %pending0, ptr getelementptr"), "{main}");
@@ -22544,6 +22689,7 @@ mod tests {
         assert!(main.contains("unwind:\n  %uncaught = load ptr, ptr @qiq_pending_exception"));
         assert!(main.contains("call void @qiq_uncaught(ptr %uncaught.name, ptr %uncaught.message, ptr %uncaught.file, i64 %uncaught.line, ptr %uncaught.trace)\n  unreachable"));
         // It tells LLVM an exception is pending there, for the caller's check after inlining.
+        let ir = compile_source("function f(): int { return 1; } print(f());").unwrap();
         assert!(ir.contains("define i64 @f() {\nentry:\n  ret i64 1\nunwind:\n  %unwind.pending = load ptr, ptr @qiq_pending_exception, align 8\n  %unwind.thrown = icmp ne ptr %unwind.pending, null\n  call void @llvm.assume(i1 %unwind.thrown)\n  ret i64 0\n}"), "{ir}");
         // Runtime calls that can fail are checked too; plain arithmetic is not.
         let runtime = compile_source("int a = 1; int b = 2; print(a / b); print(a + b);").unwrap();

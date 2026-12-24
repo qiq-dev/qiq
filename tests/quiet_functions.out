@@ -1,0 +1,22 @@
+75025 true false false
+5 10 111
+division by zero
+divide (tests/quiet_functions.qiq:57)
+middle (tests/quiet_functions.qiq:61)
+outer (tests/quiet_functions.qiq:65)
+main (tests/quiet_functions.qiq:69)
+modulo by zero
+down (tests/quiet_functions.qiq:79)
+up (tests/quiet_functions.qiq:83)
+down (tests/quiet_functions.qiq:79)
+up (tests/quiet_functions.qiq:83)
+down (tests/quiet_functions.qiq:79)
+up (tests/quiet_functions.qiq:83)
+down (tests/quiet_functions.qiq:79)
+up (tests/quiet_functions.qiq:83)
+main (tests/quiet_functions.qiq:87)
+22.5
+34
+too big: 55
+checked (tests/quiet_functions.qiq:115)
+main (tests/quiet_functions.qiq:122)
