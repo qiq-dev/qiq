@@ -1,7 +1,7 @@
 // Fibers: lightweight threads on the program's one OS thread, for std/async.
 //
-// Each fiber has a stack of its own (mmap'd, with a guard page below it), and
-// runs until it waits: on a task, a channel, or a timer (sleep). Then the
+// Each fiber has a stack of its own (mmap'd, with a guard page below it),
+// given to it when it first runs, and runs until it waits: on a task, a channel, or a timer (sleep). Then the
 // scheduler switches to the next ready fiber. Only one runs at a time, so qiq
 // code needs no locks, and reference counts stay plain.
 //
@@ -60,14 +60,18 @@ int qiq_poll(struct pollfd *fds, nfds_t count, int timeout_ms);
 #define QIQ_FIBER_STACK (1024 * 1024)
 #define QIQ_FIBER_GUARD 4096
 // Finished fibers' stacks kept for reuse.
-#define QIQ_FIBER_POOL 64
+#define QIQ_STACK_POOL 64
 
 typedef enum { QIQ_FIBER_READY, QIQ_FIBER_RUNNING, QIQ_FIBER_PARKED, QIQ_FIBER_DONE } QiqFiberState;
 
 typedef struct QiqFiber QiqFiber;
 struct QiqFiber {
     void *sp;            // the stack pointer saved when it's switched out
-    char *stack;         // the mapping, guard page first; NULL for the main fiber
+    // The mapping, guard page first; NULL for the main fiber, and for a
+    // fiber that hasn't started: a program that starts many tasks before
+    // they run (a loop of spawns, then awaits) then needs only as many
+    // stacks as run at once, not one each.
+    char *stack;
     void *body;          // the qiq function value it runs
     void *pending;       // qiq_pending_exception while it's switched out
     jmp_buf *guard;      // the innermost guarded call while it's switched out
@@ -98,9 +102,10 @@ static int qiq_main_waits_for_all = 0;
 // A fiber that has ended, whose stack is freed by the next fiber to run (it
 // can't free the stack it's running on).
 static QiqFiber *qiq_finished = NULL;
-// Ended fibers kept to be used again, with their stacks.
-static QiqFiber *qiq_pool = NULL;
-static int qiq_pool_size = 0;
+// Ended fibers' stacks kept to be used again, and the fibers themselves.
+static char *qiq_stack_pool[QIQ_STACK_POOL];
+static int qiq_stack_pool_size = 0;
+static QiqFiber *qiq_spare_fibers = NULL;
 
 // ---------------------------------------------------------------------------
 // Switching stacks
@@ -558,19 +563,39 @@ static void qiq_make_ready(QiqFiber *fiber) {
     qiq_ready_tail = fiber;
 }
 
-// Frees (or keeps for reuse) the stack of a fiber that has ended.
+// Frees (or keeps for reuse) the stack of a fiber that has ended, and keeps
+// the fiber for reuse.
 static void qiq_reclaim_finished(void) {
     QiqFiber *fiber = qiq_finished;
     if (fiber == NULL) return;
     qiq_finished = NULL;
-    if (qiq_pool_size < QIQ_FIBER_POOL) {
-        fiber->next = qiq_pool;
-        qiq_pool = fiber;
-        qiq_pool_size++;
-        return;
+    if (qiq_stack_pool_size < QIQ_STACK_POOL) {
+        qiq_stack_pool[qiq_stack_pool_size++] = fiber->stack;
+    } else {
+        munmap(fiber->stack, QIQ_FIBER_STACK + QIQ_FIBER_GUARD);
     }
-    munmap(fiber->stack, QIQ_FIBER_STACK + QIQ_FIBER_GUARD);
-    free(fiber);
+    fiber->stack = NULL;
+    fiber->next = qiq_spare_fibers;
+    qiq_spare_fibers = fiber;
+}
+
+
+// Gives a fiber that's about to run for the first time its stack, laid out
+// so that switching to it starts it (see qiq_initial_frame).
+static void qiq_give_stack(QiqFiber *fiber) {
+    char *stack;
+    if (qiq_stack_pool_size > 0) {
+        stack = qiq_stack_pool[--qiq_stack_pool_size];
+    } else {
+        stack = mmap(NULL, QIQ_FIBER_STACK + QIQ_FIBER_GUARD, PROT_READ | PROT_WRITE,
+                     MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+        if (stack == MAP_FAILED) qiq_fatal("out of memory for a task's stack");
+        // A stack that grows past its end hits the guard page and stops the
+        // program, rather than overwriting other memory.
+        mprotect(stack, QIQ_FIBER_GUARD, PROT_NONE);
+    }
+    fiber->stack = stack;
+    fiber->sp = qiq_initial_frame((uint64_t *)(stack + QIQ_FIBER_GUARD + QIQ_FIBER_STACK), fiber);
 }
 
 // Runs `to` in place of the current fiber, carrying each fiber's own
@@ -581,6 +606,7 @@ static void qiq_switch_to(QiqFiber *to) {
         to->state = QIQ_FIBER_RUNNING;
         return;
     }
+    if (to->stack == NULL && to != &qiq_main_fiber) qiq_give_stack(to);
     from->pending = qiq_pending_exception;
     from->guard = qiq_guard_get();
     qiq_current = to;
@@ -705,22 +731,15 @@ void qiq_fiber_main(QiqFiber *fiber) {
     qiq_fatal("internal error: an ended fiber was resumed");
 }
 
+// A fiber, without a stack until it runs (see qiq_give_stack).
 static QiqFiber *qiq_new_fiber(void) {
-    if (qiq_pool != NULL) {
-        QiqFiber *fiber = qiq_pool;
-        qiq_pool = fiber->next;
-        qiq_pool_size--;
+    if (qiq_spare_fibers != NULL) {
+        QiqFiber *fiber = qiq_spare_fibers;
+        qiq_spare_fibers = fiber->next;
         return fiber;
     }
     QiqFiber *fiber = calloc(1, sizeof *fiber);
     if (fiber == NULL) qiq_fatal("out of memory");
-    void *stack = mmap(NULL, QIQ_FIBER_STACK + QIQ_FIBER_GUARD, PROT_READ | PROT_WRITE,
-                       MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
-    if (stack == MAP_FAILED) qiq_fatal("out of memory for a task's stack");
-    // A stack that grows past its end hits the guard page and stops the
-    // program, rather than overwriting other memory.
-    mprotect(stack, QIQ_FIBER_GUARD, PROT_NONE);
-    fiber->stack = stack;
     return fiber;
 }
 
@@ -738,7 +757,6 @@ void qiq_stdlib___fiber_spawn(void *body) {
     fiber->guard = NULL;
     fiber->cancel_requested = false;
     fiber->cancel_delivered = false;
-    fiber->sp = qiq_initial_frame((uint64_t *)(fiber->stack + QIQ_FIBER_GUARD + QIQ_FIBER_STACK), fiber);
     qiq_alive++;
     qiq_make_ready(fiber);
 }

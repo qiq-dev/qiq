@@ -1,0 +1,58 @@
+// Many tasks: a fiber gets its stack only when it first runs, and ended
+// fibers' stacks are reused. With QIQ_DEBUG_MEMORY=1 this program ends with
+// 0 values still referenced.
+import spawn, Task, Channel from "std/async";
+
+function depth(int n): int {
+    return n == 0 ? 0 : 1 + depth(n - 1);
+}
+
+// Spawned many at a time before any runs, each ending without waiting:
+// they take turns with a few stacks.
+Task<int>[] quick = [];
+int i = 0;
+while (i < 20000) {
+    int k = i;
+    quick[] = spawn(fn() => k * 3);
+    i++;
+}
+int total = 0;
+foreach (quick as task) {
+    total += task->await();
+}
+println("quick", total);
+
+// Each waits on a channel, so all of them hold a stack at once: more than
+// are kept for reuse when they end.
+Channel<int> gate = new Channel<int>();
+Task<int>[] waiting = [];
+i = 0;
+while (i < 500) {
+    int k = i;
+    waiting[] = spawn(function(): int {
+        int value = gate->receive();
+        return value + k;
+    });
+    i++;
+}
+i = 0;
+while (i < 500) {
+    gate->send(1);
+    i++;
+}
+total = 0;
+foreach (waiting as task) {
+    total += task->await();
+}
+println("waiting", total);
+
+// A task that uses a lot of its stack, then tasks that reuse it.
+println("deep", spawn(fn() => depth(20000))->await());
+total = 0;
+i = 0;
+while (i < 100) {
+    int k = i;
+    total += spawn(fn() => depth(k))->await();
+    i++;
+}
+println("after deep", total);
