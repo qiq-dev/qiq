@@ -1,0 +1,92 @@
+import gc_collect_cycles from "std/memory";
+
+// Reference cycles through objects, arrays and maps, made by the thousand
+// so the cycle collector runs on its own as well as when asked, mixed with
+// values that are still in use, which it must leave alone. Run with
+// QIQ_DEBUG_MEMORY=1 to check that every cycle is freed.
+class Node {
+    public int id = 0;
+    public Node other = null;
+    public Node[] list = [];
+    public map[string, Node] named = {};
+    public string label = "";
+}
+
+function pair(int id): void {
+    Node a = new Node();
+    Node b = new Node();
+    a->id = id;
+    b->id = -id;
+    a->other = b;
+    b->other = a;
+    a->label = "pair " + to_string(id);
+}
+
+function throughArray(int id): void {
+    Node a = new Node();
+    a->id = id;
+    a->list[] = a;
+    a->list[] = new Node();
+}
+
+function throughMap(int id): void {
+    Node a = new Node();
+    Node b = new Node();
+    a->named["b"] = b;
+    b->named["a"] = a;
+    b->list[] = a;
+}
+
+// A long chain closed into a ring.
+function ring(int length): void {
+    Node first = new Node();
+    Node last = first;
+    int n = 1;
+    while (n < length) {
+        Node next = new Node();
+        next->id = n;
+        last->other = next;
+        last = next;
+        n++;
+    }
+    last->other = first;
+}
+
+// Kept, and pointing into cycles that are dropped: they must survive.
+Node[] kept = [];
+int round = 0;
+while (round < 20) {
+    int i = 0;
+    while (i < 1000) {
+        pair(i);
+        throughArray(i);
+        throughMap(i);
+        i++;
+    }
+    Node keeper = new Node();
+    keeper->id = round;
+    keeper->other = new Node();
+    keeper->other->other = keeper;
+    keeper->label = "kept " + to_string(round);
+    kept[] = keeper;
+    ring(500);
+    round++;
+}
+int freed = gc_collect_cycles();
+println("collected on request", freed >= 0);
+// (In a function: a foreach at the top level would keep its array until
+// the program ends.)
+function check(Node[] nodes): int {
+    int sum = 0;
+    foreach (nodes as node) {
+        sum += node->id;
+        if (node->other->other != node) {
+            println("a kept cycle was broken");
+        }
+    }
+    return sum;
+}
+
+println("kept", len(kept), check(kept), kept[3]->label);
+kept = [];
+println("freed the kept cycles", gc_collect_cycles());

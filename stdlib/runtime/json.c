@@ -81,7 +81,7 @@ static bool qiq_descriptor_may_cycle(const char *descriptor) {
 
 // Array and map flags for contents of this type (see qiq_array_create).
 static int qiq_contents_flags(const char *descriptor) {
-    return (qiq_is_reference_descriptor(*descriptor) ? 1 : 0) | (qiq_descriptor_may_cycle(descriptor) ? QIQ_MAY_CYCLE : 0);
+    return (qiq_is_reference_descriptor(*descriptor) ? 1 : 0) | (qiq_descriptor_may_cycle(descriptor) ? QIQ_CONTENTS_MAY_CYCLE : 0);
 }
 
 static int64_t qiq_element_size(char kind) {

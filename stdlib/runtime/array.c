@@ -27,9 +27,10 @@ void *qiq_array_create(int64_t count, int64_t element_size, int references) {
     if (count > (INT64_MAX - QIQ_ARRAY_INLINE - 64) / (element_size > 0 ? element_size : 1)) {
         qiq_fatal("array is too large");
     }
-    // `references` is 1 when elements are references, plus QIQ_MAY_CYCLE.
+    // `references` is 1 when elements are references, plus
+    // QIQ_CONTENTS_MAY_CYCLE.
     void *array = qiq_allocate((size_t)(QIQ_ARRAY_INLINE + count * element_size), QIQ_KIND_ARRAY,
-                               (uint32_t)references & (QIQ_ELEMENTS_ARE_REFERENCES | QIQ_MAY_CYCLE));
+                               (uint32_t)references & (QIQ_ELEMENTS_ARE_REFERENCES | QIQ_CONTENTS_MAY_CYCLE));
     QIQ_ARRAY_LENGTH(array) = count;
     QIQ_ARRAY_DATA(array) = QIQ_ARRAY_INLINE_DATA(array);
     QIQ_ARRAY_CAPACITY(array) = count;
@@ -209,10 +210,11 @@ QIQ_GUARDED(void *, qiq_array_splice, NULL,
     if (count < 0) count = length - offset + count < 0 ? 0 : length - offset + count;
     if (count > length - offset) count = length - offset;
 
-    uint32_t flags = QIQ_HEADER(array)->flags & (QIQ_ELEMENTS_ARE_REFERENCES | QIQ_MAY_CYCLE);
+    uint32_t flags = QIQ_HEADER(array)->flags;
     char *data = QIQ_ARRAY_DATA(array);
     // The removed elements move to the new array, with their references.
-    void *removed = qiq_array_create(count, size, (int)flags);
+    void *removed = qiq_array_create(count, size,
+                                     (int)((flags & QIQ_ELEMENTS_ARE_REFERENCES) | (QIQ_MAYBE_CYCLIC(array) ? QIQ_CONTENTS_MAY_CYCLE : 0)));
     memcpy(QIQ_ARRAY_DATA(removed), data + offset * size, (size_t)(count * size));
 
     // Copy the replacement first: it may be this same array.

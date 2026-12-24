@@ -5443,9 +5443,18 @@ const LIKELY_TRUE: &str = "!prof !{!\"branch_weights\", i32 1048575, i32 1}";
 /// Slots before an object's fields: none, since its class id is in its
 /// header (see class_id_load).
 const OBJECT_HEADER_FIELDS: usize = 0;
-/// Where an object's class id (a u32) is, from the object pointer: in the
-/// 16-byte QiqHeader before it, after the reference count.
-const CLASS_ID_OFFSET: i64 = -12;
+/// Where an object's kind word (a u32) is, from the object pointer: in the
+/// 8-byte header before it, after the reference count. Its low
+/// CLASS_ID_BITS bits are the class id (QIQ_CLASS_ID_MASK in the runtime);
+/// the bits above are the runtime's (KIND_MAGIC, the block's size class,
+/// and the cycle collector's state).
+const CLASS_ID_OFFSET: i64 = -4;
+const CLASS_ID_BITS: u32 = 18;
+/// QIQ_KIND_MAGIC: the top bits of every value's kind word.
+const KIND_MAGIC: u32 = 0x7000_0000;
+/// The three highest class ids are the kinds of strings, arrays and maps
+/// (QIQ_FIRST_KIND_CODE), so classes have the ids below.
+const MAX_CLASSES: usize = (1 << CLASS_ID_BITS) - 3;
 
 /// IR loading the class id of `object` (a non-null object) into `register`
 /// as an i64.
@@ -5453,14 +5462,17 @@ fn class_id_load(register: &str, object: &str) -> String {
     format!("  {register}.at = getelementptr inbounds i8, ptr {object}, i64 {CLASS_ID_OFFSET}\n{}", class_id_read(register, &format!("{register}.at")))
 }
 
-/// IR reading a class id from `address` (the header's class id) into `register`.
+/// IR reading a class id from `address` (an object's kind word) into `register`.
 fn class_id_read(register: &str, address: &str) -> String {
-    format!("  {register}.id = load i32, ptr {address}, align 4\n  {register} = zext i32 {register}.id to i64\n")
+    format!(
+        "  {register}.kind = load i32, ptr {address}, align 4\n  {register}.id = and i32 {register}.kind, {}\n  {register} = zext i32 {register}.id to i64\n",
+        (1u32 << CLASS_ID_BITS) - 1
+    )
 }
-/// QIQ_KIND_STRING in the runtime's QiqHeader.
-const STRING_KIND: u32 = 0x7169_0001;
-/// QIQ_KIND_OBJECT, for the objects of enum cases (see emit_enum_globals).
-const OBJECT_KIND: u32 = 0x7169_0004;
+
+/// QIQ_KIND_STRING in the runtime's QiqHeader: KIND_MAGIC and the highest
+/// class id.
+const STRING_KIND: u32 = KIND_MAGIC | ((1 << CLASS_ID_BITS) - 1);
 
 impl Emitter {
     fn new(
@@ -5798,6 +5810,10 @@ impl Emitter {
         for (owner, method_name) in &self.dispatch_tables {
             ir.push_str(&self.emit_dispatch_table(*owner, method_name, None));
         }
+        // An object's tag has room for this many class ids.
+        if self.classes.len() > MAX_CLASSES {
+            return Err(format!("a program can have at most {MAX_CLASSES} classes (including generic classes' copies), this one has {}", self.classes.len()));
+        }
         // instanceof: for each class tested, a byte per class id, 1 for the
         // classes that are it (it, its subclasses, or implementers).
         if !self.instanceof_tables.is_empty() {
@@ -5842,8 +5858,9 @@ impl Emitter {
         }
         // An exception reached the top level: report it and exit.
         ir.push_str(&format!(
-            "unwind:\n  %uncaught = load ptr, ptr @qiq_pending_exception, align 8\n  %uncaught.class.at = getelementptr inbounds i8, ptr %uncaught, i64 -12\n  %uncaught.class.id = load i32, ptr %uncaught.class.at, align 4\n  %uncaught.class = zext i32 %uncaught.class.id to i64\n  %uncaught.slot = getelementptr inbounds ptr, ptr @qiq_class_names, i64 %uncaught.class\n  %uncaught.name = load ptr, ptr %uncaught.slot, align 8\n  %uncaught.message = call ptr @qiq_{0}_getMessage(ptr %uncaught)\n  %uncaught.file = call ptr @qiq_{0}_getFile(ptr %uncaught)\n  %uncaught.line = call i64 @qiq_{0}_getLine(ptr %uncaught)\n  %uncaught.trace = call ptr @qiq_{0}_getTrace(ptr %uncaught)\n  call void @qiq_uncaught(ptr %uncaught.name, ptr %uncaught.message, ptr %uncaught.file, i64 %uncaught.line, ptr %uncaught.trace)\n  unreachable\n}}\n",
-            exception_symbol
+            "unwind:\n  %uncaught = load ptr, ptr @qiq_pending_exception, align 8\n{uncaught_class}  %uncaught.slot = getelementptr inbounds ptr, ptr @qiq_class_names, i64 %uncaught.class\n  %uncaught.name = load ptr, ptr %uncaught.slot, align 8\n  %uncaught.message = call ptr @qiq_{0}_getMessage(ptr %uncaught)\n  %uncaught.file = call ptr @qiq_{0}_getFile(ptr %uncaught)\n  %uncaught.line = call i64 @qiq_{0}_getLine(ptr %uncaught)\n  %uncaught.trace = call ptr @qiq_{0}_getTrace(ptr %uncaught)\n  call void @qiq_uncaught(ptr %uncaught.name, ptr %uncaught.message, ptr %uncaught.file, i64 %uncaught.line, ptr %uncaught.trace)\n  unreachable\n}}\n",
+            exception_symbol,
+            uncaught_class = class_id_load("%uncaught.class", "%uncaught")
         ));
         // Each class's name as a string literal, by class id, for
         // `value::class` and `static::class`.
@@ -5853,7 +5870,7 @@ impl Emitter {
                 let length = class.name.len() + 1;
                 let layout = format!("{{ i64, i32, i32, [{length} x i8] }}");
                 ir.push_str(&format!(
-                    "@.classname.{class_id} = private unnamed_addr constant {layout} {{ i64 -1, i32 {STRING_KIND}, i32 0, [{length} x i8] c\"{}\\00\" }}, align 8\n",
+                    "@.classname.{class_id} = private unnamed_addr constant {layout} {{ i64 0, i32 -1, i32 {STRING_KIND}, [{length} x i8] c\"{}\\00\" }}, align 8\n",
                     llvm_escape(class.name.as_bytes())
                 ));
                 entries.push(format!("ptr getelementptr inbounds ({layout}, ptr @.classname.{class_id}, i32 0, i32 3)"));
@@ -14605,14 +14622,14 @@ impl Emitter {
         Ok(())
     }
 
-    /// The LLVM type of an enum case's object: the header (its class id in
-    /// the second i32), then `name`, and for a backed enum `value` (see
-    /// emit_enum_globals).
+    /// The LLVM type of an enum case's object: the 8-byte header (a static
+    /// count, then the kind word: KIND_MAGIC and the class id), then `name`, and
+    /// for a backed enum `value` (see emit_enum_globals).
     fn enum_object_type(enumeration: &Enumeration) -> &'static str {
         match enumeration.backing {
-            None => "{ i32, i32, i32, i32, ptr }",
-            Some(ValueType::Int) => "{ i32, i32, i32, i32, ptr, i64 }",
-            Some(_) => "{ i32, i32, i32, i32, ptr, ptr }",
+            None => "{ i32, i32, ptr }",
+            Some(ValueType::Int) => "{ i32, i32, ptr, i64 }",
+            Some(_) => "{ i32, i32, ptr, ptr }",
         }
     }
 
@@ -14623,7 +14640,7 @@ impl Emitter {
         let enumeration = class.enumeration.as_ref()?;
         let index = enumeration.cases.iter().position(|case| case.name == name)?;
         Some(format!(
-            "getelementptr inbounds ({}, ptr @qiq_enum.{}.{index}, i32 0, i32 4)",
+            "getelementptr inbounds ({}, ptr @qiq_enum.{}.{index}, i32 0, i32 2)",
             Self::enum_object_type(enumeration),
             class.symbol
         ))
@@ -14645,7 +14662,7 @@ impl Emitter {
             let symbol = self.classes[class_id].symbol.clone();
             let layout = Self::enum_object_type(&enumeration);
             let objects: Vec<String> = (0..enumeration.cases.len())
-                .map(|index| format!("ptr getelementptr inbounds ({layout}, ptr @qiq_enum.{symbol}.{index}, i32 0, i32 4)"))
+                .map(|index| format!("ptr getelementptr inbounds ({layout}, ptr @qiq_enum.{symbol}.{index}, i32 0, i32 2)"))
                 .collect();
             ir.push_str(&format!(
                 "@qiq_enum_list.{symbol} = private unnamed_addr constant [{} x ptr] [{}], align 8\n",
@@ -14661,7 +14678,8 @@ impl Emitter {
                     _ => String::new(),
                 };
                 ir.push_str(&format!(
-                    "@qiq_enum.{symbol}.{index} = internal global {layout} {{ i32 -1, i32 {class_id}, i32 {OBJECT_KIND}, i32 0, ptr {name}{value} }}, align 16\n"
+                    "@qiq_enum.{symbol}.{index} = internal global {layout} {{ i32 -1, i32 {}, ptr {name}{value} }}, align 16\n",
+                    KIND_MAGIC | class_id as u32
                 ));
             }
         }
@@ -16557,7 +16575,7 @@ impl Emitter {
         let length = bytes.len() + 1;
         let layout = format!("{{ i64, i32, i32, [{length} x i8] }}");
         self.string_globals.push(format!(
-            "{name} = private unnamed_addr constant {layout} {{ i64 -1, i32 {STRING_KIND}, i32 0, [{length} x i8] c\"{}\\00\" }}, align 8",
+            "{name} = private unnamed_addr constant {layout} {{ i64 0, i32 -1, i32 {STRING_KIND}, [{length} x i8] c\"{}\\00\" }}, align 8",
             llvm_escape(bytes)
         ));
         format!("getelementptr inbounds ({layout}, ptr {name}, i32 0, i32 3)")
@@ -20473,7 +20491,7 @@ mod tests {
     #[test]
     fn string_literals_have_static_reference_counts() {
         let ir = compile_source("print(\"hi\");").unwrap();
-        assert!(ir.contains("@.str0 = private unnamed_addr constant { i64, i32, i32, [3 x i8] } { i64 -1, i32 1902706689, i32 0, [3 x i8] c\"hi\\00\" }, align 8"), "{ir}");
+        assert!(ir.contains("@.str0 = private unnamed_addr constant { i64, i32, i32, [3 x i8] } { i64 0, i32 -1, i32 1879310335, [3 x i8] c\"hi\\00\" }, align 8"), "{ir}");
     }
 
     #[test]
@@ -22358,12 +22376,12 @@ mod tests {
     #[test]
     fn enum_cases_are_static_objects() {
         let ir = compile_source("enum Level: int { case Low = 1; case High = 2; } Level l = Level::High; print(l->value);").unwrap();
-        assert!(ir.contains("@qiq_enum.Level.1 = internal global { i32, i32, i32, i32, ptr, i64 } { i32 -1, i32 "), "{ir}");
-        // The class id is the header's second i32.
-        assert!(ir.contains(", i32 1902706692, i32 0, ptr getelementptr inbounds ({ i64, i32, i32, [5 x i8] }"), "{ir}");
+        // An 8-byte header: a static count, then the kind word (0x70000000 and the class id).
+        assert!(ir.contains("@qiq_enum.Level.1 = internal global { i32, i32, ptr, i64 } { i32 -1, i32 "), "{ir}");
+        assert!(ir.contains(", ptr getelementptr inbounds ({ i64, i32, i32, [5 x i8] }"), "{ir}");
         // Reading a case allocates nothing.
         let main = main_ir(&ir);
-        assert!(main.contains("getelementptr inbounds ({ i32, i32, i32, i32, ptr, i64 }, ptr @qiq_enum.Level.1, i32 0, i32 4)"), "{main}");
+        assert!(main.contains("getelementptr inbounds ({ i32, i32, ptr, i64 }, ptr @qiq_enum.Level.1, i32 0, i32 2)"), "{main}");
         assert!(!main.contains("qiq_object_new"), "{main}");
     }
 
@@ -23044,7 +23062,7 @@ mod tests {
         assert!(ir.contains("@qiq_new_static.A = private unnamed_addr constant ["));
         assert!(ir.contains("define ptr @qiq_new.B()"));
         // static:: in an instance method uses the object's class.
-        assert!(compile_source("class A { protected static int n = 1; function get(): int { return static::n; } }").unwrap().contains("getelementptr inbounds i8, ptr %this, i64 -12"));
+        assert!(compile_source("class A { protected static int n = 1; function get(): int { return static::n; } }").unwrap().contains("getelementptr inbounds i8, ptr %this, i64 -4"));
         let cases = [
             ("print(static::x);", "static:: can only be used inside a class"),
             ("class A { function m(): void {} static function s(): void { static::m(); } }", "static:: can only call static methods; 'A::m' is an instance method"),

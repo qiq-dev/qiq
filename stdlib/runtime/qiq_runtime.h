@@ -118,28 +118,75 @@ bool qiq_is_utf8_text(const unsigned char *bytes, size_t length);
 
 // ---------------------------------------------------------------------------
 // Memory (memory.c). Every value a qiq program can hold a reference to (a
-// string, char, array, map, or object) has a QiqHeader just before the
-// address the program uses, so a string is still a plain char pointer.
-// Values are reference counted: a new value starts at 1, and the last
-// qiq_release frees it, releasing the values it holds. String literals have
-// static headers and are never freed.
+// string, char, array, map, or object) has a header just before the address
+// the program uses, so a string is still a plain char pointer. Its last 8
+// bytes are the same for every value (QiqCount): the reference count, then
+// the kind word, which holds what the value is (an object's class id, or
+// QIQ_KIND_STRING, ...), its block's size class, and the cycle collector's
+// bits. An object's header is only those 8 bytes; strings, arrays and maps
+// have a 16-byte QiqHeader, whose first 8 bytes are a string's hash and the
+// flags. Values are reference counted: a new value starts at 1, and the
+// last qiq_release frees it, releasing the values it holds. String literals
+// and enum cases have static headers and are never freed.
 
 typedef struct {
     int32_t references;   // > 0 while in use; QIQ_STATIC_REFERENCES for literals
-    union {
-        uint32_t hash;      // a string's hash for maps, once QIQ_HASHED is set
-        uint32_t class_id;  // an object's class
-    };
-    uint32_t kind;        // QIQ_KIND_*, which includes QIQ_KIND_MAGIC
-    uint32_t flags;       // QIQ_*_ARE_REFERENCES
-} QiqHeader;
-// The compiler lays out string literals' headers as { i64 -1, i32 kind, i32 0 }.
-_Static_assert(sizeof(QiqHeader) == 16, "QiqHeader must stay 16 bytes");
+    uint32_t kind;        // the kind word (below)
+} QiqCount;
 
+typedef struct {
+    uint32_t hash;        // a string's hash for maps, once QIQ_HASHED is set
+    uint32_t flags;       // QIQ_*_ARE_REFERENCES, QIQ_HASHED
+    int32_t references;   // as in QiqCount
+    uint32_t kind;
+} QiqHeader;
+// The compiler lays out string literals' headers as { i64 0, i32 -1, i32 kind },
+// and enum cases' as { i32 -1, i32 kind }.
+_Static_assert(sizeof(QiqHeader) == 16, "QiqHeader must stay 16 bytes");
+_Static_assert(sizeof(QiqCount) == 8, "QiqCount must stay 8 bytes");
+
+// The full header of a string, array or map (not of an object).
 #define QIQ_HEADER(value) ((QiqHeader *)((char *)(value) - sizeof(QiqHeader)))
-// An object's class id, kept in its header; its fields start at the pointer
-// itself. The compiler reads it there too (load_class_id in compiler.rs).
-#define QIQ_CLASS_ID(object) ((int64_t)QIQ_HEADER(object)->class_id)
+// The count and kind word of any value.
+#define QIQ_COUNT(value) ((QiqCount *)((char *)(value) - sizeof(QiqCount)))
+
+// The kind word. Bits 28 to 31 are QIQ_KIND_MAGIC in every value, which a
+// freed value's kind (QIQ_KIND_FREED in memory.c) and stray memory fail.
+// Bits 0 to 17 say what the value is: an object's class id, or one of the
+// three highest numbers, which no class has, for a string, array or map. The
+// compiler reads an object's class id there (class_id_load in compiler.rs).
+// Bits 18 to 23 are the block's size class; 24 to 27 the cycle collector's.
+#define QIQ_KIND_MAGIC 0x70000000u
+#define QIQ_IS_VALUE_KIND(kind) (((kind) >> 28) == (QIQ_KIND_MAGIC >> 28))
+#define QIQ_CLASS_ID_BITS 18
+#define QIQ_CLASS_ID_MASK ((1u << QIQ_CLASS_ID_BITS) - 1u)
+#define QIQ_KIND_STRING (QIQ_KIND_MAGIC | QIQ_CLASS_ID_MASK)
+#define QIQ_KIND_ARRAY (QIQ_KIND_MAGIC | (QIQ_CLASS_ID_MASK - 1u))
+#define QIQ_KIND_MAP (QIQ_KIND_MAGIC | (QIQ_CLASS_ID_MASK - 2u))
+// Class ids are below this.
+#define QIQ_FIRST_KIND_CODE (QIQ_CLASS_ID_MASK - 2u)
+// What a kind word says the value is, without the size class and cycle
+// bits: QIQ_KIND_STRING, ... or an object's.
+#define QIQ_KIND_OF(kind) ((kind) & (0xf0000000u | QIQ_CLASS_ID_MASK))
+#define QIQ_IS_OBJECT_KIND(kind) (((kind) & QIQ_CLASS_ID_MASK) < QIQ_FIRST_KIND_CODE)
+#define QIQ_CLASS_ID(object) ((int64_t)(QIQ_COUNT(object)->kind & QIQ_CLASS_ID_MASK))
+// The block's size class for memory.c's lists of freed blocks (0 for one
+// from malloc).
+#define QIQ_CLASS_SHIFT 18
+#define QIQ_CLASS_MASK (0x3fu << QIQ_CLASS_SHIFT)
+// The cycle collector's state.
+#define QIQ_COLOR_MASK (3u << 24)
+#define QIQ_BLACK 0u                 // in use (or not yet examined)
+#define QIQ_GRAY (1u << 24)          // being examined
+#define QIQ_WHITE (2u << 24)         // garbage, unless found to be reachable
+#define QIQ_PURPLE (3u << 24)        // a possible root of a garbage cycle
+#define QIQ_BUFFERED (1u << 26)      // in the list of possible roots
+// The value can be part of a reference cycle: an object with a field that
+// can be part of a cycle (the compiler decides, from the whole program), or
+// an array (elements) or map (values) whose type can.
+// Only these are tracked by the cycle collector.
+#define QIQ_MAY_CYCLE (1u << 27)
+
 // A nullable scalar's box: an object whose one field is the scalar.
 #define QIQ_BOX_VALUE(box) (((const uint64_t *)(uintptr_t)(box))[0])
 #define QIQ_STATIC_REFERENCES (-1)
@@ -148,34 +195,21 @@ _Static_assert(sizeof(QiqHeader) == 16, "QiqHeader must stay 16 bytes");
 // them, to get there).
 #define QIQ_SATURATED_REFERENCES INT32_MAX
 
-#define QIQ_KIND_MAGIC 0x71690000u
-#define QIQ_KIND_STRING (QIQ_KIND_MAGIC | 1u)
-#define QIQ_KIND_ARRAY (QIQ_KIND_MAGIC | 2u)
-#define QIQ_KIND_MAP (QIQ_KIND_MAGIC | 3u)
-#define QIQ_KIND_OBJECT (QIQ_KIND_MAGIC | 4u)
-
+// Flags, in a QiqHeader's `flags`.
 // Array flag: the elements are references (strings, arrays, objects, ...).
 #define QIQ_ELEMENTS_ARE_REFERENCES 1u
 // Map flags.
 #define QIQ_KEYS_ARE_REFERENCES 1u
 #define QIQ_VALUES_ARE_REFERENCES 2u
-// The value can be part of a reference cycle: an object with a field that
-// can be part of a cycle (the compiler decides, from the whole program), or
-// an array (elements) or map (values) whose type can.
-// Only these are tracked by the cycle collector.
-#define QIQ_MAY_CYCLE 4u
-// The cycle collector's state, in the upper bits of the flags.
-#define QIQ_COLOR_MASK (3u << 8)
-#define QIQ_BLACK 0u                 // in use (or not yet examined)
-#define QIQ_GRAY (1u << 8)           // being examined
-#define QIQ_WHITE (2u << 8)          // garbage, unless found to be reachable
-#define QIQ_PURPLE (3u << 8)         // a possible root of a garbage cycle
-#define QIQ_BUFFERED (1u << 10)      // in the list of possible roots
 // String flag: `hash` holds the string's hash (map.c). Strings are immutable,
 // so it stays right; literals, which are read-only, never get one.
 #define QIQ_HASHED (1u << 11)
-// Bits 24 to 31 hold the block's size class for memory.c's cache of freed
-// blocks; flags must otherwise stay below them.
+// How qiq_array_create and qiq_map_new are told their contents may be part
+// of a cycle (the compiler passes 1 for references, plus this);
+// qiq_allocate's `flags` take it too, and put QIQ_MAY_CYCLE in the kind.
+#define QIQ_CONTENTS_MAY_CYCLE 4u
+// Whether a value's contents may be part of a cycle.
+#define QIQ_MAYBE_CYCLIC(value) ((QIQ_COUNT(value)->kind & QIQ_MAY_CYCLE) != 0)
 
 // A zero-filled value of `size` bytes with one reference.
 void *qiq_allocate(size_t size, uint32_t kind, uint32_t flags);

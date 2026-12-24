@@ -1,5 +1,5 @@
 // Memory: allocation and reference counting for every value a qiq program
-// can hold (see QiqHeader in qiq_runtime.h).
+// can hold (see QiqCount and QiqHeader in qiq_runtime.h).
 //
 // The compiler keeps the counts: a new value starts with one reference,
 // storing a value in a variable, property, element, or map takes another,
@@ -21,6 +21,7 @@
 // values are kept and marked, so using one stops the program with an error,
 // and the number of values still referenced is printed at exit.
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -51,7 +52,7 @@ int64_t qiq_collect_cycles(void);
 
 // Possible roots of garbage cycles, and how many make the next allocation
 // run the collector. The threshold grows while collections find little.
-static QiqHeader **qiq_roots = NULL;
+static QiqCount **qiq_roots = NULL;
 static size_t qiq_root_count = 0;
 static size_t qiq_root_capacity = 0;
 #define QIQ_ROOTS_DEFAULT 10000
@@ -76,25 +77,31 @@ static bool qiq_debugging(void) {
 // live (as in a loop that makes a temporary string each time round); and
 // packs blocks with no space between them, where malloc keeps a few bytes of
 // its own beside each, so more of a program's objects fit in the cache. The
-// class is kept in the header's flags. Class 0 marks a block that goes back
-// to free(): a large one, or a string adopted from a block the caller
-// allocated. Small blocks aren't returned to malloc: once a program has held
-// many, it keeps the memory for the next ones, as Go's and most allocators'
-// heaps do. Blocks are 8-byte aligned, as values need (nothing in a value
-// is wider than 8 bytes), so a block wastes at most 7 bytes. The runtime has
-// no threads that allocate values (http_serve forks), so the lists need no
-// lock.
+// class is kept in the kind word. Class 0 marks a block that
+// goes back to free(): a large one, or a string adopted from a block the
+// caller allocated. Small blocks aren't returned to malloc: once a program
+// has held many, it keeps the memory for the next ones, as Go's and most
+// allocators' heaps do. Blocks are 8-byte aligned, as values need (nothing
+// in a value is wider than 8 bytes), so a block wastes at most 7 bytes. A
+// listed block's link to the next is in its last 8 bytes, so it doesn't
+// overwrite a freed value's count and kind (see qiq_free_value). The
+// runtime has no threads that allocate values (http_serve forks), so the
+// lists need no lock.
 #define QIQ_SMALL_MAX 256
 #define QIQ_CLASSES (QIQ_SMALL_MAX / 8)
 #define QIQ_SLAB_BYTES (256 * 1024)
-#define QIQ_CLASS_SHIFT 24
-#define QIQ_CLASS_MASK (0xffu << QIQ_CLASS_SHIFT)
 
-static QiqHeader *qiq_cached[QIQ_CLASSES + 1];
+static char *qiq_cached[QIQ_CLASSES + 1];
 // What's left of the chunk blocks are carved from: zero-filled, as calloc
 // gave it.
 static char *qiq_slab_next = NULL;
 static char *qiq_slab_end = NULL;
+
+// The kind of a freed value, without QIQ_KIND_MAGIC, so a stray use of it
+// fails qiq_checked; and of storage, which isn't a value (its kind word only
+// holds its size class).
+#define QIQ_KIND_FREED 0xdead0000u
+#define QIQ_KIND_STORAGE 0x50000000u
 
 // The size class of a block of `bytes` bytes, or 0 for one too large to
 // carve. Blocks of class `c` are QIQ_CLASS_BYTES(c) bytes long.
@@ -103,38 +110,64 @@ static uint32_t qiq_size_class(size_t bytes) {
     return bytes <= QIQ_SMALL_MAX ? (uint32_t)((bytes + 7) / 8) : 0;
 }
 
+// Where a listed block of class `class` keeps its link to the next.
+static char **qiq_link(char *block, uint32_t class) {
+    return (char **)(block + QIQ_CLASS_BYTES(class) - sizeof(char *));
+}
+
+// Takes the first block off class `class`'s list (which has one).
+static char *qiq_pop(uint32_t class) {
+    char *block = qiq_cached[class];
+    char *next;
+    memcpy(&next, qiq_link(block, class), sizeof next);
+    qiq_cached[class] = next;
+    return block;
+}
+
+static void qiq_push_block(char *block, uint32_t class) {
+    memcpy(qiq_link(block, class), &qiq_cached[class], sizeof(char *));
+    qiq_cached[class] = block;
+}
+
 // A new block of class `class`, zero-filled, from the current chunk or a
 // new one. The end of a chunk too small for the block is left unused.
-__attribute__((noinline)) static QiqHeader *qiq_carve(uint32_t class) {
+__attribute__((noinline)) static char *qiq_carve(uint32_t class) {
     size_t size = QIQ_CLASS_BYTES(class);
     if ((size_t)(qiq_slab_end - qiq_slab_next) < size) {
         qiq_slab_next = calloc(1, QIQ_SLAB_BYTES);
         if (qiq_slab_next == NULL) qiq_fatal("out of memory");
         qiq_slab_end = qiq_slab_next + QIQ_SLAB_BYTES;
     }
-    QiqHeader *header = (QiqHeader *)qiq_slab_next;
+    char *block = qiq_slab_next;
     qiq_slab_next += size;
-    return header;
+    return block;
 }
 
-// A block of `bytes` bytes, zero-filled when `zero` is true, whose header
-// records its size class.
-static QiqHeader *qiq_block(size_t bytes, bool zero) {
-    uint32_t class = qiq_size_class(bytes);
-    QiqHeader *header;
-    if (class == 0) {
-        header = zero ? calloc(1, bytes) : malloc(bytes);
-        if (header == NULL) qiq_fatal("out of memory");
-    } else if (qiq_cached[class] != NULL) {
-        header = qiq_cached[class];
-        QiqHeader *next;
-        memcpy(&next, header, sizeof next);
-        qiq_cached[class] = next;
-        if (zero) memset(header, 0, QIQ_CLASS_BYTES(class));
+// A block of `bytes` bytes, zero-filled when `zero` is true; its size class
+// goes in *class.
+static char *qiq_block(size_t bytes, bool zero, uint32_t *class) {
+    *class = qiq_size_class(bytes);
+    char *block;
+    if (*class == 0) {
+        block = zero ? calloc(1, bytes) : malloc(bytes);
+        if (block == NULL) qiq_fatal("out of memory");
+    } else if (qiq_cached[*class] != NULL) {
+        block = qiq_pop(*class);
+        if (zero) memset(block, 0, QIQ_CLASS_BYTES(*class));
     } else {
-        header = qiq_carve(class);
+        block = qiq_carve(*class);
     }
-    header->flags = class << QIQ_CLASS_SHIFT;
+    return block;
+}
+
+// A block with a 16-byte QiqHeader of kind `kind`, to which its size class
+// is added, and no flags.
+static QiqHeader *qiq_header_block(size_t bytes, bool zero, uint32_t kind) {
+    if (bytes > SIZE_MAX - sizeof(QiqHeader)) qiq_fatal("out of memory");
+    uint32_t class;
+    QiqHeader *header = (QiqHeader *)qiq_block(sizeof(QiqHeader) + bytes, zero, &class);
+    header->kind = kind | class << QIQ_CLASS_SHIFT;
+    header->flags = 0;
     return header;
 }
 
@@ -142,30 +175,25 @@ static QiqHeader *qiq_block(size_t bytes, bool zero) {
 // grown: a block whose header records only its size class, so small ones
 // come from the lists too rather than from malloc.
 void *qiq_storage_new(size_t bytes) {
-    if (bytes > SIZE_MAX - sizeof(QiqHeader)) qiq_fatal("out of memory");
-    QiqHeader *header = qiq_block(sizeof(QiqHeader) + bytes, false);
-    header->kind = 0;
-    return header + 1;
+    return qiq_header_block(bytes, false, QIQ_KIND_STORAGE) + 1;
 }
 
 void qiq_storage_free(void *storage) {
     if (storage == NULL) return;
     QiqHeader *header = QIQ_HEADER(storage);
-    uint32_t class = (header->flags & QIQ_CLASS_MASK) >> QIQ_CLASS_SHIFT;
+    uint32_t class = (header->kind & QIQ_CLASS_MASK) >> QIQ_CLASS_SHIFT;
     if (class == 0) {
         free(header);
         return;
     }
-    QiqHeader *next = qiq_cached[class];
-    memcpy(header, &next, sizeof next);
-    qiq_cached[class] = header;
+    qiq_push_block((char *)header, class);
 }
 
 // `storage` (holding `used` bytes) moved to a block of `bytes`; a large one
 // is grown by realloc.
 void *qiq_storage_grow(void *storage, size_t used, size_t bytes) {
     QiqHeader *header = QIQ_HEADER(storage);
-    if ((header->flags & QIQ_CLASS_MASK) == 0 && qiq_size_class(sizeof(QiqHeader) + bytes) == 0) {
+    if ((header->kind & QIQ_CLASS_MASK) == 0 && qiq_size_class(sizeof(QiqHeader) + bytes) == 0) {
         if (bytes > SIZE_MAX - sizeof(QiqHeader)) qiq_fatal("out of memory");
         QiqHeader *grown = realloc(header, sizeof(QiqHeader) + bytes);
         if (grown == NULL) qiq_fatal("out of memory");
@@ -181,20 +209,17 @@ void *qiq_allocate(size_t size, uint32_t kind, uint32_t flags) {
     // Every reference the program holds is counted at an allocation, so
     // it's a safe point to look for cycles.
     if (qiq_root_count >= qiq_root_threshold) qiq_collect_cycles();
-    if (size > SIZE_MAX - sizeof(QiqHeader)) qiq_fatal("out of memory");
-    QiqHeader *header = qiq_block(sizeof(QiqHeader) + size, true);
+    QiqHeader *header = qiq_header_block(size, true, kind | (flags & QIQ_CONTENTS_MAY_CYCLE ? QIQ_MAY_CYCLE : 0));
     header->references = 1;
-    header->kind = kind;
-    header->flags |= flags;
+    header->flags = flags & ~QIQ_CONTENTS_MAY_CYCLE;
     if (qiq_debugging()) qiq_allocated++;
     return header + 1;
 }
 
 char *qiq_string_new(size_t length) {
     if (length >= SIZE_MAX - sizeof(QiqHeader)) qiq_fatal("out of memory");
-    QiqHeader *header = qiq_block(sizeof(QiqHeader) + length + 1, false);
+    QiqHeader *header = qiq_header_block(length + 1, false, QIQ_KIND_STRING);
     header->references = 1;
-    header->kind = QIQ_KIND_STRING;
     if (qiq_debugging()) qiq_allocated++;
     char *text = (char *)(header + 1);
     text[length] = '\0';
@@ -218,15 +243,26 @@ char *qiq_string_adopt(void *block, size_t length) {
     return text;
 }
 
-static QiqHeader *qiq_checked_header(void *value) {
-    QiqHeader *header = QIQ_HEADER(value);
-    if ((header->kind & 0xffff0000u) != QIQ_KIND_MAGIC) {
-        qiq_fatal("internal error: a value has no reference count");
+// The count and kind just before a value, and what they tell of it.
+#define QIQ_IS_OBJECT(count) QIQ_IS_OBJECT_KIND((count)->kind)
+#define QIQ_IS_VALUE(count) QIQ_IS_VALUE_KIND((count)->kind)
+#define QIQ_IS(count, wanted) (QIQ_KIND_OF((count)->kind) == (wanted))
+#define QIQ_VALUE(count) ((void *)((count) + 1))
+// A string's, array's or map's full header.
+#define QIQ_FULL(count) ((QiqHeader *)((char *)(count) - offsetof(QiqHeader, references)))
+_Static_assert(offsetof(QiqHeader, references) == 8 && offsetof(QiqHeader, kind) == 12,
+               "a QiqHeader ends with a QiqCount");
+
+static QiqCount *qiq_checked(void *value) {
+    QiqCount *count = QIQ_COUNT(value);
+    if (!QIQ_IS_VALUE(count)) {
+        qiq_fatal(count->kind == QIQ_KIND_FREED ? "internal error: a value was used after it was freed"
+                                                : "internal error: a value has no reference count");
     }
-    if (header->references == QIQ_FREED_REFERENCES) {
+    if (count->references == QIQ_FREED_REFERENCES) {
         qiq_fatal("internal error: a value was used after it was freed");
     }
-    return header;
+    return count;
 }
 
 // qiq_retain and qiq_release run for nearly every value a program passes
@@ -234,25 +270,23 @@ static QiqHeader *qiq_checked_header(void *value) {
 // (the runtime is optimized together with the program): a counted value
 // whose count changes without reaching 0, or a literal, which isn't counted.
 // The rest (null pointers aside) takes the slow path, which checks and does
-// everything as before. The fast path checks the header's magic number too,
-// which a freed block's cleared kind fails, so a use after free still stops
-// the program there.
-
-#define QIQ_IS_VALUE(header) (((header)->kind & 0xffff0000u) == QIQ_KIND_MAGIC)
+// everything as before. The fast path checks the kind too, which a freed
+// value's QIQ_KIND_FREED fails, so a use after free still stops the program
+// there (unless the block was given to a new value since).
 
 __attribute__((noinline, cold)) static void qiq_retain_slow(void *value) {
-    QiqHeader *header = qiq_checked_header(value);
-    if (header->references > 0 && header->references < QIQ_SATURATED_REFERENCES) header->references++;
+    QiqCount *count = qiq_checked(value);
+    if (count->references > 0 && count->references < QIQ_SATURATED_REFERENCES) count->references++;
 }
 
 __attribute__((always_inline)) void qiq_retain(void *value) {
     if (value == NULL) return;
-    QiqHeader *header = QIQ_HEADER(value);
-    int32_t references = header->references;
-    if (__builtin_expect(QIQ_IS_VALUE(header), 1)) {
+    QiqCount *count = QIQ_COUNT(value);
+    int32_t references = count->references;
+    if (__builtin_expect(QIQ_IS_VALUE(count), 1)) {
         // 1 to QIQ_SATURATED_REFERENCES - 1: counted.
         if (__builtin_expect((uint32_t)references - 1u < (uint32_t)QIQ_SATURATED_REFERENCES - 1u, 1)) {
-            header->references = references + 1;
+            count->references = references + 1;
             return;
         }
         if (references == QIQ_STATIC_REFERENCES) return;
@@ -260,95 +294,89 @@ __attribute__((always_inline)) void qiq_retain(void *value) {
     qiq_retain_slow(value);
 }
 
-static void qiq_free_header(QiqHeader *header) {
+static void qiq_free_value(QiqCount *count) {
+    bool object = QIQ_IS_OBJECT(count);
     // strings.c may remember a position in it (see qiq_char_cache).
-    if (header->kind == QIQ_KIND_STRING) qiq_string_freed(header + 1);
+    if (QIQ_IS(count, QIQ_KIND_STRING)) qiq_string_freed(QIQ_VALUE(count));
     if (qiq_debugging()) {
         qiq_freed++;
-        header->references = QIQ_FREED_REFERENCES;
+        count->references = QIQ_FREED_REFERENCES;
         return;
     }
-    uint32_t class = (header->flags & QIQ_CLASS_MASK) >> QIQ_CLASS_SHIFT;
+    uint32_t class = (count->kind & QIQ_CLASS_MASK) >> QIQ_CLASS_SHIFT;
+    char *block = object ? (char *)count : (char *)QIQ_FULL(count);
     if (class == 0) {
-        free(header);
+        free(block);
         return;
     }
-    // A cleared kind makes a stray use of the block fail qiq_checked_header.
-    header->kind = 0;
-    // The link to the next cached block takes the place of the count and hash.
-    QiqHeader *next = qiq_cached[class];
-    memcpy(header, &next, sizeof next);
-    qiq_cached[class] = header;
+    // Makes a stray use of the value fail qiq_checked. Every block is at
+    // least 16 bytes, and a string's, array's or map's at least 24, so the
+    // link at its end leaves the count and kind alone.
+    count->kind = QIQ_KIND_FREED;
+    qiq_push_block(block, class);
 }
 
-static void qiq_possible_root(QiqHeader *header) {
-    header->flags = (header->flags & ~QIQ_COLOR_MASK) | QIQ_PURPLE;
-    if (header->flags & QIQ_BUFFERED) return;
+static void qiq_possible_root(QiqCount *count) {
+    count->kind = (count->kind & ~QIQ_COLOR_MASK) | QIQ_PURPLE;
+    if (count->kind & QIQ_BUFFERED) return;
     if (qiq_root_count == qiq_root_capacity) {
         qiq_root_capacity = qiq_root_capacity ? qiq_root_capacity * 2 : 1024;
-        QiqHeader **grown = realloc(qiq_roots, qiq_root_capacity * sizeof *qiq_roots);
+        QiqCount **grown = realloc(qiq_roots, qiq_root_capacity * sizeof *qiq_roots);
         if (grown == NULL) qiq_fatal("out of memory");
         qiq_roots = grown;
     }
-    header->flags |= QIQ_BUFFERED;
-    qiq_roots[qiq_root_count++] = header;
+    count->kind |= QIQ_BUFFERED;
+    qiq_roots[qiq_root_count++] = count;
 }
 
-static void qiq_drop(QiqHeader *header) {
-    void *value = header + 1;
-    switch (header->kind) {
-    case QIQ_KIND_ARRAY:
-        if (header->flags & QIQ_ELEMENTS_ARE_REFERENCES) {
+static void qiq_drop(QiqCount *count) {
+    void *value = QIQ_VALUE(count);
+    if (QIQ_IS_OBJECT(count)) {
+        int64_t *slots = value;
+        const char *fields = qiq_class_reference_fields[count->kind & QIQ_CLASS_ID_MASK];
+        for (int64_t field = 0; fields[field] != '\0'; field++) {
+            if (fields[field] != '0') qiq_release((void *)(intptr_t)slots[field]);
+        }
+    } else if (QIQ_IS(count, QIQ_KIND_ARRAY)) {
+        if (QIQ_FULL(count)->flags & QIQ_ELEMENTS_ARE_REFERENCES) {
             void **elements = QIQ_ARRAY_DATA(value);
             int64_t length = QIQ_ARRAY_LENGTH(value);
             for (int64_t index = 0; index < length; index++) qiq_release(elements[index]);
         }
         qiq_array_free_storage(value);
-        break;
-    case QIQ_KIND_MAP:
+    } else if (QIQ_IS(count, QIQ_KIND_MAP)) {
         qiq_map_drop(value);
-        break;
-    case QIQ_KIND_OBJECT: {
-        int64_t *slots = value;
-        const char *fields = qiq_class_reference_fields[header->class_id];
-        for (int64_t field = 0; fields[field] != '\0'; field++) {
-            if (fields[field] != '0') qiq_release((void *)(intptr_t)slots[field]);
-        }
-        break;
     }
-    default:
-        break;
-    }
-    header->flags &= ~QIQ_COLOR_MASK;
+    count->kind &= ~QIQ_COLOR_MASK;
     // A possible root is freed by the collector, which still lists it.
-    if (header->flags & QIQ_BUFFERED) return;
-    qiq_free_header(header);
+    if (count->kind & QIQ_BUFFERED) return;
+    qiq_free_value(count);
 }
 
 __attribute__((noinline, cold)) static void qiq_release_slow(void *value) {
-    QiqHeader *header = qiq_checked_header(value);
-    if (header->references == QIQ_SATURATED_REFERENCES) return;
-    if (header->references > 1) {
-        header->references--;
-        if (header->flags & QIQ_MAY_CYCLE) qiq_possible_root(header);
-    } else if (header->references == 1) {
-        header->references = 0;
-        qiq_drop(header);
+    QiqCount *count = qiq_checked(value);
+    if (count->references == QIQ_SATURATED_REFERENCES) return;
+    if (count->references > 1) {
+        count->references--;
+        if (count->kind & QIQ_MAY_CYCLE) qiq_possible_root(count);
+    } else if (count->references == 1) {
+        count->references = 0;
+        qiq_drop(count);
     }
 }
 
 __attribute__((always_inline)) void qiq_release(void *value) {
     if (value == NULL) return;
-    QiqHeader *header = QIQ_HEADER(value);
-    int32_t references = header->references;
-    if (__builtin_expect(QIQ_IS_VALUE(header), 1)) {
+    QiqCount *count = QIQ_COUNT(value);
+    int32_t references = count->references;
+    if (__builtin_expect(QIQ_IS_VALUE(count), 1)) {
         // 2 to QIQ_SATURATED_REFERENCES - 1: counted, and not freed by this.
         // A value that may be in a cycle becomes a possible root, which
         // needs nothing more when it's one already (purple and listed).
-        uint32_t flags = header->flags;
+        uint32_t flags = count->kind;
         if (__builtin_expect((uint32_t)references - 2u < (uint32_t)QIQ_SATURATED_REFERENCES - 2u, 1)
             && (!(flags & QIQ_MAY_CYCLE) || (flags & (QIQ_COLOR_MASK | QIQ_BUFFERED)) == (QIQ_PURPLE | QIQ_BUFFERED))) {
-            header->references = references - 1;
+            count->references = references - 1;
             return;
         }
         if (references == QIQ_STATIC_REFERENCES) return;
@@ -356,33 +384,44 @@ __attribute__((always_inline)) void qiq_release(void *value) {
     qiq_release_slow(value);
 }
 
-// `new` for a class with `field_count` 8-byte fields; the class id goes in
-// the header.
+// An object's block: its 8-byte count and kind, then its fields, at least
+// one so that a listed block's link (in its last 8 bytes) doesn't overwrite
+// the kind.
+#define QIQ_OBJECT_BYTES(field_count) (sizeof(QiqCount) + (size_t)((field_count) > 0 ? (field_count) : 1) * 8)
+
+// An object's kind word: the class id, the block's size class, and whether
+// it's tracked for cycles (when a field can be part of one; see may_cycle in
+// src/compiler.rs).
+static uint32_t qiq_object_kind(int64_t class_id, uint32_t class) {
+    return QIQ_KIND_MAGIC | (uint32_t)class_id | (class << QIQ_CLASS_SHIFT)
+        | (strchr(qiq_class_reference_fields[class_id], '2') != NULL ? QIQ_MAY_CYCLE : 0);
+}
+
+// `new` for a class with `field_count` 8-byte fields.
 __attribute__((noinline)) void *qiq_object_new_slow(int64_t field_count, int64_t class_id) {
-    // Tracked for cycles when a field can be part of one (see may_cycle in
-    // src/compiler.rs).
-    uint32_t flags = strchr(qiq_class_reference_fields[class_id], '2') != NULL ? QIQ_MAY_CYCLE : 0;
-    int64_t *object = qiq_allocate((size_t)field_count * 8, QIQ_KIND_OBJECT, flags);
-    QIQ_HEADER(object)->class_id = (uint32_t)class_id;
-    return object;
+    if (qiq_root_count >= qiq_root_threshold) qiq_collect_cycles();
+    if ((uint64_t)class_id >= QIQ_FIRST_KIND_CODE || (uint64_t)field_count > (SIZE_MAX - sizeof(QiqCount)) / 8) {
+        qiq_fatal("out of memory");
+    }
+    uint32_t class;
+    QiqCount *count = (QiqCount *)qiq_block(QIQ_OBJECT_BYTES(field_count), true, &class);
+    count->references = 1;
+    count->kind = qiq_object_kind(class_id, class);
+    if (qiq_debugging()) qiq_allocated++;
+    return count + 1;
 }
 
 // Inlined into compiled code, where the field count and class id are
-// constants: so are the block's size class and the flags. A cached block
+// constants: so are the block's size class and the kind. A listed block
 // when there is one, nothing is being debugged, and no cycle collection is
 // due; otherwise the call above.
 __attribute__((always_inline)) void *qiq_object_new(int64_t field_count, int64_t class_id) {
-    uint32_t class = qiq_size_class(sizeof(QiqHeader) + (size_t)field_count * 8);
-    QiqHeader *header = qiq_cached[class];
-    if (__builtin_expect(class != 0 && header != NULL && qiq_debug == 0 && qiq_root_count < qiq_root_threshold, 1)) {
-        QiqHeader *next;
-        memcpy(&next, header, sizeof next);
-        qiq_cached[class] = next;
-        header->references = 1;
-        header->class_id = (uint32_t)class_id;
-        header->kind = QIQ_KIND_OBJECT;
-        header->flags = (class << QIQ_CLASS_SHIFT) | (strchr(qiq_class_reference_fields[class_id], '2') != NULL ? QIQ_MAY_CYCLE : 0);
-        int64_t *object = (int64_t *)(header + 1);
+    uint32_t class = qiq_size_class(QIQ_OBJECT_BYTES(field_count));
+    if (__builtin_expect(class != 0 && qiq_cached[class] != NULL && qiq_debug == 0 && qiq_root_count < qiq_root_threshold, 1)) {
+        QiqCount *count = (QiqCount *)qiq_pop(class);
+        count->references = 1;
+        count->kind = qiq_object_kind(class_id, class);
+        int64_t *object = (int64_t *)(count + 1);
         memset(object, 0, (size_t)field_count * 8);
         return object;
     }
@@ -391,69 +430,71 @@ __attribute__((always_inline)) void *qiq_object_new(int64_t field_count, int64_t
 
 // ---------------------------------------------------------------------------
 // Cycle collection. The graph walks use an explicit stack, so long chains of
-// objects can't overflow the C stack.
+// objects can't overflow the C stack. Values are handled by their QiqCount,
+// which every kind of value has.
 
-static QiqHeader **qiq_stack = NULL;
+static QiqCount **qiq_stack = NULL;
 static size_t qiq_stack_count = 0;
 static size_t qiq_stack_capacity = 0;
 
-static void qiq_push(QiqHeader *header) {
+static void qiq_push(QiqCount *count) {
     if (qiq_stack_count == qiq_stack_capacity) {
         qiq_stack_capacity = qiq_stack_capacity ? qiq_stack_capacity * 2 : 1024;
-        QiqHeader **grown = realloc(qiq_stack, qiq_stack_capacity * sizeof *qiq_stack);
+        QiqCount **grown = realloc(qiq_stack, qiq_stack_capacity * sizeof *qiq_stack);
         if (grown == NULL) qiq_fatal("out of memory");
         qiq_stack = grown;
     }
-    qiq_stack[qiq_stack_count++] = header;
+    qiq_stack[qiq_stack_count++] = count;
 }
 
-static uint32_t qiq_color(const QiqHeader *header) {
-    return header->flags & QIQ_COLOR_MASK;
+static uint32_t qiq_color(QiqCount *count) {
+    return count->kind & QIQ_COLOR_MASK;
 }
 
-static void qiq_set_color(QiqHeader *header, uint32_t color) {
-    header->flags = (header->flags & ~QIQ_COLOR_MASK) | color;
+static void qiq_set_color(QiqCount *count, uint32_t color) {
+    count->kind = (count->kind & ~QIQ_COLOR_MASK) | color;
+}
+
+static bool qiq_buffered(QiqCount *count) {
+    return (count->kind & QIQ_BUFFERED) != 0;
+}
+
+static void qiq_unbuffer(QiqCount *count) {
+    count->kind &= ~QIQ_BUFFERED;
 }
 
 // The visitor qiq_children calls, set by each phase.
-static void (*qiq_visit)(QiqHeader *child);
+static void (*qiq_visit)(QiqCount *child);
 
 static void qiq_visit_value(void *child) {
-    qiq_visit(QIQ_HEADER(child));
+    qiq_visit(QIQ_COUNT(child));
 }
 
 // Calls qiq_visit with each child that can be part of a cycle.
-static void qiq_children(QiqHeader *header) {
-    void *value = header + 1;
-    switch (header->kind) {
-    case QIQ_KIND_OBJECT: {
+static void qiq_children(QiqCount *count) {
+    void *value = QIQ_VALUE(count);
+    if (QIQ_IS_OBJECT(count)) {
         int64_t *slots = value;
-        const char *fields = qiq_class_reference_fields[header->class_id];
+        const char *fields = qiq_class_reference_fields[count->kind & QIQ_CLASS_ID_MASK];
         for (int64_t field = 0; fields[field] != '\0'; field++) {
             void *child = (void *)(intptr_t)slots[field];
-            if (fields[field] == '2' && child != NULL) qiq_visit(QIQ_HEADER(child));
+            if (fields[field] == '2' && child != NULL) qiq_visit(QIQ_COUNT(child));
         }
-        break;
-    }
-    case QIQ_KIND_ARRAY:
-        if (header->flags & QIQ_MAY_CYCLE) {
+    } else if (QIQ_IS(count, QIQ_KIND_ARRAY)) {
+        if (count->kind & QIQ_MAY_CYCLE) {
             void **elements = QIQ_ARRAY_DATA(value);
             int64_t length = QIQ_ARRAY_LENGTH(value);
             for (int64_t index = 0; index < length; index++) {
-                if (elements[index] != NULL) qiq_visit(QIQ_HEADER(elements[index]));
+                if (elements[index] != NULL) qiq_visit(QIQ_COUNT(elements[index]));
             }
         }
-        break;
-    case QIQ_KIND_MAP:
+    } else if (QIQ_IS(count, QIQ_KIND_MAP)) {
         qiq_map_visit_values(value, qiq_visit_value);
-        break;
-    default:
-        break;
     }
 }
 
 // Mark gray: subtract the references from inside the subgraph.
-static void qiq_mark_gray_child(QiqHeader *child) {
+static void qiq_mark_gray_child(QiqCount *child) {
     child->references--;
     if (qiq_color(child) != QIQ_GRAY) {
         qiq_set_color(child, QIQ_GRAY);
@@ -461,21 +502,21 @@ static void qiq_mark_gray_child(QiqHeader *child) {
     }
 }
 
-static void qiq_mark_gray(QiqHeader *root) {
+static void qiq_mark_gray(QiqCount *root) {
     if (qiq_color(root) == QIQ_GRAY) return;
     qiq_set_color(root, QIQ_GRAY);
     size_t base = qiq_stack_count;
     qiq_push(root);
     while (qiq_stack_count > base) {
-        QiqHeader *header = qiq_stack[--qiq_stack_count];
+        QiqCount *count = qiq_stack[--qiq_stack_count];
         qiq_visit = qiq_mark_gray_child;
-        qiq_children(header);
+        qiq_children(count);
     }
 }
 
 // Scan black: a value still referenced from outside is in use, and so is
 // everything it reaches; restore their counts.
-static void qiq_scan_black_child(QiqHeader *child) {
+static void qiq_scan_black_child(QiqCount *child) {
     child->references++;
     if (qiq_color(child) != QIQ_BLACK) {
         qiq_set_color(child, QIQ_BLACK);
@@ -483,59 +524,59 @@ static void qiq_scan_black_child(QiqHeader *child) {
     }
 }
 
-static void qiq_scan_black(QiqHeader *start) {
+static void qiq_scan_black(QiqCount *start) {
     qiq_set_color(start, QIQ_BLACK);
     size_t base = qiq_stack_count;
     qiq_push(start);
     while (qiq_stack_count > base) {
-        QiqHeader *header = qiq_stack[--qiq_stack_count];
+        QiqCount *count = qiq_stack[--qiq_stack_count];
         qiq_visit = qiq_scan_black_child;
-        qiq_children(header);
+        qiq_children(count);
     }
 }
 
 // Scan: gray values left with references are in use; the rest are white.
-static void qiq_push_child(QiqHeader *child) {
+static void qiq_push_child(QiqCount *child) {
     qiq_push(child);
 }
 
-static void qiq_scan(QiqHeader *root) {
+static void qiq_scan(QiqCount *root) {
     size_t base = qiq_stack_count;
     qiq_push(root);
     while (qiq_stack_count > base) {
-        QiqHeader *header = qiq_stack[--qiq_stack_count];
-        if (qiq_color(header) != QIQ_GRAY) continue;
-        if (header->references > 0) {
-            qiq_scan_black(header);
+        QiqCount *count = qiq_stack[--qiq_stack_count];
+        if (qiq_color(count) != QIQ_GRAY) continue;
+        if (count->references > 0) {
+            qiq_scan_black(count);
         } else {
-            qiq_set_color(header, QIQ_WHITE);
+            qiq_set_color(count, QIQ_WHITE);
             qiq_visit = qiq_push_child;
-            qiq_children(header);
+            qiq_children(count);
         }
     }
 }
 
 // Collect white: gather the garbage reachable from a root.
-static QiqHeader **qiq_garbage = NULL;
+static QiqCount **qiq_garbage = NULL;
 static size_t qiq_garbage_count = 0;
 static size_t qiq_garbage_capacity = 0;
 
-static void qiq_collect_white(QiqHeader *root) {
+static void qiq_collect_white(QiqCount *root) {
     size_t base = qiq_stack_count;
     qiq_push(root);
     while (qiq_stack_count > base) {
-        QiqHeader *header = qiq_stack[--qiq_stack_count];
-        if (qiq_color(header) != QIQ_WHITE || (header->flags & QIQ_BUFFERED)) continue;
-        qiq_set_color(header, QIQ_BLACK);
+        QiqCount *count = qiq_stack[--qiq_stack_count];
+        if (qiq_color(count) != QIQ_WHITE || qiq_buffered(count)) continue;
+        qiq_set_color(count, QIQ_BLACK);
         if (qiq_garbage_count == qiq_garbage_capacity) {
             qiq_garbage_capacity = qiq_garbage_capacity ? qiq_garbage_capacity * 2 : 1024;
-            QiqHeader **grown = realloc(qiq_garbage, qiq_garbage_capacity * sizeof *qiq_garbage);
+            QiqCount **grown = realloc(qiq_garbage, qiq_garbage_capacity * sizeof *qiq_garbage);
             if (grown == NULL) qiq_fatal("out of memory");
             qiq_garbage = grown;
         }
-        qiq_garbage[qiq_garbage_count++] = header;
+        qiq_garbage[qiq_garbage_count++] = count;
         qiq_visit = qiq_push_child;
-        qiq_children(header);
+        qiq_children(count);
     }
 }
 
@@ -543,32 +584,25 @@ static void qiq_collect_white(QiqHeader *root) {
 // other garbage (freed in the same pass) or to values whose counts the
 // collector already reduced; the others (strings, arrays of numbers, ...)
 // are released normally.
-static void qiq_free_collected(QiqHeader *header) {
-    void *value = header + 1;
-    switch (header->kind) {
-    case QIQ_KIND_OBJECT: {
+static void qiq_free_collected(QiqCount *count) {
+    void *value = QIQ_VALUE(count);
+    if (QIQ_IS_OBJECT(count)) {
         int64_t *slots = value;
-        const char *fields = qiq_class_reference_fields[header->class_id];
+        const char *fields = qiq_class_reference_fields[count->kind & QIQ_CLASS_ID_MASK];
         for (int64_t field = 0; fields[field] != '\0'; field++) {
             if (fields[field] == '1') qiq_release((void *)(intptr_t)slots[field]);
         }
-        break;
-    }
-    case QIQ_KIND_ARRAY:
-        if ((header->flags & QIQ_ELEMENTS_ARE_REFERENCES) && !(header->flags & QIQ_MAY_CYCLE)) {
+    } else if (QIQ_IS(count, QIQ_KIND_ARRAY)) {
+        if ((QIQ_FULL(count)->flags & QIQ_ELEMENTS_ARE_REFERENCES) && !(count->kind & QIQ_MAY_CYCLE)) {
             void **elements = QIQ_ARRAY_DATA(value);
             int64_t length = QIQ_ARRAY_LENGTH(value);
             for (int64_t index = 0; index < length; index++) qiq_release(elements[index]);
         }
         qiq_array_free_storage(value);
-        break;
-    case QIQ_KIND_MAP:
+    } else if (QIQ_IS(count, QIQ_KIND_MAP)) {
         qiq_map_free_collected(value);
-        break;
-    default:
-        break;
     }
-    qiq_free_header(header);
+    qiq_free_value(count);
 }
 
 int64_t qiq_collect_cycles(void) {
@@ -580,7 +614,7 @@ int64_t qiq_collect_cycles(void) {
     // Roots whose count reached zero since they were listed are freed now.
     size_t kept = 0;
     for (size_t index = 0; index < qiq_root_count; index++) {
-        QiqHeader *root = qiq_roots[index];
+        QiqCount *root = qiq_roots[index];
         if (qiq_color(root) == QIQ_PURPLE && root->references > 0) {
             qiq_mark_gray(root);
             qiq_roots[kept++] = root;
@@ -588,9 +622,9 @@ int64_t qiq_collect_cycles(void) {
             // Dropped since it was listed (black with no references): its
             // contents are already released. A root that's gray was reached
             // from an earlier root, whose scan handles it.
-            root->flags &= ~QIQ_BUFFERED;
+            qiq_unbuffer(root);
             if (qiq_color(root) == QIQ_BLACK && root->references == 0) {
-                qiq_free_header(root);
+                qiq_free_value(root);
                 freed++;
             }
         }
@@ -603,7 +637,7 @@ int64_t qiq_collect_cycles(void) {
     // Collect: gather the white values, then free them.
     qiq_garbage_count = 0;
     for (size_t index = 0; index < qiq_root_count; index++) {
-        qiq_roots[index]->flags &= ~QIQ_BUFFERED;
+        qiq_unbuffer(qiq_roots[index]);
         qiq_collect_white(qiq_roots[index]);
     }
     qiq_root_count = 0;

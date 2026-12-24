@@ -14,6 +14,114 @@ class Pair {
     public int b = 0;
 }
 
+// No fields: an 8-byte header, in a 16-byte block.
+class Empty {}
+
+// 31 fields and an 8-byte header: 256 bytes, the largest listed block.
+class Largest {
+    public int f0 = 0;
+    public int f1 = 1;
+    public int f2 = 2;
+    public int f3 = 3;
+    public int f4 = 4;
+    public int f5 = 5;
+    public int f6 = 6;
+    public int f7 = 7;
+    public int f8 = 8;
+    public int f9 = 9;
+    public int f10 = 10;
+    public int f11 = 11;
+    public int f12 = 12;
+    public int f13 = 13;
+    public int f14 = 14;
+    public int f15 = 15;
+    public int f16 = 16;
+    public int f17 = 17;
+    public int f18 = 18;
+    public int f19 = 19;
+    public int f20 = 20;
+    public int f21 = 21;
+    public int f22 = 22;
+    public int f23 = 23;
+    public int f24 = 24;
+    public int f25 = 25;
+    public int f26 = 26;
+    public int f27 = 27;
+    public int f28 = 28;
+    public int f29 = 29;
+    public int f30 = 30;
+}
+
+// One more field: from malloc.
+class Larger {
+    public int f0 = 0;
+    public int f1 = 1;
+    public int f2 = 2;
+    public int f3 = 3;
+    public int f4 = 4;
+    public int f5 = 5;
+    public int f6 = 6;
+    public int f7 = 7;
+    public int f8 = 8;
+    public int f9 = 9;
+    public int f10 = 10;
+    public int f11 = 11;
+    public int f12 = 12;
+    public int f13 = 13;
+    public int f14 = 14;
+    public int f15 = 15;
+    public int f16 = 16;
+    public int f17 = 17;
+    public int f18 = 18;
+    public int f19 = 19;
+    public int f20 = 20;
+    public int f21 = 21;
+    public int f22 = 22;
+    public int f23 = 23;
+    public int f24 = 24;
+    public int f25 = 25;
+    public int f26 = 26;
+    public int f27 = 27;
+    public int f28 = 28;
+    public int f29 = 29;
+    public int f30 = 30;
+    public int f31 = 31;
+}
+
+// Checks each kind of block several times over, made in turn and dropped
+// in turn, so freed blocks of one are handed to the next.
+function mixedBlocks(int round): int {
+    int errors = 0;
+    Empty[] empties = [];
+    Largest[] largest = [];
+    Larger[] larger = [];
+    string[] texts = [];
+    int n = 0;
+    while (n < 300) {
+        empties[] = new Empty();
+        Largest a = new Largest();
+        Larger b = new Larger();
+        if (a->f0 != 0 || a->f30 != 30 || b->f0 != 0 || b->f31 != 31) {
+            errors++;
+        }
+        a->f30 = n;
+        b->f31 = n + round;
+        largest[] = a;
+        larger[] = b;
+        texts[] = str_repeat("x", n % 250);
+        n++;
+    }
+    n = 0;
+    while (n < 300) {
+        if (!(empties[n] instanceof Empty) || largest[n]->f30 != n || larger[n]->f31 != n + round
+            || len(texts[n]) != n % 250) {
+            errors++;
+        }
+        n++;
+    }
+    return errors;
+}
+
 class Wide {
     public int a = 0;
     public int b = 0;
@@ -133,6 +241,7 @@ while (round < 40) {
         }
         n++;
     }
+    errors += mixedBlocks(round);
     // Large strings and arrays, which malloc and free directly.
     string big = text(5000 + round, round);
     int[] many = range(1, 100 + round * 10);

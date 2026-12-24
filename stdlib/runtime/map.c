@@ -314,13 +314,13 @@ static void qiq_rebuild(QiqMap *map, size_t capacity) {
     }
 }
 
-// `value_references` is 1 when values are references, plus QIQ_MAY_CYCLE
+// `value_references` is 1 when values are references, plus QIQ_CONTENTS_MAY_CYCLE
 // when they can be part of a cycle. Key types 3 and 4 (string and char) are
 // references.
 void *qiq_map_new(uint32_t key_type, int32_t value_references) {
     uint32_t flags = (key_type == 3 || key_type == 4 ? QIQ_KEYS_ARE_REFERENCES : 0)
         | (value_references & 1 ? QIQ_VALUES_ARE_REFERENCES : 0)
-        | ((uint32_t)value_references & QIQ_MAY_CYCLE);
+        | ((uint32_t)value_references & QIQ_CONTENTS_MAY_CYCLE);
     QiqMap *map = qiq_allocate(sizeof(QiqMap), QIQ_KIND_MAP, flags);
     map->key_type = key_type;
     map->shape = 1;
@@ -683,7 +683,7 @@ QIQ_GUARDED(bool, qiq_map_contains_value, false, (void *handle, uint64_t value, 
 // A new, empty map of the same type as `map`.
 static QiqMap *qiq_map_like(QiqMap *map) {
     uint32_t flags = QIQ_HEADER(map)->flags;
-    return qiq_map_new(map->key_type, (flags & QIQ_VALUES_ARE_REFERENCES ? 1 : 0) | (int32_t)(flags & QIQ_MAY_CYCLE));
+    return qiq_map_new(map->key_type, (flags & QIQ_VALUES_ARE_REFERENCES ? 1 : 0) | (QIQ_MAYBE_CYCLIC(map) ? QIQ_CONTENTS_MAY_CYCLE : 0));
 }
 
 // Adds an entry to `map`, which takes references of its own.
@@ -787,7 +787,7 @@ void qiq_map_drop(void *handle) {
 
 void qiq_map_visit_values(void *handle, void (*visit)(void *value)) {
     QiqMap *map = (QiqMap *)handle;
-    if (!(QIQ_HEADER(map)->flags & QIQ_MAY_CYCLE)) return;
+    if (!QIQ_MAYBE_CYCLIC(map)) return;
     for (size_t position = 0; position < map->used; position++) {
         if (map->entries[position].live && map->entries[position].value != 0) {
             visit((void *)(uintptr_t)map->entries[position].value);
@@ -799,7 +799,7 @@ void qiq_map_free_collected(void *handle) {
     QiqMap *map = (QiqMap *)handle;
     uint32_t flags = QIQ_HEADER(map)->flags;
     if (flags & QIQ_KEYS_ARE_REFERENCES) qiq_release((void *)(uintptr_t)map->recent_key);
-    bool values = (flags & QIQ_VALUES_ARE_REFERENCES) && !(flags & QIQ_MAY_CYCLE);
+    bool values = (flags & QIQ_VALUES_ARE_REFERENCES) && !QIQ_MAYBE_CYCLIC(map);
     for (size_t position = 0; position < map->used; position++) {
         if (!map->entries[position].live) continue;
         if (flags & QIQ_KEYS_ARE_REFERENCES) qiq_release((void *)(uintptr_t)map->entries[position].key);
