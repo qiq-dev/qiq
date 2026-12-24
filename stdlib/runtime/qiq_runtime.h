@@ -171,6 +171,12 @@ _Static_assert(sizeof(QiqHeader) == 16, "QiqHeader must stay 16 bytes");
 
 // A zero-filled value of `size` bytes with one reference.
 void *qiq_allocate(size_t size, uint32_t kind, uint32_t flags);
+// Storage that isn't a value (an array's grown elements), from the same
+// lists of small blocks: freed with qiq_storage_free; qiq_storage_grow
+// moves `used` bytes of it to a block of `bytes`.
+void *qiq_storage_new(size_t bytes);
+void qiq_storage_free(void *storage);
+void *qiq_storage_grow(void *storage, size_t used, size_t bytes);
 // A string of `length` bytes plus a NUL; the caller fills in the bytes.
 char *qiq_string_new(size_t length);
 // A copy of `length` bytes as a string.

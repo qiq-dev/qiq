@@ -1,0 +1,132 @@
+// Values of every small size, kept and freed in a shifting pattern, so
+// blocks of each size class are carved from many chunks, freed, and handed
+// out again for new values; and large ones, which come from malloc. Each
+// value is checked when it's dropped, so a block given to two values at
+// once, or one not cleared for a new object, shows as a wrong total.
+class Small {
+    public int a = 0;
+}
+
+class Wide {
+    public int a = 0;
+    public int b = 0;
+    public int c = 0;
+    public int d = 0;
+    public int e = 0;
+    public int f = 0;
+    public int g = 0;
+    public int h = 0;
+    public string label = "";
+    public Wide next = null;
+}
+
+function text(int length, int seed): string {
+    return str_repeat("" + chr(97 + seed % 26), length);
+}
+
+int seed = 1;
+int errors = 0;
+int checked = 0;
+string[] texts = [];
+Wide[] wides = [];
+int[][] arrays = [];
+int round = 0;
+while (round < 40) {
+    int i = 0;
+    while (i < 3000) {
+        seed = (seed * 1103515245 + 12345) % 2147483648;
+        int length = seed % 300;
+        int slot = seed % 512;
+        if (len(texts) < 512) {
+            // Filling the slots in order first.
+            slot = len(texts);
+        }
+        string made = text(length, slot);
+        Wide wide = new Wide();
+        wide->a = length;
+        wide->h = slot;
+        wide->label = made;
+        if (wide->b != 0 || wide->next != null) {
+            errors++;
+        }
+        int[] numbers = [];
+        int count = seed % 40;
+        int k = 0;
+        while (k < count) {
+            numbers[] = slot + k;
+            k++;
+        }
+        if (len(texts) < 512) {
+            texts[] = made;
+            wides[] = wide;
+            arrays[] = numbers;
+        } else {
+            // Check what this slot held, then replace it, freeing the old.
+            string old = texts[slot];
+            if (len(old) > 0 && old[0] != chr(97 + slot % 26)) {
+                errors++;
+            }
+            if (wides[slot]->label != old || wides[slot]->a != len(old) || wides[slot]->h != slot) {
+                errors++;
+            }
+            int[] oldNumbers = arrays[slot];
+            int index = 0;
+            while (index < len(oldNumbers)) {
+                if (oldNumbers[index] != slot + index) {
+                    errors++;
+                }
+                index++;
+            }
+            checked++;
+            texts[slot] = made;
+            wides[slot] = wide;
+            arrays[slot] = numbers;
+        }
+        i++;
+    }
+    // A chain of new objects, then all of it dropped at once.
+    Wide head = null;
+    int n = 0;
+    while (n < 2000) {
+        Wide link = new Wide();
+        link->a = n;
+        link->next = head;
+        head = link;
+        n++;
+    }
+    int total = 0;
+    while (head != null) {
+        total += head->a;
+        head = head->next;
+    }
+    if (total != 1999000) {
+        errors++;
+    }
+    // Small objects reuse the smallest class.
+    Small[] smalls = [];
+    n = 0;
+    while (n < 1000) {
+        Small small = new Small();
+        if (small->a != 0) {
+            errors++;
+        }
+        small->a = n;
+        smalls[] = small;
+        n++;
+    }
+    n = 0;
+    while (n < 1000) {
+        if (smalls[n]->a != n) {
+            errors++;
+        }
+        n++;
+    }
+    // Large strings and arrays, which malloc and free directly.
+    string big = text(5000 + round, round);
+    int[] many = range(1, 100 + round * 10);
+    if (len(big) != 5000 + round || array_sum(many) != (100 + round * 10) * (101 + round * 10) / 2) {
+        errors++;
+    }
+    round++;
+}
+println("checked", checked, "errors", errors);

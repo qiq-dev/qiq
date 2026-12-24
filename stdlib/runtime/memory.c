@@ -68,36 +68,51 @@ static bool qiq_debugging(void) {
     return qiq_debug;
 }
 
-// A cache of freed small blocks in front of malloc. musl's malloc takes a
-// few hundred nanoseconds to allocate and free a block when few others are
-// live, which is what a loop that makes a temporary string does each time
-// round; reusing a block from these lists takes a few. Blocks of up to
-// QIQ_SMALL_MAX bytes (header included) are rounded up to 4 less than a
-// multiple of 16, which fills musl's chunks exactly: it keeps 4 bytes of its
-// own beside each block, in 16-byte units. The
-// multiple, the block's size class, is kept in the header's flags so the
-// block can go back on its class's list when freed. Class 0 marks a block
-// that goes back to free(): a large one, or a string adopted from a block
-// the caller allocated. The lists together keep at most QIQ_CACHE_BYTES;
-// blocks beyond that are freed. The limit is large because blocks are often
-// freed many at a time (a big tree dropped, or the cycle collector freeing
-// what was waiting for it) and then allocated again: a small one sends most
-// of them back through malloc. The runtime has no threads (http_serve
+// Small blocks: those of up to QIQ_SMALL_MAX bytes (header included) are
+// carved from chunks of QIQ_SLAB_BYTES, in size classes of 16 bytes, and
+// a freed one goes on its class's list, to be handed out again before any
+// more is carved. That makes allocating and freeing take a few instructions,
+// where musl's malloc takes a few hundred nanoseconds when few blocks are
+// live (as in a loop that makes a temporary string each time round); and
+// packs blocks with no space between them, where malloc keeps a few bytes of
+// its own beside each, so more of a program's objects fit in the cache. The
+// class is kept in the header's flags. Class 0 marks a block that goes back
+// to free(): a large one, or a string adopted from a block the caller
+// allocated. Small blocks aren't returned to malloc: once a program has held
+// many, it keeps the memory for the next ones, as Go's and most allocators'
+// heaps do. The runtime has no threads that allocate values (http_serve
 // forks), so the lists need no lock.
-#define QIQ_SMALL_MAX 252
-#define QIQ_CLASSES ((QIQ_SMALL_MAX + 4) / 16)
-#define QIQ_CACHE_BYTES (64 * 1024 * 1024)
+#define QIQ_SMALL_MAX 256
+#define QIQ_CLASSES (QIQ_SMALL_MAX / 16)
+#define QIQ_SLAB_BYTES (256 * 1024)
 #define QIQ_CLASS_SHIFT 24
 #define QIQ_CLASS_MASK (0xffu << QIQ_CLASS_SHIFT)
 
 static QiqHeader *qiq_cached[QIQ_CLASSES + 1];
-static size_t qiq_cached_bytes = 0;
+// What's left of the chunk blocks are carved from: zero-filled, as calloc
+// gave it.
+static char *qiq_slab_next = NULL;
+static char *qiq_slab_end = NULL;
 
 // The size class of a block of `bytes` bytes, or 0 for one too large to
-// cache. Blocks of class `c` are QIQ_CLASS_BYTES(c) bytes long.
-#define QIQ_CLASS_BYTES(class) ((size_t)(class) * 16 - 4)
+// carve. Blocks of class `c` are QIQ_CLASS_BYTES(c) bytes long.
+#define QIQ_CLASS_BYTES(class) ((size_t)(class) * 16)
 static uint32_t qiq_size_class(size_t bytes) {
-    return bytes <= QIQ_SMALL_MAX ? (uint32_t)((bytes + 4 + 15) / 16) : 0;
+    return bytes <= QIQ_SMALL_MAX ? (uint32_t)((bytes + 15) / 16) : 0;
+}
+
+// A new block of class `class`, zero-filled, from the current chunk or a
+// new one. The end of a chunk too small for the block is left unused.
+__attribute__((noinline)) static QiqHeader *qiq_carve(uint32_t class) {
+    size_t size = QIQ_CLASS_BYTES(class);
+    if ((size_t)(qiq_slab_end - qiq_slab_next) < size) {
+        qiq_slab_next = calloc(1, QIQ_SLAB_BYTES);
+        if (qiq_slab_next == NULL) qiq_fatal("out of memory");
+        qiq_slab_end = qiq_slab_next + QIQ_SLAB_BYTES;
+    }
+    QiqHeader *header = (QiqHeader *)qiq_slab_next;
+    qiq_slab_next += size;
+    return header;
 }
 
 // A block of `bytes` bytes, zero-filled when `zero` is true, whose header
@@ -107,19 +122,57 @@ static QiqHeader *qiq_block(size_t bytes, bool zero) {
     QiqHeader *header;
     if (class == 0) {
         header = zero ? calloc(1, bytes) : malloc(bytes);
+        if (header == NULL) qiq_fatal("out of memory");
     } else if (qiq_cached[class] != NULL) {
         header = qiq_cached[class];
         QiqHeader *next;
         memcpy(&next, header, sizeof next);
         qiq_cached[class] = next;
-        qiq_cached_bytes -= QIQ_CLASS_BYTES(class);
         if (zero) memset(header, 0, QIQ_CLASS_BYTES(class));
     } else {
-        header = zero ? calloc(1, QIQ_CLASS_BYTES(class)) : malloc(QIQ_CLASS_BYTES(class));
+        header = qiq_carve(class);
     }
-    if (header == NULL) qiq_fatal("out of memory");
     header->flags = class << QIQ_CLASS_SHIFT;
     return header;
+}
+
+// Storage that isn't a value, such as an array's elements once it has
+// grown: a block whose header records only its size class, so small ones
+// come from the lists too rather than from malloc.
+void *qiq_storage_new(size_t bytes) {
+    if (bytes > SIZE_MAX - sizeof(QiqHeader)) qiq_fatal("out of memory");
+    QiqHeader *header = qiq_block(sizeof(QiqHeader) + bytes, false);
+    header->kind = 0;
+    return header + 1;
+}
+
+void qiq_storage_free(void *storage) {
+    if (storage == NULL) return;
+    QiqHeader *header = QIQ_HEADER(storage);
+    uint32_t class = (header->flags & QIQ_CLASS_MASK) >> QIQ_CLASS_SHIFT;
+    if (class == 0) {
+        free(header);
+        return;
+    }
+    QiqHeader *next = qiq_cached[class];
+    memcpy(header, &next, sizeof next);
+    qiq_cached[class] = header;
+}
+
+// `storage` (holding `used` bytes) moved to a block of `bytes`; a large one
+// is grown by realloc.
+void *qiq_storage_grow(void *storage, size_t used, size_t bytes) {
+    QiqHeader *header = QIQ_HEADER(storage);
+    if ((header->flags & QIQ_CLASS_MASK) == 0 && qiq_size_class(sizeof(QiqHeader) + bytes) == 0) {
+        if (bytes > SIZE_MAX - sizeof(QiqHeader)) qiq_fatal("out of memory");
+        QiqHeader *grown = realloc(header, sizeof(QiqHeader) + bytes);
+        if (grown == NULL) qiq_fatal("out of memory");
+        return grown + 1;
+    }
+    void *grown = qiq_storage_new(bytes);
+    memcpy(grown, storage, used);
+    qiq_storage_free(storage);
+    return grown;
 }
 
 void *qiq_allocate(size_t size, uint32_t kind, uint32_t flags) {
@@ -214,7 +267,7 @@ static void qiq_free_header(QiqHeader *header) {
         return;
     }
     uint32_t class = (header->flags & QIQ_CLASS_MASK) >> QIQ_CLASS_SHIFT;
-    if (class == 0 || qiq_cached_bytes >= QIQ_CACHE_BYTES) {
+    if (class == 0) {
         free(header);
         return;
     }
@@ -224,7 +277,6 @@ static void qiq_free_header(QiqHeader *header) {
     QiqHeader *next = qiq_cached[class];
     memcpy(header, &next, sizeof next);
     qiq_cached[class] = header;
-    qiq_cached_bytes += QIQ_CLASS_BYTES(class);
 }
 
 static void qiq_possible_root(QiqHeader *header) {
@@ -323,7 +375,6 @@ __attribute__((always_inline)) void *qiq_object_new(int64_t field_count, int64_t
         QiqHeader *next;
         memcpy(&next, header, sizeof next);
         qiq_cached[class] = next;
-        qiq_cached_bytes -= QIQ_CLASS_BYTES(class);
         header->references = 1;
         header->hash = 0;
         header->kind = QIQ_KIND_OBJECT;

@@ -38,7 +38,7 @@ void *qiq_array_create(int64_t count, int64_t element_size, int references) {
 
 // Frees the buffer of an array that has grown (memory.c frees the rest).
 void qiq_array_free_storage(void *array) {
-    if (QIQ_ARRAY_DATA(array) != QIQ_ARRAY_INLINE_DATA(array)) free(QIQ_ARRAY_DATA(array));
+    if (QIQ_ARRAY_DATA(array) != QIQ_ARRAY_INLINE_DATA(array)) qiq_storage_free(QIQ_ARRAY_DATA(array));
 }
 
 // `new type[count]` and array literals.
@@ -120,13 +120,13 @@ static void qiq_reserve(void *array, int64_t needed, int64_t size) {
     }
     void *data = QIQ_ARRAY_DATA(array);
     void *buffer;
+    // Small buffers come from memory.c's lists, like values.
     if (data == QIQ_ARRAY_INLINE_DATA(array)) {
-        buffer = malloc((size_t)(grown * size));
-        if (buffer != NULL) memcpy(buffer, data, (size_t)(QIQ_ARRAY_LENGTH(array) * size));
+        buffer = qiq_storage_new((size_t)(grown * size));
+        memcpy(buffer, data, (size_t)(QIQ_ARRAY_LENGTH(array) * size));
     } else {
-        buffer = realloc(data, (size_t)(grown * size));
+        buffer = qiq_storage_grow(data, (size_t)(QIQ_ARRAY_LENGTH(array) * size), (size_t)(grown * size));
     }
-    if (buffer == NULL) qiq_fatal("out of memory growing array");
     QIQ_ARRAY_DATA(array) = buffer;
     QIQ_ARRAY_CAPACITY(array) = grown;
 }
