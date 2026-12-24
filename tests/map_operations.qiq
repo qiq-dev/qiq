@@ -1,0 +1,129 @@
+// Map operations on the same key one after another, which the runtime
+// handles by remembering its last search (for int and bool keys):
+// each must still see what the one before it did. A random run checks a map
+// against arrays doing the same thing.
+
+map[int, int] m = {};
+
+// Looked up while missing, then added; looked up again, then changed.
+println(m[5] ?? -1);
+m[5] = (m[5] ?? 0) + 1;
+println(m[5] ?? -1, map_key_exists(5, m));
+m[5] = (m[5] ?? 0) + 1;
+m[5] += 10;
+println(m[5]);
+
+// Removed right after a lookup: a lookup after that sees it gone, and
+// adding it again puts it last.
+m[6] = 60;
+println(map_key_exists(5, m));
+unset(m[5]);
+println(map_key_exists(5, m), m[5] ?? -1, len(m));
+m[5] = 7;
+string order = "";
+foreach (map_keys(m) as key) {
+    order = order + to_string(key) + " ";
+}
+println(order, m[5]);
+
+// Removing a key that's missing, twice.
+unset(m[99]);
+unset(m[99]);
+println(len(m));
+
+// Missing keys throw for a plain read, and the next read still works.
+try {
+    println(m[42]);
+} catch (KeyNotFoundException e) {
+    println("caught:", e->getMessage());
+}
+println(m[6]);
+
+// Adding enough keys to grow the map, each looked up just before.
+int i = 0;
+while (i < 1000) {
+    if (!map_key_exists(i * 7, m)) {
+        m[i * 7] = i;
+    }
+    i++;
+}
+println(len(m), m[6993], m[7], m[5]);
+
+// Removing most of them, then adding more: the map compacts its entries.
+i = 0;
+while (i < 1000) {
+    if (i % 10 != 0) {
+        unset(m[i * 7]);
+    }
+    i++;
+}
+i = 0;
+while (i < 3000) {
+    m[100000 + i] = (m[100000 + i] ?? 0) + i;
+    i++;
+}
+println(len(m), m[0], m[70], m[102999], map_key_exists(14, m));
+
+// Bool and double keys, including 0.0 and -0.0, which are the same key.
+map[bool, string] flags = {};
+flags[true] = "yes";
+println(flags[false] ?? "none", flags[true]);
+flags[false] = flags[true] + "!";
+println(flags[false], len(flags));
+map[double, int] reals = {};
+reals[0.0] = 1;
+reals[-0.0] = (reals[-0.0] ?? 0) + 1;
+println(reals[0.0], len(reals));
+try {
+    reals[0.0 / 0.0] = 1;
+} catch (InvalidArgumentException e) {
+    println("caught:", e->getMessage());
+}
+
+// String keys: a new string with the same text finds the entry.
+map[string, int] words = {};
+words["a" + "b"] = 1;
+string ab = "a" + "b";
+words[ab] = (words[ab] ?? 0) + 1;
+println(words["ab"], len(words));
+
+// A random run, checked against arrays.
+int seed = 11;
+int[] model = new int[500];
+bool[] present = new bool[500];
+map[int, int] checked = {};
+int step = 0;
+while (step < 200000) {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    int key = seed % 500;
+    int action = (seed / 500) % 5;
+    if (action == 0) {
+        unset(checked[key]);
+        present[key] = false;
+    } else if (action == 1) {
+        checked[key] = (checked[key] ?? 0) + 1;
+        model[key] = present[key] ? model[key] + 1 : 1;
+        present[key] = true;
+    } else if (action == 2) {
+        if (map_key_exists(key, checked) != present[key] || (present[key] && checked[key] != model[key])) {
+            println("WRONG at step", step);
+        }
+    } else if (action == 3) {
+        checked[key] = step;
+        model[key] = step;
+        present[key] = true;
+    } else {
+        int got = checked[key] ?? -1;
+        if (got != (present[key] ? model[key] : -1)) {
+            println("WRONG at step", step);
+        }
+    }
+    step++;
+}
+int live = 0;
+foreach (present as here) {
+    if (here) {
+        live++;
+    }
+}
+println("random run", len(checked) == live);
