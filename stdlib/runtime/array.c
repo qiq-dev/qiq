@@ -614,8 +614,8 @@ QIQ_GUARDED(void *, qiq_array_sort, NULL, (void *array, int64_t size, int32_t fl
 // usort, inlined into compiled code: each usort call compiles its own copy,
 // with its comparison function as a constant, so LLVM can call the
 // comparison directly and inline it. The elements are sorted in a copy of
-// the array (which holds its own references to them), by a stable
-// bottom-up merge sort on the values themselves.
+// the array (which holds its own references to them), by a stable merge
+// sort on the values themselves.
 typedef int64_t (*QiqCompare)(void *closure, const void *left, const void *right);
 
 // A copy of `array` for usort to sort, or NULL (with the exception pending)
@@ -628,63 +628,202 @@ QIQ_GUARDED(void *, qiq_array_usort_copy, NULL, (void *array, int64_t size, int3
 
 // Sorts `values[0..count)` by `compare`, stably; false if it threw (the
 // exception is left pending, and the values are some order of the same
-// elements).
+// elements). A bottom-up merge sort: runs of four sorted without branching,
+// then merges from both ends of each pair of runs at once, two pairs at a
+// time, so the comparisons form four independent chains for the CPU to
+// overlap instead of one long one.
 #define QIQ_USORT(name, type)                                                                              \
+    /* Sorts values[0..4) into dst stably, without branching on the comparisons; false if one threw       \
+       (dst is then left unwritten). Whatever the comparisons say, dst gets each element once. */          \
+    __attribute__((always_inline)) static inline bool name##_four(const type *v, type *dst, QiqCompare compare, \
+                                                                  void *closure) {                        \
+        bool c1 = compare(closure, &v[1], &v[0]) < 0;                                                      \
+        if (__builtin_expect(qiq_pending_exception != NULL, 0)) return false;                              \
+        bool c2 = compare(closure, &v[3], &v[2]) < 0;                                                      \
+        if (__builtin_expect(qiq_pending_exception != NULL, 0)) return false;                              \
+        const type *a = &v[c1], *b = &v[!c1], *c = &v[2 + c2], *d = &v[2 + !c2];                           \
+        bool c3 = compare(closure, c, a) < 0;                                                              \
+        if (__builtin_expect(qiq_pending_exception != NULL, 0)) return false;                              \
+        bool c4 = compare(closure, d, b) < 0;                                                              \
+        if (__builtin_expect(qiq_pending_exception != NULL, 0)) return false;                              \
+        const type *min = c3 ? c : a, *max = c4 ? b : d;                                                   \
+        const type *unknown_left = c3 ? a : c4 ? c : b;                                                    \
+        const type *unknown_right = c4 ? d : c3 ? b : c;                                                   \
+        bool c5 = compare(closure, unknown_right, unknown_left) < 0;                                       \
+        if (__builtin_expect(qiq_pending_exception != NULL, 0)) return false;                              \
+        type lo = *(c5 ? unknown_right : unknown_left), hi = *(c5 ? unknown_left : unknown_right);         \
+        dst[0] = *min;                                                                                     \
+        dst[1] = lo;                                                                                       \
+        dst[2] = hi;                                                                                       \
+        dst[3] = *max;                                                                                     \
+        return true;                                                                                       \
+    }                                                                                                      \
+    /* Merges from[start..middle) and from[middle..end) into to[start..end), stably: equal elements        \
+       keep their order, the left one first. false if it threw (to[start..end) is then a copy of           \
+       from[start..end)). */                                                                               \
+    __attribute__((always_inline)) static inline bool name##_merge(const type *from, type *to, int64_t start, \
+                                                                   int64_t middle, int64_t end,           \
+                                                                   QiqCompare compare, void *closure) {   \
+        int64_t left = start, right = middle, out = start;                                                 \
+        if (middle - start == end - middle) {                                                              \
+            /* Runs of equal length: merge from both ends at once, the smallest elements from the          \
+               front and the largest from the back, two independent chains of comparisons. Every          \
+               read stays within the runs, however the comparisons answer. */                              \
+            int64_t left_back = middle - 1, right_back = end - 1, out_back = end - 1;                      \
+            for (int64_t step = (end - start) / 2; step > 0; step--) {                                     \
+                bool take_right = compare(closure, &from[right], &from[left]) < 0;                         \
+                if (__builtin_expect(qiq_pending_exception != NULL, 0)) goto threw;                        \
+                bool take_left = compare(closure, &from[right_back], &from[left_back]) < 0;                \
+                if (__builtin_expect(qiq_pending_exception != NULL, 0)) goto threw;                        \
+                to[out++] = from[take_right ? right : left];                                               \
+                right += take_right;                                                                       \
+                left += !take_right;                                                                       \
+                to[out_back--] = from[take_left ? left_back : right_back];                                 \
+                left_back -= take_left;                                                                    \
+                right_back -= !take_left;                                                                  \
+            }                                                                                              \
+            /* With a consistent comparison the two ends meet exactly; otherwise an element may have      \
+               been taken twice, so merge again the plain way. */                                          \
+            if (__builtin_expect(left == left_back + 1 && right == right_back + 1, 1)) return true;        \
+            left = start, right = middle, out = start;                                                     \
+        }                                                                                                  \
+        while (left < middle && right < end) {                                                             \
+            bool take_right = compare(closure, &from[right], &from[left]) < 0;                             \
+            if (__builtin_expect(qiq_pending_exception != NULL, 0)) goto threw;                            \
+            to[out++] = from[take_right ? right : left];                                                   \
+            right += take_right;                                                                           \
+            left += !take_right;                                                                           \
+        }                                                                                                  \
+        memcpy(to + out, from + left, (size_t)(middle - left) * sizeof(type));                             \
+        out += middle - left;                                                                              \
+        memcpy(to + out, from + right, (size_t)(end - right) * sizeof(type));                              \
+        return true;                                                                                       \
+    threw:                                                                                                 \
+        memcpy(to + start, from + start, (size_t)(end - start) * sizeof(type));                            \
+        return false;                                                                                      \
+    }                                                                                                      \
+    /* Whether the runs meeting at `middle` are already in order: 1 if so, 0 if not, -1 if the            \
+       comparison threw. */                                                                                \
+    __attribute__((always_inline)) static inline int name##_ordered(const type *from, int64_t middle,       \
+                                                                    QiqCompare compare, void *closure) {   \
+        int64_t compared = compare(closure, &from[middle], &from[middle - 1]);                             \
+        if (__builtin_expect(qiq_pending_exception != NULL, 0)) return -1;                                 \
+        return compared >= 0;                                                                              \
+    }                                                                                                      \
+    /* One pair of runs, from[start..middle) and from[middle..end), into to[start..end): copied if        \
+       already in order, else merged. False if it threw. */                                                \
+    __attribute__((always_inline)) static inline bool name##_pair(const type *from, type *to, int64_t start, \
+                                                                  int64_t middle, int64_t end,            \
+                                                                  QiqCompare compare, void *closure) {    \
+        int ordered = middle == end ? 1 : name##_ordered(from, middle, compare, closure);                  \
+        if (ordered < 0) return false;                                                                     \
+        if (!ordered) return name##_merge(from, to, start, middle, end, compare, closure);                 \
+        memcpy(to + start, from + start, (size_t)(end - start) * sizeof(type));                            \
+        return true;                                                                                       \
+    }                                                                                                      \
+    /* Two neighbouring pairs of runs, all four of length `width`, merged from both ends in one loop:      \
+       four independent chains of comparisons. False if it threw (to is then a copy of from there). */     \
+    __attribute__((always_inline)) static inline bool name##_merge_two(const type *from, type *to,          \
+                                                                       int64_t start, int64_t width,      \
+                                                                       QiqCompare compare, void *closure) { \
+        const type *l0 = from + start, *r0 = l0 + width, *lb0 = r0 - 1, *rb0 = r0 + width - 1;              \
+        const type *l1 = from + start + 2 * width, *r1 = l1 + width, *lb1 = r1 - 1, *rb1 = r1 + width - 1;  \
+        /* The four outputs move together, one step each: the front of the first pair is `front`, the     \
+           back of the second is `back`, and the other two lie `2 * width` from those. */                  \
+        type *front = to + start, *back = to + start + 4 * width - 1;                                      \
+        int64_t pair = 2 * width;                                                                          \
+        while (back - front >= pair) {                                                                     \
+            bool t0 = compare(closure, r0, l0) < 0;                                                        \
+            if (__builtin_expect(qiq_pending_exception != NULL, 0)) goto threw;                            \
+            bool tb0 = compare(closure, rb0, lb0) < 0;                                                     \
+            if (__builtin_expect(qiq_pending_exception != NULL, 0)) goto threw;                            \
+            bool t1 = compare(closure, r1, l1) < 0;                                                        \
+            if (__builtin_expect(qiq_pending_exception != NULL, 0)) goto threw;                            \
+            bool tb1 = compare(closure, rb1, lb1) < 0;                                                     \
+            if (__builtin_expect(qiq_pending_exception != NULL, 0)) goto threw;                            \
+            front[0] = *(t0 ? r0 : l0);                                                                    \
+            back[-pair] = *(tb0 ? lb0 : rb0);                                                              \
+            front[pair] = *(t1 ? r1 : l1);                                                                 \
+            back[0] = *(tb1 ? lb1 : rb1);                                                                  \
+            front++;                                                                                       \
+            back--;                                                                                        \
+            r0 += t0;                                                                                      \
+            l0 += !t0;                                                                                     \
+            lb0 -= tb0;                                                                                    \
+            rb0 -= !tb0;                                                                                   \
+            r1 += t1;                                                                                      \
+            l1 += !t1;                                                                                     \
+            lb1 -= tb1;                                                                                    \
+            rb1 -= !tb1;                                                                                   \
+        }                                                                                                  \
+        bool ok = true;                                                                                    \
+        if (__builtin_expect(l0 != lb0 + 1 || r0 != rb0 + 1, 0))                                           \
+            ok = name##_merge(from, to, start, start + width, start + 2 * width, compare, closure);        \
+        if (ok && __builtin_expect(l1 != lb1 + 1 || r1 != rb1 + 1, 0))                                     \
+            ok = name##_merge(from, to, start + 2 * width, start + 3 * width, start + 4 * width, compare, closure); \
+        if (ok) return true;                                                                               \
+    threw:                                                                                                 \
+        memcpy(to + start, from + start, (size_t)(4 * width) * sizeof(type));                             \
+        return false;                                                                                      \
+    }                                                                                                      \
     __attribute__((always_inline)) static inline bool name(type *values, int64_t count, QiqCompare compare, \
                                                           void *closure) {                                \
-        enum { RUN = 12 };                                                                                 \
-        /* Insertion sort for each run of RUN elements. */                                                 \
-        for (int64_t start = 0; start < count; start += RUN) {                                             \
-            int64_t end = start + RUN < count ? start + RUN : count;                                       \
-            for (int64_t i = start + 1; i < end; i++) {                                                    \
-                type value = values[i];                                                                    \
-                int64_t j = i;                                                                             \
-                while (j > start) {                                                                        \
-                    int64_t compared = compare(closure, &value, &values[j - 1]);                           \
-                    if (__builtin_expect(qiq_pending_exception != NULL, 0)) {                              \
-                        values[j] = value;                                                                 \
-                        return false;                                                                      \
-                    }                                                                                      \
-                    if (compared >= 0) break;                                                              \
-                    values[j] = values[j - 1];                                                             \
-                    j--;                                                                                   \
-                }                                                                                          \
-                values[j] = value;                                                                         \
-            }                                                                                              \
-        }                                                                                                  \
-        if (count <= RUN) return true;                                                                     \
+        if (count < 2) return true;                                                                        \
         type *scratch = malloc((size_t)count * sizeof(type));                                              \
         if (scratch == NULL) qiq_fatal("out of memory sorting an array");                                  \
-        type *from = values, *to = scratch;                                                                \
         bool ok = true;                                                                                    \
-        for (int64_t width = RUN; width < count && ok; width *= 2) {                                       \
-            for (int64_t start = 0; start < count; start += 2 * width) {                                   \
-                int64_t middle = start + width < count ? start + width : count;                            \
-                int64_t end = start + 2 * width < count ? start + 2 * width : count;                       \
-                int64_t left = start, right = middle, out = start;                                         \
-                if (ok && middle < end) {                                                                  \
-                    /* Already in order: the two runs need no merging. */                                  \
-                    int64_t compared = compare(closure, &from[middle], &from[middle - 1]);                 \
-                    if (__builtin_expect(qiq_pending_exception != NULL, 0)) ok = false;                    \
-                    else if (compared >= 0) left = right = end;                                            \
+        /* Runs of four, sorted into scratch; a shorter last run by insertion. */                          \
+        int64_t whole = count & ~(int64_t)3;                                                               \
+        for (int64_t start = 0; start < whole && ok; start += 4) {                                         \
+            ok = name##_four(values + start, scratch + start, compare, closure);                           \
+        }                                                                                                  \
+        if (!ok) {                                                                                         \
+            free(scratch);                                                                                 \
+            return false;                                                                                  \
+        }                                                                                                  \
+        memcpy(scratch + whole, values + whole, (size_t)(count - whole) * sizeof(type));                   \
+        for (int64_t i = whole + 1; i < count && ok; i++) {                                                \
+            type value = scratch[i];                                                                       \
+            int64_t j = i;                                                                                 \
+            while (j > whole) {                                                                            \
+                int64_t compared = compare(closure, &value, &scratch[j - 1]);                              \
+                if (__builtin_expect(qiq_pending_exception != NULL, 0)) {                                  \
+                    ok = false;                                                                            \
+                    break;                                                                                 \
                 }                                                                                          \
-                while (ok && left < middle && right < end) {                                               \
-                    /* Equal elements keep their order: the left one first. */                             \
-                    int64_t compared = compare(closure, &from[right], &from[left]);                        \
-                    if (__builtin_expect(qiq_pending_exception != NULL, 0)) {                              \
-                        ok = false;                                                                        \
-                        break;                                                                             \
-                    }                                                                                      \
-                    to[out++] = compared < 0 ? from[right++] : from[left++];                               \
-                }                                                                                          \
-                if (left == end) {                                                                         \
-                    memcpy(to + out, from + start, (size_t)(end - start) * sizeof(type));                  \
-                    continue;                                                                              \
-                }                                                                                          \
-                memcpy(to + out, from + left, (size_t)(middle - left) * sizeof(type));                     \
-                out += middle - left;                                                                      \
-                memcpy(to + out, from + right, (size_t)(end - right) * sizeof(type));                      \
+                if (compared >= 0) break;                                                                  \
+                scratch[j] = scratch[j - 1];                                                               \
+                j--;                                                                                       \
             }                                                                                              \
+            scratch[j] = value;                                                                            \
+        }                                                                                                  \
+        type *from = scratch, *to = values;                                                                \
+        for (int64_t width = 4; width < count && ok; width *= 2) {                                         \
+            int64_t start = 0;                                                                             \
+            while (start < count) {                                                                        \
+                if (start + 4 * width <= count) {                                                          \
+                    /* Four whole runs: both pairs merged in one loop, unless one is already in order     \
+                       (as in sorted input). */                                                            \
+                    int first = name##_ordered(from, start + width, compare, closure);                     \
+                    int second = first < 0 ? -1 : name##_ordered(from, start + 3 * width, compare, closure); \
+                    if (second < 0) ok = false;                                                            \
+                    else if (!first && !second) ok = name##_merge_two(from, to, start, width, compare, closure); \
+                    else ok = name##_pair(from, to, start, start + width, start + 2 * width, compare, closure) && \
+                              name##_pair(from, to, start + 2 * width, start + 3 * width, start + 4 * width,  \
+                                          compare, closure);                                               \
+                    if (!ok) break;                                                                        \
+                    start += 4 * width;                                                                    \
+                } else {                                                                                   \
+                    int64_t middle = start + width < count ? start + width : count;                        \
+                    int64_t end = start + 2 * width < count ? start + 2 * width : count;                   \
+                    ok = name##_pair(from, to, start, middle, end, compare, closure);                      \
+                    if (!ok) break;                                                                        \
+                    start = end;                                                                           \
+                }                                                                                          \
+            }                                                                                              \
+            /* After an exception the rest of the pass is copied as it is, so `to` still holds every      \
+               element. */                                                                                 \
+            if (!ok) memcpy(to + start, from + start, (size_t)(count - start) * sizeof(type));              \
             type *swap = from;                                                                             \
             from = to;                                                                                     \
             to = swap;                                                                                     \

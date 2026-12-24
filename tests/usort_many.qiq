@@ -1,5 +1,6 @@
-// usort on arrays long enough for every part of its merge sort: runs sorted
-// by insertion, merged in passes, and runs already in order. Each result is
+// usort on arrays long enough for every part of its merge sort: runs of four
+// sorted without branching, a shorter last run by insertion, merges of one
+// pair and of two pairs at a time, and runs already in order. Each result is
 // checked against a simple insertion sort, which is stable too.
 class Item {
     function __construct(public int key, public int order) {}
@@ -54,9 +55,11 @@ function byTens(int a, int b): int {
 }
 
 function check(): void {
-    // Lengths around the run length (12) and its powers of two, so the
-    // last run of a pass has no partner, or a short one.
-    int[] counts = [0, 1, 2, 11, 12, 13, 23, 24, 25, 47, 48, 49, 97, 1000, 4099];
+    // Lengths around the run length (4) and its powers of two, so the last
+    // run of a pass has no partner, or a short one, and a pass ends with
+    // fewer than four whole runs.
+    int[] counts = [0, 1, 2, 3, 4, 5, 7, 8, 9, 11, 12, 13, 15, 16, 17, 23, 24, 25, 31, 32, 33, 47, 48, 49,
+        63, 64, 65, 97, 127, 128, 129, 255, 256, 257, 1000, 1024, 4099];
     foreach (counts as count) {
         int[] values = randomInts(count, count + 7);
         // Stable: elements equal by the comparison keep their order.
@@ -73,6 +76,32 @@ function check(): void {
     println(same(usort(ordered, fn(a, b) => a - b), ordered), same(usort(rsort(ordered), fn(a, b) => a - b), ordered));
     int[] equal = randomInts(500, 3);
     println(same(usort(equal, fn(a, b) => 0), equal));
+
+    // Halves sorted on their own, and blocks where only some pairs of runs
+    // are already in order.
+    int[] halves = sort(randomInts(500, 5));
+    foreach (sort(randomInts(500, 6)) as value) {
+        halves[] = value;
+    }
+    int[] blocks = [];
+    int position = 0;
+    while (position < 1000) {
+        blocks[] = (position / 64) % 2 == 0 ? position : 1000 - position;
+        position++;
+    }
+    println(same(usort(halves, fn(a, b) => a - b), sort(halves)), same(usort(blocks, fn(a, b) => a - b), sort(blocks)));
+
+    // A comparison that answers at random, so no order is consistent: the
+    // result still holds each element once.
+    int noise = 1;
+    foreach ([7, 100, 1000] as size) {
+        int[] distinct = range(0, size - 1);
+        int[] shuffled = usort(distinct, function(int a, int b): int {
+            noise = (noise * 1103515245 + 12345) % 2147483648;
+            return noise / 65536 % 3 - 1;
+        });
+        println(size, same(sort(shuffled), distinct));
+    }
 
     // A comparison chosen at run time.
     function(int, int): int compare = fn(a, b) => b - a;
@@ -143,7 +172,7 @@ function check(): void {
         i++;
     }
     int calls = 0;
-    foreach ([5, 150, 600] as limit) {
+    foreach ([5, 150, 600, 700, 900, 1100, 1300] as limit) {
         calls = 0;
         try {
             Item[] never = usort(many, function(Item a, Item b): int {
@@ -159,6 +188,15 @@ function check(): void {
         }
     }
     println(len(many), many[0]->key, many[199]->key);
+    Item[] jumbled = usort(many, function(Item a, Item b): int {
+        noise = (noise * 1103515245 + 12345) % 2147483648;
+        return noise / 65536 % 3 - 1;
+    });
+    int orderSum = 0;
+    foreach (jumbled as item) {
+        orderSum += item->order;
+    }
+    println(len(jumbled), orderSum);
 
     // A null array or a null comparison.
     int[] missing = null;
