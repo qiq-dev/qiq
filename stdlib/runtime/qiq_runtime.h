@@ -126,7 +126,10 @@ bool qiq_is_utf8_text(const unsigned char *bytes, size_t length);
 
 typedef struct {
     int32_t references;   // > 0 while in use; QIQ_STATIC_REFERENCES for literals
-    uint32_t hash;        // a string's hash for maps, once QIQ_HASHED is set
+    union {
+        uint32_t hash;      // a string's hash for maps, once QIQ_HASHED is set
+        uint32_t class_id;  // an object's class
+    };
     uint32_t kind;        // QIQ_KIND_*, which includes QIQ_KIND_MAGIC
     uint32_t flags;       // QIQ_*_ARE_REFERENCES
 } QiqHeader;
@@ -134,6 +137,11 @@ typedef struct {
 _Static_assert(sizeof(QiqHeader) == 16, "QiqHeader must stay 16 bytes");
 
 #define QIQ_HEADER(value) ((QiqHeader *)((char *)(value) - sizeof(QiqHeader)))
+// An object's class id, kept in its header; its fields start at the pointer
+// itself. The compiler reads it there too (load_class_id in compiler.rs).
+#define QIQ_CLASS_ID(object) ((int64_t)QIQ_HEADER(object)->class_id)
+// A nullable scalar's box: an object whose one field is the scalar.
+#define QIQ_BOX_VALUE(box) (((const uint64_t *)(uintptr_t)(box))[0])
 #define QIQ_STATIC_REFERENCES (-1)
 // A count that reached this stays there: the value is never freed rather
 // than freed while still referenced (it takes 2^31 references, 16 GB of

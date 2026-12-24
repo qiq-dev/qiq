@@ -499,7 +499,7 @@ static void qiq_encode_value(QiqEncoder *encoder, const char *descriptor, uint64
     case 'N':
         // A nullable scalar: null, or the scalar in its box.
         if (payload == 0) qiq_buffer_text(&encoder->out, "null");
-        else qiq_encode_value(encoder, descriptor + 1, ((const uint64_t *)(uintptr_t)payload)[1]);
+        else qiq_encode_value(encoder, descriptor + 1, QIQ_BOX_VALUE(payload));
         return;
     default:
         break;
@@ -514,9 +514,8 @@ static void qiq_encode_value(QiqEncoder *encoder, const char *descriptor, uint64
         qiq_encode_string(&encoder->out, (const char *)(uintptr_t)payload);
         return;
     case 't': {
-        // A tuple, as an array of its values (an object's fields, after its
-        // class id).
-        const uint64_t *fields = (const uint64_t *)(uintptr_t)payload + 1;
+        // A tuple, as an array of its values (an object's fields).
+        const uint64_t *fields = (const uint64_t *)(uintptr_t)payload;
         if (!qiq_encode_open(encoder)) return;
         qiq_buffer_add(&encoder->out, "[", 1);
         int64_t index = 0;
@@ -609,7 +608,7 @@ static void qiq_encode_value(QiqEncoder *encoder, const char *descriptor, uint64
     default: {
         // An object: its own class's public properties.
         const int64_t *slots = (const int64_t *)(uintptr_t)payload;
-        const char *json = qiq_class_json[slots[0]];
+        const char *json = qiq_class_json[QIQ_CLASS_ID(slots)];
         if (json[0] == '!') {
             qiq_encode_time_value(encoder, json, slots);
             return;
@@ -618,7 +617,7 @@ static void qiq_encode_value(QiqEncoder *encoder, const char *descriptor, uint64
         QiqObjectEncoding object = {encoder, slots, true};
         size_t start = encoder->out.length;
         qiq_buffer_add(&encoder->out, "{", 1);
-        const QiqJsonClass *class = qiq_json_class(slots[0]);
+        const QiqJsonClass *class = qiq_json_class(QIQ_CLASS_ID(slots));
         for (size_t index = 0; index < class->count; index++) {
             const QiqJsonField *field = &class->fields[index];
             if (!qiq_encode_field(&object, field->name, field->name_length, field->slot, field->descriptor)) break;
@@ -1172,8 +1171,7 @@ static bool qiq_decode_tuple(QiqDecoder *decoder, const char *descriptor, uint64
     int64_t class_id = strtol(descriptor + 1, NULL, 10);
     int64_t count = 0;
     for (const char *element = qiq_tuple_elements(descriptor); *element != ')'; element = qiq_skip_descriptor(element)) count++;
-    int64_t *tuple = qiq_object_new(count + 1, class_id);
-    for (int64_t index = 0; index < count; index++) tuple[index + 1] = 0;
+    int64_t *tuple = qiq_object_new(count, class_id);
     decoder->cursor++;  // '['
     bool ok = true;
     int64_t index = 0;
@@ -1192,7 +1190,7 @@ static bool qiq_decode_tuple(QiqDecoder *decoder, const char *descriptor, uint64
             ok = qiq_decode_value(decoder, element, &value);
             decoder->path_length = saved;
             if (!ok) break;
-            tuple[index + 1] = (int64_t)value;
+            tuple[index] = (int64_t)value;
             index++;
             element = qiq_skip_descriptor(element);
             qiq_skip_space(decoder);
@@ -1386,8 +1384,8 @@ static bool qiq_decode_value(QiqDecoder *decoder, const char *descriptor, uint64
         // A nullable scalar that isn't null: the scalar, in a new box.
         uint64_t scalar;
         if (!qiq_decode_value(decoder, descriptor + 1, &scalar)) return false;
-        int64_t *box = qiq_object_new(2, qiq_box_classes[strchr("idby", descriptor[1]) - "idby"]);
-        box[1] = (int64_t)scalar;
+        int64_t *box = qiq_object_new(1, qiq_box_classes[strchr("idby", descriptor[1]) - "idby"]);
+        box[0] = (int64_t)scalar;
         *out = (uint64_t)(uintptr_t)box;
         return true;
     }

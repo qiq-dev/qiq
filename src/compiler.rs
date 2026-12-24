@@ -5440,8 +5440,23 @@ const CODE_POINTER: &str = "!invariant.group !9010";
 const UNLIKELY_TRUE: &str = "!prof !{!\"branch_weights\", i32 1, i32 1048575}";
 const LIKELY_TRUE: &str = "!prof !{!\"branch_weights\", i32 1048575, i32 1}";
 
-/// Every object starts with one i64 slot holding its class id, used for dynamic dispatch.
-const OBJECT_HEADER_FIELDS: usize = 1;
+/// Slots before an object's fields: none, since its class id is in its
+/// header (see class_id_load).
+const OBJECT_HEADER_FIELDS: usize = 0;
+/// Where an object's class id (a u32) is, from the object pointer: in the
+/// 16-byte QiqHeader before it, after the reference count.
+const CLASS_ID_OFFSET: i64 = -12;
+
+/// IR loading the class id of `object` (a non-null object) into `register`
+/// as an i64.
+fn class_id_load(register: &str, object: &str) -> String {
+    format!("  {register}.at = getelementptr inbounds i8, ptr {object}, i64 {CLASS_ID_OFFSET}\n{}", class_id_read(register, &format!("{register}.at")))
+}
+
+/// IR reading a class id from `address` (the header's class id) into `register`.
+fn class_id_read(register: &str, address: &str) -> String {
+    format!("  {register}.id = load i32, ptr {address}, align 4\n  {register} = zext i32 {register}.id to i64\n")
+}
 /// QIQ_KIND_STRING in the runtime's QiqHeader.
 const STRING_KIND: u32 = 0x7169_0001;
 /// QIQ_KIND_OBJECT, for the objects of enum cases (see emit_enum_globals).
@@ -5786,7 +5801,8 @@ impl Emitter {
         // instanceof: for each class tested, a byte per class id, 1 for the
         // classes that are it (it, its subclasses, or implementers).
         if !self.instanceof_tables.is_empty() {
-            ir.push_str(&format!("@qiq_no_object = private unnamed_addr constant i64 {}\n", self.classes.len()));
+            // The class id instanceof reads for null.
+            ir.push_str(&format!("@qiq_no_object = private unnamed_addr constant i32 {}\n", self.classes.len()));
         }
         for &target in &self.instanceof_tables {
             let members = self.subtypes_of(target);
@@ -5826,7 +5842,7 @@ impl Emitter {
         }
         // An exception reached the top level: report it and exit.
         ir.push_str(&format!(
-            "unwind:\n  %uncaught = load ptr, ptr @qiq_pending_exception, align 8\n  %uncaught.class = load i64, ptr %uncaught, align 8\n  %uncaught.slot = getelementptr inbounds ptr, ptr @qiq_class_names, i64 %uncaught.class\n  %uncaught.name = load ptr, ptr %uncaught.slot, align 8\n  %uncaught.message = call ptr @qiq_{0}_getMessage(ptr %uncaught)\n  %uncaught.file = call ptr @qiq_{0}_getFile(ptr %uncaught)\n  %uncaught.line = call i64 @qiq_{0}_getLine(ptr %uncaught)\n  %uncaught.trace = call ptr @qiq_{0}_getTrace(ptr %uncaught)\n  call void @qiq_uncaught(ptr %uncaught.name, ptr %uncaught.message, ptr %uncaught.file, i64 %uncaught.line, ptr %uncaught.trace)\n  unreachable\n}}\n",
+            "unwind:\n  %uncaught = load ptr, ptr @qiq_pending_exception, align 8\n  %uncaught.class.at = getelementptr inbounds i8, ptr %uncaught, i64 -12\n  %uncaught.class.id = load i32, ptr %uncaught.class.at, align 4\n  %uncaught.class = zext i32 %uncaught.class.id to i64\n  %uncaught.slot = getelementptr inbounds ptr, ptr @qiq_class_names, i64 %uncaught.class\n  %uncaught.name = load ptr, ptr %uncaught.slot, align 8\n  %uncaught.message = call ptr @qiq_{0}_getMessage(ptr %uncaught)\n  %uncaught.file = call ptr @qiq_{0}_getFile(ptr %uncaught)\n  %uncaught.line = call i64 @qiq_{0}_getLine(ptr %uncaught)\n  %uncaught.trace = call ptr @qiq_{0}_getTrace(ptr %uncaught)\n  call void @qiq_uncaught(ptr %uncaught.name, ptr %uncaught.message, ptr %uncaught.file, i64 %uncaught.line, ptr %uncaught.trace)\n  unreachable\n}}\n",
             exception_symbol
         ));
         // Each class's name as a string literal, by class id, for
@@ -6680,7 +6696,8 @@ impl Emitter {
                     let exception_register = self.new_register();
                     let class_register = self.new_register();
                     body.push_str(&format!(
-                        "{dispatch_label}:\n  {exception_register} = load ptr, ptr @qiq_pending_exception, align 8\n  {class_register} = load i64, ptr {exception_register}, align 8\n"
+                        "{dispatch_label}:\n  {exception_register} = load ptr, ptr @qiq_pending_exception, align 8\n{}",
+                        class_id_load(&class_register, &exception_register)
                     ));
                     let unmatched = if finally.is_some() { rethrow_label.clone() } else { outer_handler.clone() };
                     for (index, clause) in catches.iter().enumerate() {
@@ -9291,7 +9308,7 @@ impl Emitter {
         let bits = self.scalar_bits(value, body);
         let object = self.new_register();
         body.push_str(&format!(
-            "  {object} = call nonnull ptr @qiq_object_new(i64 {}, i64 {class_id})\n  {object}.value = getelementptr inbounds i64, ptr {object}, i64 1\n  store i64 {bits}, ptr {object}.value, align 8\n",
+            "  {object} = call nonnull ptr @qiq_object_new(i64 {}, i64 {class_id})\n  {object}.value = getelementptr inbounds i64, ptr {object}, i64 {OBJECT_HEADER_FIELDS}\n  store i64 {bits}, ptr {object}.value, align 8\n",
             OBJECT_HEADER_FIELDS + 1
         ));
         self.own(Value { value_type: ValueType::Nullable(scalar), operand: object, slot: None })
@@ -9377,7 +9394,7 @@ impl Emitter {
         let bits = self.new_register();
         let value = self.new_register();
         body.push_str(&format!(
-            "  {address} = getelementptr inbounds i64, ptr {operand}, i64 1\n  {bits} = load i64, ptr {address}, align 8\n"
+            "  {address} = getelementptr inbounds i64, ptr {operand}, i64 {OBJECT_HEADER_FIELDS}\n  {bits} = load i64, ptr {address}, align 8\n"
         ));
         body.push_str(&match value_type {
             ValueType::Int => format!("  {value} = add i64 {bits}, 0\n"),
@@ -9741,7 +9758,7 @@ impl Emitter {
             return Ok("%called".to_string());
         }
         let register = self.new_register();
-        body.push_str(&format!("  {register} = load i64, ptr %this, align 8\n"));
+        body.push_str(&class_id_load(&register, "%this"));
         Ok(register)
     }
 
@@ -14588,13 +14605,14 @@ impl Emitter {
         Ok(())
     }
 
-    /// The LLVM type of an enum case's object: the header, then the class id,
-    /// `name`, and for a backed enum `value` (see emit_enum_globals).
+    /// The LLVM type of an enum case's object: the header (its class id in
+    /// the second i32), then `name`, and for a backed enum `value` (see
+    /// emit_enum_globals).
     fn enum_object_type(enumeration: &Enumeration) -> &'static str {
         match enumeration.backing {
-            None => "{ i32, i32, i32, i32, i64, ptr }",
-            Some(ValueType::Int) => "{ i32, i32, i32, i32, i64, ptr, i64 }",
-            Some(_) => "{ i32, i32, i32, i32, i64, ptr, ptr }",
+            None => "{ i32, i32, i32, i32, ptr }",
+            Some(ValueType::Int) => "{ i32, i32, i32, i32, ptr, i64 }",
+            Some(_) => "{ i32, i32, i32, i32, ptr, ptr }",
         }
     }
 
@@ -14643,7 +14661,7 @@ impl Emitter {
                     _ => String::new(),
                 };
                 ir.push_str(&format!(
-                    "@qiq_enum.{symbol}.{index} = internal global {layout} {{ i32 -1, i32 0, i32 {OBJECT_KIND}, i32 0, i64 {class_id}, ptr {name}{value} }}, align 16\n"
+                    "@qiq_enum.{symbol}.{index} = internal global {layout} {{ i32 -1, i32 {class_id}, i32 {OBJECT_KIND}, i32 0, ptr {name}{value} }}, align 16\n"
                 ));
             }
         }
@@ -14686,7 +14704,7 @@ impl Emitter {
             enums.join(", ")
         ));
         // For freeing objects and finding cycles: per class, one character
-        // per field after the class id: '2' for a reference that can be part
+        // per field: '2' for a reference that can be part
         // of a cycle, '1' for any other reference, '0' for the rest.
         let mut fields = Vec::new();
         for class_id in 0..self.classes.len() as u32 {
@@ -15269,8 +15287,9 @@ impl Emitter {
                 if !self.instanceof_tables.contains(&target) {
                     self.instanceof_tables.push(target);
                 }
-                // The class id is the object's first slot; for null, a stand-in
-                // whose id has a 0 in every table, so there's no branch.
+                // The class id is in the object's header; for null, a stand-in
+                // id that has a 0 in every table, so there's no branch. (The
+                // header address computed for null isn't used.)
                 let (is_null, object, class_id, entry, byte, result) = (
                     self.new_register(),
                     self.new_register(),
@@ -15280,8 +15299,9 @@ impl Emitter {
                     self.new_register(),
                 );
                 body.push_str(&format!(
-                    "  {is_null} = icmp eq ptr {operand}, null\n  {object} = select i1 {is_null}, ptr @qiq_no_object, ptr {operand}\n  {class_id} = load i64, ptr {object}, align 8\n  {entry} = getelementptr inbounds [{count} x i8], ptr @qiq_is.{symbol}, i64 0, i64 {class_id}\n  {byte} = load i8, ptr {entry}, align 1\n  {result} = icmp ne i8 {byte}, 0\n",
+                    "  {is_null} = icmp eq ptr {operand}, null\n  {object}.header = getelementptr i8, ptr {operand}, i64 {CLASS_ID_OFFSET}\n  {object} = select i1 {is_null}, ptr @qiq_no_object, ptr {object}.header\n{read}  {entry} = getelementptr inbounds [{count} x i8], ptr @qiq_is.{symbol}, i64 0, i64 {class_id}\n  {byte} = load i8, ptr {entry}, align 1\n  {result} = icmp ne i8 {byte}, 0\n",
                     operand = value.operand,
+                    read = class_id_read(&class_id, &object),
                     count = self.classes.len() + 1,
                     symbol = self.classes[target as usize].symbol,
                 ));
@@ -15566,9 +15586,9 @@ impl Emitter {
                     let class_tag = self.new_register();
                     let slot = self.new_register();
                     let function = self.new_register();
+                    body.push_str(&class_id_load(&class_tag, &object.operand));
                     body.push_str(&format!(
-                        "  {class_tag} = load i64, ptr {}, align 8\n  {slot} = getelementptr inbounds ptr, ptr @{table}, i64 {class_tag}\n  {function} = load ptr, ptr {slot}, align 8\n",
-                        object.operand
+                        "  {slot} = getelementptr inbounds ptr, ptr @{table}, i64 {class_tag}\n  {function} = load ptr, ptr {slot}, align 8\n"
                     ));
                     function
                 } else {
@@ -15639,7 +15659,7 @@ impl Emitter {
                 }
                 self.emit_null_check(&object, object_expression, "cannot read ::class of null", body);
                 let class_id = self.new_register();
-                body.push_str(&format!("  {class_id} = load i64, ptr {}, align 8\n", object.operand));
+                body.push_str(&class_id_load(&class_id, &object.operand));
                 Ok(self.emit_class_name_of(&class_id, body))
             }
             Expr::StaticCall(target, method_name, arguments) => {
@@ -20187,7 +20207,7 @@ mod tests {
     }
 
     #[test]
-    fn objects_store_their_class_id_in_a_header_slot() {
+    fn objects_keep_their_class_id_in_the_header() {
         let source = "class A {} class B { private int value; function __construct() { this->value = 3; } } B b = new B();";
         let ir = compile_source(source).unwrap();
         let class_b = ir.find("c\"B\\00\"").and_then(|_| {
@@ -20196,8 +20216,9 @@ mod tests {
             line.strip_prefix("@.class.name")?.split(' ').next()?.parse::<u32>().ok()
         });
         let class_b = class_b.expect("class B has an id");
-        assert!(ir.contains(&format!("call nonnull ptr @qiq_object_new(i64 2, i64 {class_b})")), "{ir}");
-        assert!(ir.contains("getelementptr inbounds i64, ptr %this, i64 1"));
+        // One field, the first slot; the class id isn't a field.
+        assert!(ir.contains(&format!("call nonnull ptr @qiq_object_new(i64 1, i64 {class_b})")), "{ir}");
+        assert!(ir.contains("getelementptr inbounds i64, ptr %this, i64 0"));
     }
 
     #[test]
@@ -20873,7 +20894,7 @@ mod tests {
             User u = json_decode(\"{}\"); map[string, User[]] m = json_decode(\"{}\"); \
             function f(int[] xs): void {} f(json_decode(\"[1]\")); string s = json_encode(u, true);").unwrap();
         // Public fields only, with their slots and descriptors.
-        assert!(ir.contains("c\"4|name:1:s;ids:2:ai;\\00\""), "{ir}");
+        assert!(ir.contains("c\"3|name:0:s;ids:1:ai;\\00\""), "{ir}");
         assert!(ir.contains("@qiq_class_json = unnamed_addr constant ["), "{ir}");
         let main = main_ir(&ir);
         assert!(main.contains("call i64 @qiq_json_decode(ptr getelementptr"), "{main}");
@@ -21181,7 +21202,7 @@ mod tests {
         let ir = compile_source("int count = 0; function(): void inc = function(): void { count = count + 1; }; inc(); print(count);").unwrap();
         // count lives in a cell, shared by main and the closure.
         assert!(ir.contains("define void @qiq.closure.0(ptr %env)"), "{ir}");
-        assert!(ir.contains("%capture0.at = getelementptr inbounds i64, ptr %env, i64 2"), "{ir}");
+        assert!(ir.contains("%capture0.at = getelementptr inbounds i64, ptr %env, i64 1"), "{ir}");
         let main = main_ir(&ir);
         assert!(main.contains("store ptr @qiq.closure.0, ptr"), "{main}");
         assert!(main.contains("call void @qiq_check_callable(ptr"), "{main}");
@@ -21422,7 +21443,7 @@ mod tests {
         let ir = compile_source("interface S {} class C implements S { public int n = 7; } class D extends C {} S s = new D(); if (s instanceof C c) { print(c->n); } bool any = s instanceof D;").unwrap();
         // instanceof reads the class id and looks it up in a table, with a
         // stand-in for null: no branch.
-        assert!(ir.contains("@qiq_is.C = private unnamed_addr constant [") && ir.contains("@qiq_no_object = private unnamed_addr constant i64"), "{ir}");
+        assert!(ir.contains("@qiq_is.C = private unnamed_addr constant [") && ir.contains("@qiq_no_object = private unnamed_addr constant i32"), "{ir}");
         assert!(main_ir(&ir).contains("select i1") && main_ir(&ir).contains("getelementptr inbounds ["), "{ir}");
         // Defaults are stored by one function per class, before the constructor.
         assert!(ir.contains("define void @qiq_defaults.D(ptr %object)") && main_ir(&ir).contains("call void @qiq_defaults.D(ptr"), "{ir}");
@@ -22260,7 +22281,7 @@ mod tests {
         let ir = compile_source("?int a = 5; int b = 6; print(a ?? 0, b + 1);").unwrap();
         let main = main_ir(&ir);
         // One box, for a; b stays a plain i64.
-        assert_eq!(main.matches("call nonnull ptr @qiq_object_new(i64 2, i64").count(), 2, "{main}");
+        assert_eq!(main.matches("call nonnull ptr @qiq_object_new(i64 1, i64").count(), 2, "{main}");
         assert!(ir.contains("@qiq_box_classes = unnamed_addr constant [4 x i64]"), "{ir}");
         // A program without nullable scalars allocates no boxes.
         let plain = compile_source("int b = 6; print(b + 1);").unwrap();
@@ -22337,10 +22358,12 @@ mod tests {
     #[test]
     fn enum_cases_are_static_objects() {
         let ir = compile_source("enum Level: int { case Low = 1; case High = 2; } Level l = Level::High; print(l->value);").unwrap();
-        assert!(ir.contains("@qiq_enum.Level.1 = internal global { i32, i32, i32, i32, i64, ptr, i64 } { i32 -1, i32 0, i32 1902706692, i32 0, i64"), "{ir}");
+        assert!(ir.contains("@qiq_enum.Level.1 = internal global { i32, i32, i32, i32, ptr, i64 } { i32 -1, i32 "), "{ir}");
+        // The class id is the header's second i32.
+        assert!(ir.contains(", i32 1902706692, i32 0, ptr getelementptr inbounds ({ i64, i32, i32, [5 x i8] }"), "{ir}");
         // Reading a case allocates nothing.
         let main = main_ir(&ir);
-        assert!(main.contains("getelementptr inbounds ({ i32, i32, i32, i32, i64, ptr, i64 }, ptr @qiq_enum.Level.1, i32 0, i32 4)"), "{main}");
+        assert!(main.contains("getelementptr inbounds ({ i32, i32, i32, i32, ptr, i64 }, ptr @qiq_enum.Level.1, i32 0, i32 4)"), "{main}");
         assert!(!main.contains("qiq_object_new"), "{main}");
     }
 
@@ -23021,7 +23044,7 @@ mod tests {
         assert!(ir.contains("@qiq_new_static.A = private unnamed_addr constant ["));
         assert!(ir.contains("define ptr @qiq_new.B()"));
         // static:: in an instance method uses the object's class.
-        assert!(compile_source("class A { protected static int n = 1; function get(): int { return static::n; } }").unwrap().contains("load i64, ptr %this"));
+        assert!(compile_source("class A { protected static int n = 1; function get(): int { return static::n; } }").unwrap().contains("getelementptr inbounds i8, ptr %this, i64 -12"));
         let cases = [
             ("print(static::x);", "static:: can only be used inside a class"),
             ("class A { function m(): void {} static function s(): void { static::m(); } }", "static:: can only call static methods; 'A::m' is an instance method"),

@@ -701,7 +701,8 @@ void qiq_fiber_main(QiqFiber *fiber) {
     // A fiber that ended just before this one started.
     qiq_reclaim_finished();
     void *body = fiber->body;
-    void (*code)(void *) = ((void (**)(void *))body)[1];
+    // A closure's first field is its code.
+    void (*code)(void *) = ((void (**)(void *))body)[0];
     code(body);
     if (qiq_pending_exception != NULL) {
         // std/async's tasks catch every exception, so this is a bug.

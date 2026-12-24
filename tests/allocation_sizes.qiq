@@ -1,10 +1,17 @@
 // Values of every small size, kept and freed in a shifting pattern, so
-// blocks of each size class are carved from many chunks, freed, and handed
-// out again for new values; and large ones, which come from malloc. Each
+// blocks of each size class (8 bytes apart) are carved from many chunks,
+// freed, and handed out again for new values; and large ones, which come
+// from malloc. Each
 // value is checked when it's dropped, so a block given to two values at
 // once, or one not cleared for a new object, shows as a wrong total.
+// 24 and 32 bytes with the header: neighbouring classes.
 class Small {
     public int a = 0;
+}
+
+class Pair {
+    public int a = 0;
+    public int b = 0;
 }
 
 class Wide {
@@ -102,21 +109,26 @@ while (round < 40) {
     if (total != 1999000) {
         errors++;
     }
-    // Small objects reuse the smallest class.
+    // Small objects of two neighbouring classes, made in turn.
     Small[] smalls = [];
+    Pair[] pairs = [];
     n = 0;
     while (n < 1000) {
         Small small = new Small();
-        if (small->a != 0) {
+        Pair pair = new Pair();
+        if (small->a != 0 || pair->a != 0 || pair->b != 0) {
             errors++;
         }
         small->a = n;
+        pair->a = -n;
+        pair->b = n + round;
         smalls[] = small;
+        pairs[] = pair;
         n++;
     }
     n = 0;
     while (n < 1000) {
-        if (smalls[n]->a != n) {
+        if (smalls[n]->a != n || pairs[n]->a != -n || pairs[n]->b != n + round) {
             errors++;
         }
         n++;

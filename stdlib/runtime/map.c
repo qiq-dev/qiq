@@ -622,12 +622,11 @@ static bool qiq_payloads_equal(const char *descriptor, uint64_t left, uint64_t r
             ? qiq_arrays_equal(descriptor + 1, (void *)(uintptr_t)left, (void *)(uintptr_t)right)
             : qiq_maps_equal(descriptor + 1, (QiqMap *)(uintptr_t)left, (QiqMap *)(uintptr_t)right);
     case '(': {
-        // Tuples: both null, or equal values in order (an object's fields,
-        // after its class id).
+        // Tuples: both null, or equal values in order (an object's fields).
         if (left == right) return true;
         if (left == 0 || right == 0) return false;
-        const uint64_t *a = (const uint64_t *)(uintptr_t)left + 1;
-        const uint64_t *b = (const uint64_t *)(uintptr_t)right + 1;
+        const uint64_t *a = (const uint64_t *)(uintptr_t)left;
+        const uint64_t *b = (const uint64_t *)(uintptr_t)right;
         int index = 0;
         for (const char *element = descriptor + 1; *element != ')'; element = qiq_skip_value_descriptor(element), index++) {
             if (!qiq_payloads_equal(element, a[index], b[index])) return false;
@@ -638,7 +637,7 @@ static bool qiq_payloads_equal(const char *descriptor, uint64_t left, uint64_t r
         // Nullable scalars: both null, or both set to equal scalars.
         if (left == right) return true;
         if (left == 0 || right == 0) return false;
-        return qiq_payloads_equal(descriptor + 1, ((const uint64_t *)(uintptr_t)left)[1], ((const uint64_t *)(uintptr_t)right)[1]);
+        return qiq_payloads_equal(descriptor + 1, QIQ_BOX_VALUE(left), QIQ_BOX_VALUE(right));
     default:
         return left == right;
     }
@@ -647,7 +646,7 @@ static bool qiq_payloads_equal(const char *descriptor, uint64_t left, uint64_t r
 // `box == value`, for a nullable scalar (null, or its box) and a scalar of
 // the type `descriptor` describes, given as its 64 bits.
 bool qiq_nullable_equals(const char *descriptor, void *box, uint64_t bits) {
-    return box != NULL && qiq_payloads_equal(descriptor, ((const uint64_t *)box)[1], bits);
+    return box != NULL && qiq_payloads_equal(descriptor, QIQ_BOX_VALUE(box), bits);
 }
 
 // Whether two payloads of the type `descriptor` describes are equal, as ==

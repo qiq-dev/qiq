@@ -416,8 +416,8 @@ static int qiq_sort_compare(QiqSortOrder *order, int64_t left, int64_t right) {
                 result = (x != 0) - (y != 0);
                 return order->descending ? -result : result;
             }
-            x = ((const uint64_t *)(uintptr_t)x)[1];
-            y = ((const uint64_t *)(uintptr_t)y)[1];
+            x = QIQ_BOX_VALUE(x);
+            y = QIQ_BOX_VALUE(y);
             kind -= 10;
         }
         switch (kind) {
@@ -762,7 +762,7 @@ QIQ_GUARDED(int64_t, qiq_array_sum_nullable_int, 0, (void *array), (array)) {
     void *const *data = QIQ_ARRAY_DATA(array);
     uint64_t sum = 0;
     for (int64_t index = 0; index < QIQ_ARRAY_LENGTH(array); index++) {
-        if (data[index] != NULL) sum += ((const uint64_t *)data[index])[1];
+        if (data[index] != NULL) sum += QIQ_BOX_VALUE(data[index]);
     }
     return (int64_t)sum;
 }

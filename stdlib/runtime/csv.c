@@ -675,7 +675,7 @@ QIQ_GUARDED(char *, qiq_csv_encode, NULL, (void *objects, const char *descriptor
                     qiq_csv_write_field(&out, field.data, separator, count == 1);
                     continue;
                 }
-                bits = ((const uint64_t *)(uintptr_t)bits)[1];
+                bits = QIQ_BOX_VALUE(bits);
             }
             switch (properties[index].kind) {
             case 'i': {

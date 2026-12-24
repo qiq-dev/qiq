@@ -127,11 +127,11 @@ static void qiq_write_value(const char *descriptor, uint64_t bits, int nested) {
     switch (*descriptor) {
     case 'N':
         // A nullable scalar's box: the scalar is its one field.
-        qiq_write_value(descriptor + 1, ((const uint64_t *)pointer)[1], nested);
+        qiq_write_value(descriptor + 1, QIQ_BOX_VALUE(pointer), nested);
         return;
     case '(': {
-        // A tuple: an object whose fields, after the class id, are its values.
-        const uint64_t *fields = (const uint64_t *)pointer + 1;
+        // A tuple: an object whose fields are its values.
+        const uint64_t *fields = (const uint64_t *)pointer;
         fputc('(', qiq_out);
         int index = 0;
         for (const char *element = descriptor + 1; *element != ')'; element = qiq_skip_type(element), index++) {
@@ -151,10 +151,10 @@ static void qiq_write_value(const char *descriptor, uint64_t bits, int nested) {
         return;
     case 'o': {
         // The object's own class, which may be a subclass of its declared type.
-        int64_t class_id = *(const int64_t *)pointer;
+        int64_t class_id = QIQ_CLASS_ID(pointer);
         fputs(qiq_class_names[class_id], qiq_out);
-        // An enum case: its name is the first property, after the class id.
-        if (qiq_class_is_enum[class_id]) fprintf(qiq_out, "::%s", ((char *const *)pointer)[1]);
+        // An enum case: its name is the first property.
+        if (qiq_class_is_enum[class_id]) fprintf(qiq_out, "::%s", ((char *const *)pointer)[0]);
         return;
     }
     case 'a': {
