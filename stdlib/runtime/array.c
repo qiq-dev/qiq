@@ -75,8 +75,16 @@ QIQ_GUARDED(void *, qiq_array_with_tail, NULL, (int64_t head, void *tail, int64_
 }
 
 // Length of an array, for foreach.
-QIQ_GUARDED(int64_t, qiq_array_length, 0, (void *array), (array)) {
+__attribute__((noinline, cold)) int64_t qiq_array_length_checked(void *array);
+QIQ_GUARDED(int64_t, qiq_array_length_checked, 0, (void *array), (array)) {
     return QIQ_ARRAY_LENGTH(qiq_require_array(array));
+}
+
+// The common case of qiq_array_length_checked, without its exception guard, which
+// only the errors need.
+int64_t qiq_array_length(void *array) {
+    if (__builtin_expect(array != NULL, 1)) return QIQ_ARRAY_LENGTH(array);
+    return qiq_array_length_checked(array);
 }
 
 // Bounds check before reading or writing `array[index]`.
@@ -89,9 +97,17 @@ QIQ_GUARDED_VOID(qiq_array_check_index, (void *array, int64_t index), (array, in
 }
 
 // len() of an array.
-QIQ_GUARDED(int64_t, qiq_len_array, 0, (void *array), (array)) {
+__attribute__((noinline, cold)) int64_t qiq_len_array_checked(void *array);
+QIQ_GUARDED(int64_t, qiq_len_array_checked, 0, (void *array), (array)) {
     if (array == NULL) qiq_throw(QIQ_RUNTIME_EXCEPTION, "len() of a null array");
     return QIQ_ARRAY_LENGTH(array);
+}
+
+// The common case of qiq_len_array_checked, without its exception guard, which
+// only the errors need.
+int64_t qiq_len_array(void *array) {
+    if (__builtin_expect(array != NULL, 1)) return QIQ_ARRAY_LENGTH(array);
+    return qiq_len_array_checked(array);
 }
 
 // ---------------------------------------------------------------------------

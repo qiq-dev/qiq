@@ -1,0 +1,94 @@
+// Runtime functions that run often (len, indexing, comparing, foreach over
+// a map or string, ...) take their common case without setting up the guard
+// an exception needs, and fall back to a guarded version for anything else.
+// Each error here must still be thrown, and caught, with its message; and
+// each common case must give the same results.
+function report(Exception e): void {
+    println("  " + e::class + ": " + e->getMessage());
+}
+
+string text = "héllo wörld";
+string none = null;
+int[] noArray = null;
+map[string, int] noMap = null;
+
+println("common cases");
+println(len(text), len([1, 2, 3]), len({"a" => 1}));
+println(text < "z", "b" > "a", "a" < "a", strcmp("a", "b"), strcmp("b", "a"), strcmp("a", "a"));
+println(text[1], text[10], text[0:5], text[-5:], text[6:]);
+println(substr(text, 1, 4), substr(text, -5), substr(text, 20));
+println(str_contains(text, "wö"), str_contains(text, "x"), str_ends_with(text, "rld"), str_ends_with("d", "ld"));
+println(ord("é"), ord("a"), chr(233), chr(97), ord("" + chr(1114111)));
+string letters = "";
+foreach ("añb" as letter) {
+    letters = letters + "[" + letter + "]";
+}
+println(letters);
+int total = 0;
+foreach ({"a" => 1, "b" => 2} as key => value) {
+    total += value;
+}
+println(total);
+int[] numbers = [4, 5];
+int count = 0;
+foreach (numbers as number) {
+    count += number;
+}
+println(count);
+
+println("errors");
+try { println(len(none)); } catch (Exception e) { report(e); }
+try { println(len(noArray)); } catch (Exception e) { report(e); }
+try { println(len(noMap)); } catch (Exception e) { report(e); }
+try { println(none < "a"); } catch (Exception e) { report(e); }
+try { println("a" > none); } catch (Exception e) { report(e); }
+try { println(strcmp(none, "a")); } catch (Exception e) { report(e); }
+try { println(text[11]); } catch (Exception e) { report(e); }
+try { println(text[-1]); } catch (Exception e) { report(e); }
+try { println(none[0]); } catch (Exception e) { report(e); }
+try { println(none[0:1]); } catch (Exception e) { report(e); }
+try { println(substr(none, 0, 1)); } catch (Exception e) { report(e); }
+try { println(str_contains(none, "a")); } catch (Exception e) { report(e); }
+try { println(str_contains("a", none)); } catch (Exception e) { report(e); }
+try { println(str_ends_with(none, "a")); } catch (Exception e) { report(e); }
+try { println(ord("")); } catch (Exception e) { report(e); }
+try { println(ord(none)); } catch (Exception e) { report(e); }
+try { println(chr(0)); } catch (Exception e) { report(e); }
+try { println(chr(55296)); } catch (Exception e) { report(e); }
+try { println(chr(1114112)); } catch (Exception e) { report(e); }
+try {
+    foreach (none as letter) {
+        println(letter);
+    }
+} catch (Exception e) { report(e); }
+try {
+    foreach (noArray as number) {
+        println(number);
+    }
+} catch (Exception e) { report(e); }
+try {
+    foreach (noMap as key => value) {
+        println(key);
+    }
+} catch (Exception e) { report(e); }
+map[string, int] growing = {"a" => 1, "b" => 2};
+try {
+    foreach (growing as key => value) {
+        growing[key + "x"] = value;
+    }
+} catch (Exception e) { report(e); }
+println(len(growing));
+
+// An error from a function called in a loop, caught outside it.
+function firstChar(string s): char {
+    return s[0];
+}
+string[] words = ["one", "", "three"];
+foreach (words as word) {
+    try {
+        println(firstChar(word));
+    } catch (OutOfRangeException e) {
+        report(e);
+    }
+}
+println("done");

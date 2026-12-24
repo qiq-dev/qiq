@@ -1,0 +1,39 @@
+common cases
+11 3 1
+true true false -1 1 0
+é d héllo wörld wörld
+éllo wörld 
+true false true false
+233 97 é a 1114111
+[a][ñ][b]
+3
+9
+errors
+  RuntimeException: len() of a null string
+  RuntimeException: len() of a null array
+  RuntimeException: len() of a null map
+  RuntimeException: cannot order a null string
+  RuntimeException: cannot order a null string
+  RuntimeException: string is null
+  OutOfRangeException: index 11 is out of range for a string of length 11
+  OutOfRangeException: index -1 is out of range for a string of length 11
+  RuntimeException: cannot index a null string
+  RuntimeException: cannot slice a null string
+  RuntimeException: string is null
+  RuntimeException: string is null
+  RuntimeException: string is null
+  RuntimeException: string is null
+  InvalidArgumentException: ord of an empty string
+  RuntimeException: string is null
+  InvalidArgumentException: chr needs a code point from 1 to 1114111, other than the surrogates 55296 to 57343, found 0
+  InvalidArgumentException: chr needs a code point from 1 to 1114111, other than the surrogates 55296 to 57343, found 55296
+  InvalidArgumentException: chr needs a code point from 1 to 1114111, other than the surrogates 55296 to 57343, found 1114112
+  RuntimeException: cannot iterate a null string
+  RuntimeException: array is null
+  RuntimeException: cannot iterate an uninitialized map
+  RuntimeException: a key was added to a map during foreach over it
+3
+o
+  OutOfRangeException: index 0 is out of range for a string of length 0
+t
+done

@@ -474,8 +474,16 @@ __attribute__((always_inline)) void qiq_map_remove(void *handle, uint64_t key) {
 }
 
 // len() of a map: the number of entries.
-QIQ_GUARDED(int64_t, qiq_len_map, 0, (void *handle), (handle)) {
+__attribute__((noinline, cold)) int64_t qiq_len_map_checked(void *handle);
+QIQ_GUARDED(int64_t, qiq_len_map_checked, 0, (void *handle), (handle)) {
     return (int64_t)qiq_require_map(handle, "len() of a null map")->length;
+}
+
+// The common case of qiq_len_map_checked, without its exception guard, which
+// only the errors need.
+int64_t qiq_len_map(void *handle) {
+    if (__builtin_expect(handle != NULL, 1)) return (int64_t)((QiqMap *)handle)->length;
+    return qiq_len_map_checked(handle);
 }
 
 // ---------------------------------------------------------------------------
@@ -484,21 +492,38 @@ QIQ_GUARDED(int64_t, qiq_len_map, 0, (void *handle), (handle)) {
 // is rebuilt, so they make the loop throw (as in Python); removing keys and
 // changing values are fine.
 
-QIQ_GUARDED(int64_t, qiq_map_iteration_end, 0, (void *handle), (handle)) {
+__attribute__((noinline, cold)) int64_t qiq_map_iteration_end_checked(void *handle);
+QIQ_GUARDED(int64_t, qiq_map_iteration_end_checked, 0, (void *handle), (handle)) {
     return (int64_t)qiq_require_map(handle, "cannot iterate an uninitialized map")->used;
+}
+
+// The common case of qiq_map_iteration_end_checked, without its exception guard, which
+// only the errors need.
+int64_t qiq_map_iteration_end(void *handle) {
+    if (__builtin_expect(handle != NULL, 1)) return (int64_t)((QiqMap *)handle)->used;
+    return qiq_map_iteration_end_checked(handle);
 }
 
 uint64_t qiq_map_version(void *handle) {
     return handle == NULL ? 0 : ((QiqMap *)handle)->additions;
 }
 
-QIQ_GUARDED(bool, qiq_map_entry_live, false, (void *handle, int64_t position, uint64_t version),
+__attribute__((noinline, cold)) bool qiq_map_entry_live_checked(void *handle, int64_t position, uint64_t version);
+QIQ_GUARDED(bool, qiq_map_entry_live_checked, false, (void *handle, int64_t position, uint64_t version),
             (handle, position, version)) {
     QiqMap *map = (QiqMap *)handle;
     if (map->additions != version) {
         qiq_throw(QIQ_RUNTIME_EXCEPTION, "a key was added to a map during foreach over it");
     }
     return map->entries[position].live;
+}
+
+// The common case of qiq_map_entry_live_checked, without its exception guard, which
+// only the errors need.
+bool qiq_map_entry_live(void *handle, int64_t position, uint64_t version) {
+    QiqMap *map = (QiqMap *)handle;
+    if (__builtin_expect(map->additions == version, 1)) return map->entries[position].live;
+    return qiq_map_entry_live_checked(handle, position, version);
 }
 
 uint64_t qiq_map_key_at(void *handle, int64_t position) {

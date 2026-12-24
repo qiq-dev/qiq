@@ -275,9 +275,17 @@ static char *qiq_copy_bytes(const char *start, size_t length) {
 // lookups by character index use the remembered positions above.
 // ---------------------------------------------------------------------------
 
-QIQ_GUARDED(uint64_t, qiq_string_len, 0, (const char *text), (text)) {
+__attribute__((noinline, cold)) uint64_t qiq_string_len_checked(const char *text);
+QIQ_GUARDED(uint64_t, qiq_string_len_checked, 0, (const char *text), (text)) {
     if (text == NULL) qiq_throw(QIQ_RUNTIME_EXCEPTION, "cannot iterate a null string");
     return (uint64_t)qiq_cached_char_count(text);
+}
+
+// The common case of qiq_string_len_checked, without its exception guard, which
+// only the errors need.
+uint64_t qiq_string_len(const char *text) {
+    if (__builtin_expect(text != NULL, 1)) return (uint64_t)qiq_cached_char_count(text);
+    return qiq_string_len_checked(text);
 }
 
 // `==` and `!=` on strings and chars: 0 when equal. Null equals only null.
@@ -287,27 +295,58 @@ int32_t qiq_string_equality(const char *left, const char *right) {
 }
 
 // `<`, `>`, `<=`, `>=` on strings and chars, by byte (code point) order.
-QIQ_GUARDED(int32_t, qiq_string_compare, 0, (const char *left, const char *right), (left, right)) {
+__attribute__((noinline, cold)) int32_t qiq_string_compare_checked(const char *left, const char *right);
+QIQ_GUARDED(int32_t, qiq_string_compare_checked, 0, (const char *left, const char *right), (left, right)) {
     if (left == NULL || right == NULL) qiq_throw(QIQ_RUNTIME_EXCEPTION, "cannot order a null string");
     int result = strcmp(left, right);
     return result < 0 ? -1 : result > 0;
 }
 
+// The common case of qiq_string_compare_checked, without its exception guard, which
+// only the errors need.
+int32_t qiq_string_compare(const char *left, const char *right) {
+    if (__builtin_expect(left != NULL && right != NULL, 1)) {
+        int result = strcmp(left, right);
+        return result < 0 ? -1 : result > 0;
+    }
+    return qiq_string_compare_checked(left, right);
+}
+
 // len() of a string: the number of characters.
-QIQ_GUARDED(int64_t, qiq_len_string, 0, (const char *text), (text)) {
+__attribute__((noinline, cold)) int64_t qiq_len_string_checked(const char *text);
+QIQ_GUARDED(int64_t, qiq_len_string_checked, 0, (const char *text), (text)) {
     if (text == NULL) qiq_throw(QIQ_RUNTIME_EXCEPTION, "len() of a null string");
     return (int64_t)qiq_cached_char_count(text);
 }
 
-QIQ_GUARDED(char *, qiq_string_char_at, NULL, (const char *text, uint64_t ordinal), (text, ordinal)) {
+// The common case of qiq_len_string_checked, without its exception guard, which
+// only the errors need.
+int64_t qiq_len_string(const char *text) {
+    if (__builtin_expect(text != NULL, 1)) return (int64_t)qiq_cached_char_count(text);
+    return qiq_len_string_checked(text);
+}
+
+__attribute__((noinline, cold)) char * qiq_string_char_at_checked(const char *text, uint64_t ordinal);
+QIQ_GUARDED(char *, qiq_string_char_at_checked, NULL, (const char *text, uint64_t ordinal), (text, ordinal)) {
     if (text == NULL) qiq_throw(QIQ_RUNTIME_EXCEPTION, "cannot iterate a null string");
     const char *start = (int64_t)ordinal < 0 ? NULL : qiq_cached_char_offset(text, (int64_t)ordinal);
     if (start == NULL || *start == 0) qiq_throw(QIQ_RUNTIME_EXCEPTION, "string position out of range");
     return qiq_copy_bytes(start, qiq_utf8_char_width((const unsigned char *)start));
 }
 
+// The common case of qiq_string_char_at_checked, without its exception guard, which
+// only the errors need.
+char * qiq_string_char_at(const char *text, uint64_t ordinal) {
+    if (__builtin_expect(text != NULL && (int64_t)ordinal >= 0, 1)) {
+        const char *start = qiq_cached_char_offset(text, (int64_t)ordinal);
+        if (start != NULL && *start != 0) return qiq_copy_bytes(start, qiq_utf8_char_width((const unsigned char *)start));
+    }
+    return qiq_string_char_at_checked(text, ordinal);
+}
+
 // `text[index]`: the character at a character index, as a char.
-QIQ_GUARDED(char *, qiq_string_index, NULL, (const char *text, int64_t index), (text, index)) {
+__attribute__((noinline, cold)) char * qiq_string_index_checked(const char *text, int64_t index);
+QIQ_GUARDED(char *, qiq_string_index_checked, NULL, (const char *text, int64_t index), (text, index)) {
     if (text == NULL) qiq_throw(QIQ_RUNTIME_EXCEPTION, "cannot index a null string");
     if (index >= 0) {
         const char *at = qiq_cached_char_offset(text, index);
@@ -316,6 +355,16 @@ QIQ_GUARDED(char *, qiq_string_index, NULL, (const char *text, int64_t index), (
     qiq_throwf(QIQ_OUT_OF_RANGE_EXCEPTION, "index %lld is out of range for a string of length %lld",
         (long long)index, (long long)qiq_cached_char_count(text));
     return NULL;
+}
+
+// The common case of qiq_string_index_checked, without its exception guard, which
+// only the errors need.
+char * qiq_string_index(const char *text, int64_t index) {
+    if (__builtin_expect(text != NULL && index >= 0, 1)) {
+        const char *at = qiq_cached_char_offset(text, index);
+        if (at != NULL && *at != 0) return qiq_copy_bytes(at, qiq_utf8_char_width((const unsigned char *)at));
+    }
+    return qiq_string_index_checked(text, index);
 }
 
 // `text[index] ?? fallback`: the character, or NULL when the text is null or
@@ -327,7 +376,8 @@ char *qiq_string_index_or_null(const char *text, int64_t index) {
 }
 
 // `text[start:end]`: the characters from start up to, not including, end.
-QIQ_GUARDED(char *, qiq_string_slice, NULL, (const char *text, int64_t start, int64_t end), (text, start, end)) {
+__attribute__((noinline, cold)) char * qiq_string_slice_checked(const char *text, int64_t start, int64_t end);
+QIQ_GUARDED(char *, qiq_string_slice_checked, NULL, (const char *text, int64_t start, int64_t end), (text, start, end)) {
     if (text == NULL) qiq_throw(QIQ_RUNTIME_EXCEPTION, "cannot slice a null string");
     // Only a negative position needs the length; from the start, the
     // characters are counted only as far as the slice goes.
@@ -343,6 +393,14 @@ QIQ_GUARDED(char *, qiq_string_slice, NULL, (const char *text, int64_t start, in
     // is where a loop's next lookup is likely to be.
     if (*to != 0) qiq_char_cache_note(text, end, to);
     return qiq_copy_bytes(from, (size_t)(to - from));
+}
+
+// The common case of qiq_string_slice_checked, without its exception guard, which
+// only the errors need.
+char * qiq_string_slice(const char *text, int64_t start, int64_t end) {
+    // Only a null text throws.
+    if (__builtin_expect(text != NULL, 1)) return qiq_string_slice_checked_impl(text, start, end);
+    return qiq_string_slice_checked(text, start, end);
 }
 
 // A null string in `+` throws; returns NULL.
@@ -528,7 +586,8 @@ static char *qiq_map_case(const char *text, uint32_t (*map)(uint32_t), bool firs
 
 // PHP semantics, in characters: a negative start counts from the end; a
 // negative length leaves that many characters off the end.
-QIQ_GUARDED(char *, qiq_stdlib_substr, NULL, (const char *text, int64_t start, int64_t length), (text, start, length)) {
+__attribute__((noinline, cold)) char * qiq_stdlib_substr_checked(const char *text, int64_t start, int64_t length);
+QIQ_GUARDED(char *, qiq_stdlib_substr_checked, NULL, (const char *text, int64_t start, int64_t length), (text, start, length)) {
     qiq_require_string(text);
     int64_t count = qiq_cached_char_count(text);
     int64_t from = start;
@@ -543,6 +602,14 @@ QIQ_GUARDED(char *, qiq_stdlib_substr, NULL, (const char *text, int64_t start, i
     const char *end = qiq_char_offset(begin, to - from);
     qiq_char_cache_note(text, to, end);
     return qiq_copy_bytes(begin, (size_t)(end - begin));
+}
+
+// The common case of qiq_stdlib_substr_checked, without its exception guard, which
+// only the errors need.
+char * qiq_stdlib_substr(const char *text, int64_t start, int64_t length) {
+    // Only a null text throws.
+    if (__builtin_expect(text != NULL, 1)) return qiq_stdlib_substr_checked_impl(text, start, length);
+    return qiq_stdlib_substr_checked(text, start, length);
 }
 
 // Character index of the first occurrence of `needle` at or after `offset`,
@@ -564,15 +631,32 @@ QIQ_GUARDED(int64_t, qiq_stdlib_strpos, 0, (const char *haystack, const char *ne
     return index;
 }
 
-QIQ_GUARDED(bool, qiq_stdlib_str_contains, false, (const char *haystack, const char *needle), (haystack, needle)) {
+__attribute__((noinline, cold)) bool qiq_stdlib_str_contains_checked(const char *haystack, const char *needle);
+QIQ_GUARDED(bool, qiq_stdlib_str_contains_checked, false, (const char *haystack, const char *needle), (haystack, needle)) {
     return strstr(qiq_require_string(haystack), qiq_require_string(needle)) != NULL;
 }
 
-QIQ_GUARDED(bool, qiq_stdlib_str_ends_with, false, (const char *haystack, const char *needle), (haystack, needle)) {
+// The common case of qiq_stdlib_str_contains_checked, without its exception guard, which
+// only the errors need.
+bool qiq_stdlib_str_contains(const char *haystack, const char *needle) {
+    if (__builtin_expect(haystack != NULL && needle != NULL, 1)) return strstr(haystack, needle) != NULL;
+    return qiq_stdlib_str_contains_checked(haystack, needle);
+}
+
+__attribute__((noinline, cold)) bool qiq_stdlib_str_ends_with_checked(const char *haystack, const char *needle);
+QIQ_GUARDED(bool, qiq_stdlib_str_ends_with_checked, false, (const char *haystack, const char *needle), (haystack, needle)) {
     size_t haystack_length = strlen(qiq_require_string(haystack));
     size_t needle_length = strlen(qiq_require_string(needle));
     return needle_length <= haystack_length
         && memcmp(haystack + haystack_length - needle_length, needle, needle_length) == 0;
+}
+
+// The common case of qiq_stdlib_str_ends_with_checked, without its exception guard, which
+// only the errors need.
+bool qiq_stdlib_str_ends_with(const char *haystack, const char *needle) {
+    // Only a null string throws.
+    if (__builtin_expect(haystack != NULL && needle != NULL, 1)) return qiq_stdlib_str_ends_with_checked_impl(haystack, needle);
+    return qiq_stdlib_str_ends_with_checked(haystack, needle);
 }
 
 // Replaces every occurrence of `search` in `subject` (PHP argument order).
@@ -1295,11 +1379,22 @@ QIQ_GUARDED(char *, qiq_sprintf, NULL, (const char *format, const char *types, c
 }
 
 // strcmp(a, b): -1, 0, or 1, by bytes (so by Unicode code point), as PHP 8.2's.
-QIQ_GUARDED(int64_t, qiq_stdlib_strcmp, 0, (const char *a, const char *b), (a, b)) {
+__attribute__((noinline, cold)) int64_t qiq_stdlib_strcmp_checked(const char *a, const char *b);
+QIQ_GUARDED(int64_t, qiq_stdlib_strcmp_checked, 0, (const char *a, const char *b), (a, b)) {
     qiq_require_string(a);
     qiq_require_string(b);
     int result = strcmp(a, b);
     return result < 0 ? -1 : result > 0;
+}
+
+// The common case of qiq_stdlib_strcmp_checked, without its exception guard, which
+// only the errors need.
+int64_t qiq_stdlib_strcmp(const char *a, const char *b) {
+    if (__builtin_expect(a != NULL && b != NULL, 1)) {
+        int result = strcmp(a, b);
+        return result < 0 ? -1 : result > 0;
+    }
+    return qiq_stdlib_strcmp_checked(a, b);
 }
 
 // ---------------------------------------------------------------------------
@@ -1307,22 +1402,44 @@ QIQ_GUARDED(int64_t, qiq_stdlib_strcmp, 0, (const char *a, const char *b), (a, b
 // ---------------------------------------------------------------------------
 
 // The code point of the first character.
-QIQ_GUARDED(int64_t, qiq_stdlib_ord, 0, (const char *text), (text)) {
+__attribute__((noinline, cold)) int64_t qiq_stdlib_ord_checked(const char *text);
+QIQ_GUARDED(int64_t, qiq_stdlib_ord_checked, 0, (const char *text), (text)) {
     qiq_require_string(text);
     if (*text == 0) qiq_throw(QIQ_INVALID_ARGUMENT_EXCEPTION, "ord of an empty string");
     size_t width;
     return qiq_utf8_decode((const unsigned char *)text, &width);
 }
 
+// The common case of qiq_stdlib_ord_checked, without its exception guard, which
+// only the errors need.
+int64_t qiq_stdlib_ord(const char *text) {
+    if (__builtin_expect(text != NULL && *text != 0, 1)) {
+        size_t width;
+        return qiq_utf8_decode((const unsigned char *)text, &width);
+    }
+    return qiq_stdlib_ord_checked(text);
+}
+
 // The character with this code point. Strings can't hold the NUL character,
 // so 0 is refused along with surrogates and numbers past U+10FFFF.
-QIQ_GUARDED(char *, qiq_stdlib_chr, NULL, (int64_t code_point), (code_point)) {
+__attribute__((noinline, cold)) char * qiq_stdlib_chr_checked(int64_t code_point);
+QIQ_GUARDED(char *, qiq_stdlib_chr_checked, NULL, (int64_t code_point), (code_point)) {
     if (code_point < 1 || code_point > 0x10ffff || (code_point >= 0xd800 && code_point <= 0xdfff)) {
         qiq_throwf(QIQ_INVALID_ARGUMENT_EXCEPTION,
             "chr needs a code point from 1 to 1114111, other than the surrogates 55296 to 57343, found %lld", (long long)code_point);
     }
     char bytes[4];
     return qiq_copy_bytes(bytes, qiq_utf8_encode((uint32_t)code_point, bytes));
+}
+
+// The common case of qiq_stdlib_chr_checked, without its exception guard, which
+// only the errors need.
+char * qiq_stdlib_chr(int64_t code_point) {
+    if (__builtin_expect(code_point >= 1 && code_point <= 0x10ffff && (code_point < 0xd800 || code_point > 0xdfff), 1)) {
+        char bytes[4];
+        return qiq_copy_bytes(bytes, qiq_utf8_encode((uint32_t)code_point, bytes));
+    }
+    return qiq_stdlib_chr_checked(code_point);
 }
 
 // Whether the text is not empty and every character is ASCII and passes
