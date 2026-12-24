@@ -21,6 +21,7 @@
 // values are kept and marked, so using one stops the program with an error,
 // and the number of values still referenced is printed at exit.
 #include <stdbool.h>
+#include <malloc.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -143,14 +144,89 @@ __attribute__((noinline)) static char *qiq_carve(uint32_t class) {
     return block;
 }
 
+// Large blocks: a freed one of QIQ_LARGE_MIN bytes or more is kept, up to
+// QIQ_LARGE_SLOTS of them and QIQ_LARGE_BYTES in all, for the next large
+// allocation it fits, instead of going back to free(). musl's malloc hands
+// blocks that large back to the system at once (munmap), so a program that
+// makes a big array or string each time round a loop had all of its pages
+// faulted in again each time, where glibc's malloc keeps them: about 2,000
+// page faults for each 8 MB array.
+#define QIQ_LARGE_MIN (128 * 1024)
+#define QIQ_LARGE_SLOTS 8
+#define QIQ_LARGE_BYTES ((size_t)64 * 1024 * 1024)
+
+static char *qiq_large[QIQ_LARGE_SLOTS];
+static size_t qiq_large_size[QIQ_LARGE_SLOTS];
+static int qiq_large_count = 0;
+static size_t qiq_large_total = 0;
+
+// The smallest kept block of at least `bytes` bytes, taken from the list,
+// or NULL. (This and the rest of the large-block code are kept out of line,
+// so the small-block paths compile as they would without them.)
+__attribute__((noinline)) static char *qiq_large_take(size_t bytes) {
+    if (bytes < QIQ_LARGE_MIN) return NULL;
+    int best = -1;
+    for (int i = 0; i < qiq_large_count; i++) {
+        if (qiq_large_size[i] >= bytes && (best < 0 || qiq_large_size[i] < qiq_large_size[best])) best = i;
+    }
+    if (best < 0) return NULL;
+    char *block = qiq_large[best];
+    qiq_large_total -= qiq_large_size[best];
+    qiq_large_count--;
+    qiq_large[best] = qiq_large[qiq_large_count];
+    qiq_large_size[best] = qiq_large_size[qiq_large_count];
+    return block;
+}
+
+// Frees a block from malloc: kept for reuse if it's large and there's room,
+// else given back to free().
+__attribute__((noinline)) static void qiq_large_free(char *block) {
+    size_t size = malloc_usable_size(block);
+    if (size >= QIQ_LARGE_MIN && size <= QIQ_LARGE_BYTES) {
+        // Full: the smallest kept block makes room for a larger one.
+        while (qiq_large_count > 0 && (qiq_large_count == QIQ_LARGE_SLOTS || qiq_large_total + size > QIQ_LARGE_BYTES)) {
+            int smallest = 0;
+            for (int i = 1; i < qiq_large_count; i++) {
+                if (qiq_large_size[i] < qiq_large_size[smallest]) smallest = i;
+            }
+            if (qiq_large_size[smallest] >= size) break;
+            free(qiq_large[smallest]);
+            qiq_large_total -= qiq_large_size[smallest];
+            qiq_large_count--;
+            qiq_large[smallest] = qiq_large[qiq_large_count];
+            qiq_large_size[smallest] = qiq_large_size[qiq_large_count];
+        }
+        if (qiq_large_count < QIQ_LARGE_SLOTS && qiq_large_total + size <= QIQ_LARGE_BYTES) {
+            qiq_large[qiq_large_count] = block;
+            qiq_large_size[qiq_large_count] = size;
+            qiq_large_count++;
+            qiq_large_total += size;
+            return;
+        }
+    }
+    free(block);
+}
+
+// A large block of `bytes` bytes, kept or from malloc, zero-filled when
+// `zero` is true.
+__attribute__((noinline)) static char *qiq_large_block(size_t bytes, bool zero) {
+    char *block = qiq_large_take(bytes);
+    if (block != NULL) {
+        if (zero) memset(block, 0, bytes);
+        return block;
+    }
+    block = zero ? calloc(1, bytes) : malloc(bytes);
+    if (block == NULL) qiq_fatal("out of memory");
+    return block;
+}
+
 // A block of `bytes` bytes, zero-filled when `zero` is true; its size class
 // goes in *class.
 static char *qiq_block(size_t bytes, bool zero, uint32_t *class) {
     *class = qiq_size_class(bytes);
     char *block;
     if (*class == 0) {
-        block = zero ? calloc(1, bytes) : malloc(bytes);
-        if (block == NULL) qiq_fatal("out of memory");
+        block = qiq_large_block(bytes, zero);
     } else if (qiq_cached[*class] != NULL) {
         block = qiq_pop(*class);
         if (zero) memset(block, 0, QIQ_CLASS_BYTES(*class));
@@ -183,18 +259,26 @@ void qiq_storage_free(void *storage) {
     QiqHeader *header = QIQ_HEADER(storage);
     uint32_t class = (header->kind & QIQ_CLASS_MASK) >> QIQ_CLASS_SHIFT;
     if (class == 0) {
-        free(header);
+        qiq_large_free((char *)header);
         return;
     }
     qiq_push_block((char *)header, class);
 }
 
 // `storage` (holding `used` bytes) moved to a block of `bytes`; a large one
-// is grown by realloc.
+// stays where it is if it has room, else moves to a kept block that does,
+// else is grown by realloc.
 void *qiq_storage_grow(void *storage, size_t used, size_t bytes) {
     QiqHeader *header = QIQ_HEADER(storage);
     if ((header->kind & QIQ_CLASS_MASK) == 0 && qiq_size_class(sizeof(QiqHeader) + bytes) == 0) {
         if (bytes > SIZE_MAX - sizeof(QiqHeader)) qiq_fatal("out of memory");
+        if (malloc_usable_size(header) >= sizeof(QiqHeader) + bytes) return storage;
+        char *kept = qiq_large_take(sizeof(QiqHeader) + bytes);
+        if (kept != NULL) {
+            memcpy(kept, header, sizeof(QiqHeader) + used);
+            qiq_large_free((char *)header);
+            return (QiqHeader *)kept + 1;
+        }
         QiqHeader *grown = realloc(header, sizeof(QiqHeader) + bytes);
         if (grown == NULL) qiq_fatal("out of memory");
         return grown + 1;
@@ -306,7 +390,7 @@ static void qiq_free_value(QiqCount *count) {
     uint32_t class = (count->kind & QIQ_CLASS_MASK) >> QIQ_CLASS_SHIFT;
     char *block = object ? (char *)count : (char *)QIQ_FULL(count);
     if (class == 0) {
-        free(block);
+        qiq_large_free(block);
         return;
     }
     // Makes a stray use of the value fail qiq_checked. Every block is at

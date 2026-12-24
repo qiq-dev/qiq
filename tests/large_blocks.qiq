@@ -1,0 +1,63 @@
+// Large arrays and strings, made and let go many times over: freed blocks
+// of 128 KiB or more are kept for the next large allocation they fit, so
+// each must come back as new memory would: zero-filled when that's asked
+// for, and holding only what was written to it.
+
+function sum(int[] values): int {
+    int total = 0;
+    foreach (values as value) {
+        total += value;
+    }
+    return total;
+}
+
+// new int[n] after a block that held other values: all zeros.
+int round = 0;
+while (round < 6) {
+    int[] filled = new int[50000 + round * 30000];
+    int i = 0;
+    while (i < len(filled)) {
+        filled[i] = i + 1;
+        i++;
+    }
+    int[] zeros = new int[40000 + round * 30000];
+    println(len(zeros), sum(zeros), zeros[0], zeros[len(zeros) - 1],
+        sum(filled) == len(filled) * (len(filled) + 1) / 2);
+    round++;
+}
+
+// Arrays grown by pushing, in rounds of different lengths, so a growing
+// array moves into a kept block, or stays in one with room.
+foreach ([300000, 20000, 500000, 100000, 500000] as count) {
+    int[] grown = [];
+    int i = 0;
+    while (i < count) {
+        grown[] = i * 2;
+        i++;
+    }
+    int[] mapped = array_map(grown, fn(int v) => v + 1);
+    println(count, len(grown), grown[count - 1], sum(mapped) == sum(grown) + count);
+}
+
+// Several large arrays alive at once, then freed in another order.
+int[][] alive = [];
+foreach ([100000, 400000, 200000, 800000, 50000] as count) {
+    alive[] = new int[count];
+}
+int k = 0;
+while (k < len(alive)) {
+    int[] part = alive[k];
+    part[len(part) - 1] = k;
+    k++;
+}
+alive = [];
+int[] again = new int[700000];
+println(len(again), sum(again));
+
+// Large strings.
+string text = "";
+foreach ([200000, 50000, 400000] as size) {
+    text = str_repeat("ab", size);
+    string upper = strtoupper(text);
+    println(len(text), substr(upper, 0, 4), substr(text, len(text) - 2, 2));
+}
