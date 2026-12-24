@@ -345,14 +345,73 @@ QIQ_GUARDED(char *, qiq_string_slice, NULL, (const char *text, int64_t start, in
     return qiq_copy_bytes(from, (size_t)(to - from));
 }
 
-QIQ_GUARDED(char *, qiq_string_concat, NULL, (const char *left, const char *right), (left, right)) {
-    qiq_require_string(left);
-    qiq_require_string(right);
+// A null string in `+` throws; returns NULL.
+QIQ_GUARDED(char *, qiq_string_concat_null, NULL, (void), ()) {
+    qiq_require_string(NULL);
+    return NULL;
+}
+
+// `left + right`. Only a null string throws, so only then is the guard set.
+char *qiq_string_concat(const char *left, const char *right) {
+    if (left == NULL || right == NULL) return qiq_string_concat_null();
     size_t left_length = strlen(left);
     size_t right_length = strlen(right);
     char *result = qiq_alloc(left_length + right_length + 1);
     memcpy(result, left, left_length);
     memcpy(result + left_length, right, right_length + 1);
+    return result;
+}
+
+// `a + b + c + ...` and f-strings, joined at once: `types` has a letter per
+// part, 's' for a string (values[i] points to it; null throws, as with +)
+// or 'i' for an int, written in decimal.
+char *qiq_string_join_parts(const char *types, const uint64_t *values, int64_t count) {
+    enum { QIQ_JOIN_PARTS = 32 };
+    char ints[QIQ_JOIN_PARTS][QIQ_INT_TEXT_SIZE];
+    size_t lengths[QIQ_JOIN_PARTS];
+    if (count > QIQ_JOIN_PARTS) {
+        // Longer chains, which are rare, two at a time.
+        char *joined = NULL;
+        for (int64_t index = 0; index < count; index++) {
+            char single[QIQ_INT_TEXT_SIZE];
+            const char *part = (const char *)(uintptr_t)values[index];
+            if (types[index] == 'i') {
+                qiq_format_int(single, (int64_t)values[index]);
+                part = single;
+            }
+            if (index == 0) {
+                if (part == NULL) return qiq_string_concat_null();
+                joined = qiq_string_from(part, strlen(part));
+                continue;
+            }
+            char *next = qiq_string_concat(joined, part);
+            qiq_release(joined);
+            if (next == NULL) return NULL;
+            joined = next;
+        }
+        return joined;
+    }
+    size_t total = 0;
+    int ints_used = 0;
+    for (int64_t index = 0; index < count; index++) {
+        if (types[index] == 'i') {
+            lengths[index] = (size_t)qiq_format_int(ints[ints_used++], (int64_t)values[index]);
+        } else {
+            const char *part = (const char *)(uintptr_t)values[index];
+            if (part == NULL) return qiq_string_concat_null();
+            lengths[index] = strlen(part);
+        }
+        total += lengths[index];
+    }
+    char *result = qiq_alloc(total + 1);
+    char *cursor = result;
+    ints_used = 0;
+    for (int64_t index = 0; index < count; index++) {
+        const char *part = types[index] == 'i' ? ints[ints_used++] : (const char *)(uintptr_t)values[index];
+        memcpy(cursor, part, lengths[index]);
+        cursor += lengths[index];
+    }
+    *cursor = '\0';
     return result;
 }
 
@@ -762,16 +821,30 @@ typedef struct {
     char *data;
     size_t length;
     size_t capacity;
+    // data is the caller's buffer (on its stack), not malloc'd, until it
+    // grows.
+    bool borrowed;
 } QiqText;
 
 static void qiq_text_reserve(QiqText *text, size_t extra) {
     if (text->length + extra + 1 <= text->capacity) return;
     size_t capacity = text->capacity ? text->capacity : 64;
     while (text->length + extra + 1 > capacity) capacity *= 2;
-    char *grown = realloc(text->data, capacity);
+    char *grown;
+    if (text->borrowed) {
+        grown = malloc(capacity);
+        if (grown != NULL) memcpy(grown, text->data, text->length);
+        text->borrowed = false;
+    } else {
+        grown = realloc(text->data, capacity);
+    }
     if (grown == NULL) qiq_fatal("out of memory");
     text->data = grown;
     text->capacity = capacity;
+}
+
+static void qiq_text_free(QiqText *text) {
+    if (!text->borrowed) free(text->data);
 }
 
 static void qiq_text_add(QiqText *text, const char *bytes, size_t length) {
@@ -788,7 +861,7 @@ typedef struct {
 } QiqFormatArguments;
 
 _Noreturn static void qiq_format_error(QiqText *output, const char *message) {
-    free(output->data);
+    qiq_text_free(output);
     qiq_throw(QIQ_INVALID_ARGUMENT_EXCEPTION, message);
 }
 
@@ -886,6 +959,10 @@ static const char *qiq_argument_string(const QiqFormatArguments *arguments, int6
 static void qiq_append_padded(QiqText *output, const char *text, int64_t min_width, int64_t max_chars,
                               const char *padding, size_t padding_length, bool left, bool sign_first) {
     size_t byte_length = strlen(text);
+    if (min_width <= 0 && max_chars < 0) {
+        qiq_text_add(output, text, byte_length);
+        return;
+    }
     int64_t chars = qiq_char_count(text);
     if (max_chars >= 0 && max_chars < chars) {
         byte_length = (size_t)(qiq_char_offset(text, max_chars) - text);
@@ -966,6 +1043,39 @@ static void qiq_format_general(char *out, size_t size, double value, int precisi
     *dst = '\0';
 }
 
+// "%.*f" of `value` (finite, not -0.0) as glibc writes it, without
+// snprintf where that's exact: with at most 9 decimals and |value| * 10^digits
+// below 2^40. The exact value of value * 10^digits is within half an ulp
+// (at most 2^-14) of the rounded product, so the integer nearest the
+// product is the correctly rounded result, unless the product is within
+// 2^-12 of halfway: that's left to snprintf, and this returns false.
+static bool qiq_format_fixed(char *out, double value, int digits) {
+    static const double scales[] = {1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9};
+    static const uint64_t powers[] = {1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000};
+    if (digits > 9) return false;
+    double magnitude = fabs(value);
+    double product = magnitude * scales[digits];
+    if (!(product < 1099511627776.0)) return false;
+    double whole = nearbyint(product);
+    double distance = fabs(product - whole);
+    if (fabs(distance - 0.5) < 1.0 / 4096) return false;
+    uint64_t number = (uint64_t)whole;
+    char *dst = out;
+    if (signbit(value)) *dst++ = '-';
+    dst += qiq_format_int(dst, (int64_t)(number / powers[digits]));
+    if (digits > 0) {
+        *dst++ = '.';
+        uint64_t fraction = number % powers[digits];
+        for (int index = digits - 1; index >= 0; index--) {
+            dst[index] = (char)('0' + fraction % 10);
+            fraction /= 10;
+        }
+        dst += digits;
+    }
+    *dst = '\0';
+    return true;
+}
+
 // Reads a width, precision, or argument number.
 static int64_t qiq_format_number(const char **cursor, QiqText *output, const char *what) {
     int64_t value = 0;
@@ -984,7 +1094,8 @@ static int64_t qiq_format_number(const char **cursor, QiqText *output, const cha
 QIQ_GUARDED(char *, qiq_sprintf, NULL, (const char *format, const char *types, const uint64_t *values, int64_t count),
             (format, types, values, count)) {
     qiq_require_string(format);
-    QiqText output = {0};
+    char start[256];
+    QiqText output = {start, 0, sizeof start, true};
     QiqFormatArguments arguments = {types, values, count, &output};
     int64_t next_argument = 0;
     int64_t required = 0;
@@ -1121,7 +1232,7 @@ QIQ_GUARDED(char *, qiq_sprintf, NULL, (const char *format, const char *types, c
             // A Unicode code point, written as UTF-8. Width and padding don't apply.
             int64_t code = qiq_argument_long(&arguments, argument);
             if (code <= 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) {
-                free(output.data);
+                qiq_text_free(&output);
                 qiq_throwf(QIQ_INVALID_ARGUMENT_EXCEPTION, "sprintf: %lld is not a Unicode code point", (long long)code);
             }
             char encoded[4];
@@ -1156,7 +1267,7 @@ QIQ_GUARDED(char *, qiq_sprintf, NULL, (const char *format, const char *types, c
             // PHP writes negative zero as zero in fixed and exponent notation.
             if (value == 0.0 && specifier != 'g' && specifier != 'G') value = 0.0;
             if (specifier == 'f' || specifier == 'F') {
-                snprintf(body, body_size, "%.*f", digits, value);
+                if (!qiq_format_fixed(body, value, digits)) snprintf(body, body_size, "%.*f", digits, value);
             } else if (specifier == 'e' || specifier == 'E') {
                 snprintf(body, body_size, specifier == 'e' ? "%.*e" : "%.*E", digits, value);
                 qiq_trim_exponent(body);
@@ -1174,12 +1285,12 @@ QIQ_GUARDED(char *, qiq_sprintf, NULL, (const char *format, const char *types, c
         }
     }
     if (required > count) {
-        free(output.data);
+        qiq_text_free(&output);
         qiq_throwf(QIQ_INVALID_ARGUMENT_EXCEPTION, "%lld arguments are required, %lld given",
                    (long long)required + 1, (long long)count + 1);
     }
-    char *result = qiq_string_from(output.data != NULL ? output.data : "", output.length);
-    free(output.data);
+    char *result = qiq_string_from(output.data, output.length);
+    qiq_text_free(&output);
     return result;
 }
 

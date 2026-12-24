@@ -5805,7 +5805,7 @@ impl Emitter {
             ir.push_str(&self.emit_dispatch_table(*owner, method_name, Some(supplied)));
         }
         ir.push_str(
-            "\ndeclare i32 @printf(ptr, ...)\ndeclare i32 @strcmp(ptr, ptr)\ndeclare ptr @calloc(i64, i64)\ndeclare ptr @qiq_map_new(i32, i32)\ndeclare void @qiq_retain(ptr)\ndeclare void @qiq_release(ptr)\ndeclare ptr @qiq_object_new(i64, i64)\ndeclare void @qiq_map_set(ptr, i64, i64)\ndeclare i64 @qiq_map_get(ptr, i64)\ndeclare i64 @qiq_map_iteration_end(ptr)\ndeclare i64 @qiq_map_version(ptr)\ndeclare zeroext i1 @qiq_map_entry_live(ptr, i64, i64)\ndeclare zeroext i1 @qiq_map_find(ptr, i64, ptr)\ndeclare zeroext i1 @qiq_map_has(ptr, i64)\ndeclare void @qiq_map_remove(ptr, i64)\ndeclare ptr @qiq_map_keys(ptr, i64, i32)\ndeclare ptr @qiq_map_values(ptr, i64, i32)\ndeclare zeroext i1 @qiq_map_contains_value(ptr, i64, ptr)\ndeclare zeroext i1 @qiq_values_equal(ptr, ptr, ptr)\ndeclare zeroext i1 @qiq_nullable_equals(ptr, ptr, i64)\ndeclare i64 @qiq_map_key_at(ptr, i64)\ndeclare i64 @qiq_map_value_at(ptr, i64)\ndeclare ptr @qiq_map_merge(ptr, ptr)\ndeclare ptr @qiq_array_sort(ptr, i64, i32, i32, i1 zeroext)\ndeclare ptr @qiq_array_usort_inline(ptr, i64, i32, ptr, ptr)\ndeclare i64 @qiq_array_index_of(ptr, i64, ptr, i64)\ndeclare ptr @qiq_array_slice(ptr, i64, i32, i64, i64, i1 zeroext)\ndeclare ptr @qiq_array_reverse(ptr, i64, i32)\ndeclare ptr @qiq_array_unique(ptr, i64, i32, ptr)\ndeclare i64 @qiq_array_sum_int(ptr)\ndeclare double @qiq_array_sum_double(ptr)\ndeclare i64 @qiq_array_sum_nullable_int(ptr)\ndeclare double @qiq_array_sum_nullable_double(ptr)\ndeclare ptr @qiq_map_filter_keys(ptr, ptr, i1 zeroext)\ndeclare ptr @qiq_map_filter_entries(ptr, ptr, ptr, i1 zeroext)\ndeclare ptr @qiq_map_flip(ptr, i32, i32)\ndeclare i64 @qiq_string_len(ptr)\ndeclare ptr @qiq_sprintf(ptr, ptr, ptr, i64)\ndeclare void @qiq_bind_values(ptr, ptr, i64)\ndeclare ptr @qiq_json_encode(ptr, i64, i1 zeroext)\ndeclare i64 @qiq_json_decode(ptr, ptr)\ndeclare i64 @qiq_csv_decode(ptr, ptr, ptr)\ndeclare ptr @qiq_csv_encode(ptr, ptr, ptr, ptr)\ndeclare i32 @qiq_string_equality(ptr, ptr)\ndeclare i32 @qiq_string_compare(ptr, ptr)\ndeclare ptr @qiq_string_char_at(ptr, i64)\ndeclare ptr @qiq_string_index(ptr, i64)\ndeclare ptr @qiq_string_index_or_null(ptr, i64)\ndeclare ptr @qiq_string_slice(ptr, i64, i64)\ndeclare ptr @qiq_array_slice_range(ptr, i64, i32, i64, i64)\ndeclare ptr @qiq_string_concat(ptr, ptr)\ndeclare i64 @qiq_int_divide(i64, i64)\ndeclare i64 @qiq_int_modulo(i64, i64)\ndeclare i64 @qiq_int_power(i64, i64)\ndeclare i64 @qiq_int_power_unchecked(i64, i64)\ndeclare i64 @qiq_int_shift_left(i64, i64)\ndeclare i64 @qiq_int_shift_right(i64, i64)\ndeclare double @llvm.pow.f64(double, double)\ndeclare double @llvm.fabs.f64(double)\ndeclare void @llvm.assume(i1)\ndeclare i64 @qiq_math_min_int(ptr)\ndeclare i64 @qiq_math_max_int(ptr)\ndeclare double @qiq_math_min_double(ptr)\ndeclare double @qiq_math_max_double(ptr)\ndeclare i64 @qiq_math_clamp_int(i64, i64, i64)\ndeclare double @qiq_math_clamp_double(double, double, double)\ndeclare void @qiq_uncaught(ptr, ptr, ptr, i64, ptr)\ndeclare void @qiq_fibers_finish()\ndeclare ptr @qiq_array_new(i64, i64, i32)\ndeclare void @qiq_set_arguments(i32, ptr)\ndeclare void @qiq_check_callable(ptr)\ndeclare void @qiq_array_push(ptr, i64, i64)\ndeclare i64 @qiq_range_plan(i64, i64, i64, i1 zeroext, ptr)\ndeclare ptr @qiq_range_int(i64, i64, i64, i1 zeroext)\ndeclare ptr @qiq_range_count(i64)\ndeclare ptr @qiq_range_double(double, double, double, i1 zeroext)\ndeclare ptr @qiq_range_char(ptr, ptr, i64, i1 zeroext)\ndeclare i64 @qiq_array_pop(ptr, i64)\ndeclare i64 @qiq_array_shift(ptr, i64)\ndeclare void @qiq_array_insert(ptr, i64, i64, i64)\ndeclare ptr @qiq_array_splice(ptr, i64, i64, i64, i1 zeroext, ptr)\ndeclare ptr @qiq_array_with_tail(i64, ptr, i64, i32)\ndeclare i64 @qiq_array_length(ptr)\ndeclare i64 @qiq_len_string(ptr)\ndeclare i64 @qiq_len_array(ptr)\ndeclare i64 @qiq_len_map(ptr)\ndeclare void @qiq_array_check_index(ptr, i64)\ndeclare void @qiq_print_value(ptr, i64)\ndeclare ptr @qiq_describe_value(ptr, i64)\ndeclare void @qiq_print_space()\ndeclare void @qiq_print_newline()\ndeclare i64 @qiq_double_to_int(double)\ndeclare zeroext i8 @qiq_int_to_byte(i64)\ndeclare i64 @qiq_string_to_int(ptr)\ndeclare double @qiq_string_to_double(ptr)\ndeclare ptr @qiq_int_to_string(i64)\ndeclare ptr @qiq_double_to_string(double)\n",
+            "\ndeclare i32 @printf(ptr, ...)\ndeclare i32 @strcmp(ptr, ptr)\ndeclare ptr @calloc(i64, i64)\ndeclare ptr @qiq_map_new(i32, i32)\ndeclare void @qiq_retain(ptr)\ndeclare void @qiq_release(ptr)\ndeclare ptr @qiq_object_new(i64, i64)\ndeclare void @qiq_map_set(ptr, i64, i64)\ndeclare i64 @qiq_map_get(ptr, i64)\ndeclare i64 @qiq_map_iteration_end(ptr)\ndeclare i64 @qiq_map_version(ptr)\ndeclare zeroext i1 @qiq_map_entry_live(ptr, i64, i64)\ndeclare zeroext i1 @qiq_map_find(ptr, i64, ptr)\ndeclare zeroext i1 @qiq_map_has(ptr, i64)\ndeclare void @qiq_map_remove(ptr, i64)\ndeclare ptr @qiq_map_keys(ptr, i64, i32)\ndeclare ptr @qiq_map_values(ptr, i64, i32)\ndeclare zeroext i1 @qiq_map_contains_value(ptr, i64, ptr)\ndeclare zeroext i1 @qiq_values_equal(ptr, ptr, ptr)\ndeclare zeroext i1 @qiq_nullable_equals(ptr, ptr, i64)\ndeclare i64 @qiq_map_key_at(ptr, i64)\ndeclare i64 @qiq_map_value_at(ptr, i64)\ndeclare ptr @qiq_map_merge(ptr, ptr)\ndeclare ptr @qiq_array_sort(ptr, i64, i32, i32, i1 zeroext)\ndeclare ptr @qiq_array_usort_inline(ptr, i64, i32, ptr, ptr)\ndeclare i64 @qiq_array_index_of(ptr, i64, ptr, i64)\ndeclare ptr @qiq_array_slice(ptr, i64, i32, i64, i64, i1 zeroext)\ndeclare ptr @qiq_array_reverse(ptr, i64, i32)\ndeclare ptr @qiq_array_unique(ptr, i64, i32, ptr)\ndeclare i64 @qiq_array_sum_int(ptr)\ndeclare double @qiq_array_sum_double(ptr)\ndeclare i64 @qiq_array_sum_nullable_int(ptr)\ndeclare double @qiq_array_sum_nullable_double(ptr)\ndeclare ptr @qiq_map_filter_keys(ptr, ptr, i1 zeroext)\ndeclare ptr @qiq_map_filter_entries(ptr, ptr, ptr, i1 zeroext)\ndeclare ptr @qiq_map_flip(ptr, i32, i32)\ndeclare i64 @qiq_string_len(ptr)\ndeclare ptr @qiq_sprintf(ptr, ptr, ptr, i64)\ndeclare void @qiq_bind_values(ptr, ptr, i64)\ndeclare ptr @qiq_json_encode(ptr, i64, i1 zeroext)\ndeclare i64 @qiq_json_decode(ptr, ptr)\ndeclare i64 @qiq_csv_decode(ptr, ptr, ptr)\ndeclare ptr @qiq_csv_encode(ptr, ptr, ptr, ptr)\ndeclare i32 @qiq_string_equality(ptr, ptr)\ndeclare i32 @qiq_string_compare(ptr, ptr)\ndeclare ptr @qiq_string_char_at(ptr, i64)\ndeclare ptr @qiq_string_index(ptr, i64)\ndeclare ptr @qiq_string_index_or_null(ptr, i64)\ndeclare ptr @qiq_string_slice(ptr, i64, i64)\ndeclare ptr @qiq_array_slice_range(ptr, i64, i32, i64, i64)\ndeclare ptr @qiq_string_concat(ptr, ptr)\ndeclare ptr @qiq_string_join_parts(ptr, ptr, i64)\ndeclare i64 @qiq_int_divide(i64, i64)\ndeclare i64 @qiq_int_modulo(i64, i64)\ndeclare i64 @qiq_int_power(i64, i64)\ndeclare i64 @qiq_int_power_unchecked(i64, i64)\ndeclare i64 @qiq_int_shift_left(i64, i64)\ndeclare i64 @qiq_int_shift_right(i64, i64)\ndeclare double @llvm.pow.f64(double, double)\ndeclare double @llvm.fabs.f64(double)\ndeclare void @llvm.assume(i1)\ndeclare i64 @qiq_math_min_int(ptr)\ndeclare i64 @qiq_math_max_int(ptr)\ndeclare double @qiq_math_min_double(ptr)\ndeclare double @qiq_math_max_double(ptr)\ndeclare i64 @qiq_math_clamp_int(i64, i64, i64)\ndeclare double @qiq_math_clamp_double(double, double, double)\ndeclare void @qiq_uncaught(ptr, ptr, ptr, i64, ptr)\ndeclare void @qiq_fibers_finish()\ndeclare ptr @qiq_array_new(i64, i64, i32)\ndeclare void @qiq_set_arguments(i32, ptr)\ndeclare void @qiq_check_callable(ptr)\ndeclare void @qiq_array_push(ptr, i64, i64)\ndeclare i64 @qiq_range_plan(i64, i64, i64, i1 zeroext, ptr)\ndeclare ptr @qiq_range_int(i64, i64, i64, i1 zeroext)\ndeclare ptr @qiq_range_count(i64)\ndeclare ptr @qiq_range_double(double, double, double, i1 zeroext)\ndeclare ptr @qiq_range_char(ptr, ptr, i64, i1 zeroext)\ndeclare i64 @qiq_array_pop(ptr, i64)\ndeclare i64 @qiq_array_shift(ptr, i64)\ndeclare void @qiq_array_insert(ptr, i64, i64, i64)\ndeclare ptr @qiq_array_splice(ptr, i64, i64, i64, i1 zeroext, ptr)\ndeclare ptr @qiq_array_with_tail(i64, ptr, i64, i32)\ndeclare i64 @qiq_array_length(ptr)\ndeclare i64 @qiq_len_string(ptr)\ndeclare i64 @qiq_len_array(ptr)\ndeclare i64 @qiq_len_map(ptr)\ndeclare void @qiq_array_check_index(ptr, i64)\ndeclare void @qiq_print_value(ptr, i64)\ndeclare ptr @qiq_describe_value(ptr, i64)\ndeclare void @qiq_print_space()\ndeclare void @qiq_print_newline()\ndeclare i64 @qiq_double_to_int(double)\ndeclare zeroext i8 @qiq_int_to_byte(i64)\ndeclare i64 @qiq_string_to_int(ptr)\ndeclare double @qiq_string_to_double(ptr)\ndeclare ptr @qiq_int_to_string(i64)\ndeclare ptr @qiq_double_to_string(double)\n",
         );
         ir.push_str(&extern_declarations);
         ir.push('\n');
@@ -10670,6 +10670,11 @@ impl Emitter {
     fn emit_interpolated(&mut self, arguments: &[Expr], variables: &HashMap<String, Value>, body: &mut String) -> Result<Value, String> {
         let [argument] = arguments else { unreachable!("an f-string part has one expression") };
         let value = self.emit_expression(argument, variables, body)?;
+        self.interpolated_text(value, variables, body)
+    }
+
+    /// An f-string part's value as the text the f-string shows.
+    fn interpolated_text(&mut self, value: Value, variables: &HashMap<String, Value>, body: &mut String) -> Result<Value, String> {
         match value.value_type {
             ValueType::Null => self.emit_expression(&Expr::Text("null".to_string()), variables, body),
             // A tuple: as print writes it, `(1, "a")`.
@@ -10880,6 +10885,73 @@ impl Emitter {
     /// `sprintf(format, values...)`: formatted by the runtime (qiq_sprintf in
     /// strings.c), which receives the values as 64-bit payloads with a type
     /// character each. A literal format is checked here.
+    /// `a + b + c + ...` joining text (as an f-string is written): the
+    /// parts' values in order, then one runtime call that measures them,
+    /// allocates the result once, and writes ints straight into it, instead
+    /// of a new string for each `+` and each int. The checks string_chain
+    /// makes keep it the same as joining two at a time, down to which
+    /// exception is thrown first.
+    fn emit_string_chain(&mut self, parts: &[&Expr], variables: &HashMap<String, Value>, body: &mut String) -> Result<Value, String> {
+        let mut types = String::new();
+        let mut payloads = Vec::new();
+        // The type of the text so far, for an error: the first part's, then
+        // string once two are joined.
+        let mut joined = None;
+        for (index, part) in parts.iter().enumerate() {
+            // A value used only by the final call can be borrowed when
+            // nothing after it can change what it was read from.
+            let borrow = parts[index + 1..].iter().all(|later| is_pure(later));
+            let interpolated = match part {
+                Expr::Call(name, arguments) if name == "__interpolate" && arguments.len() == 1 => Some(&arguments[0]),
+                _ => None,
+            };
+            let expression = interpolated.unwrap_or(part);
+            let value = if borrow {
+                self.emit_borrowed(expression, None, variables, body)?
+            } else {
+                self.emit_expression(expression, variables, body)?
+            };
+            let value = match (interpolated, value.value_type) {
+                // An int is written by the call itself.
+                (Some(_), ValueType::Int) => value,
+                (Some(_), _) => self.interpolated_text(value, variables, body)?,
+                (None, _) => self.emit_to_string_call(&value, variables, body)?.unwrap_or(value),
+            };
+            let code = match value.value_type {
+                ValueType::Int if interpolated.is_some() => 'i',
+                ValueType::String | ValueType::Char => 's',
+                other => {
+                    let left = joined.unwrap_or(other);
+                    let (left, right) = if index == 0 { (other, ValueType::String) } else { (left, other) };
+                    let byte_hint = if left == ValueType::Byte || right == ValueType::Byte { " (convert bytes with to_int)" } else { "" };
+                    return Err(format!(
+                        "'+' requires two ints or two doubles, or strings and chars to concatenate; found {} and {}{byte_hint}{}",
+                        self.type_name(left),
+                        self.type_name(right),
+                        self.null_hint(if left.non_null().is_some() { left } else { right })
+                    ));
+                }
+            };
+            joined = Some(if index == 0 { value.value_type } else { ValueType::String });
+            types.push(code);
+            payloads.push(self.encode_payload(&value, body)?);
+        }
+        let slots = payloads.len();
+        let array = self.new_register();
+        self.entry_allocas.push_str(&format!("  {array} = alloca [{slots} x i64], align 8\n"));
+        for (index, payload) in payloads.iter().enumerate() {
+            let address = self.new_register();
+            body.push_str(&format!(
+                "  {address} = getelementptr inbounds [{slots} x i64], ptr {array}, i64 0, i64 {index}\n  store i64 {payload}, ptr {address}, align 8\n"
+            ));
+        }
+        let descriptor = self.string_literal(types.as_bytes());
+        let result = self.new_register();
+        body.push_str(&format!("  {result} = call ptr @qiq_string_join_parts(ptr {descriptor}, ptr {array}, i64 {slots})\n"));
+        self.emit_exception_check(body);
+        Ok(self.own(Value { value_type: ValueType::String, operand: result, slot: None }))
+    }
+
     fn emit_sprintf(
         &mut self,
         arguments: &[Expr],
@@ -16073,6 +16145,10 @@ impl Emitter {
                     slot: None,
                 }))
             }
+            Expr::Binary(BinaryOp::Add, left, right) if string_chain(left, right).is_some() => {
+                let parts = string_chain(left, right).expect("checked above");
+                self.emit_string_chain(&parts, variables, body)
+            }
             Expr::Binary(operator, left, right) => {
                 // Operands are used by one instruction or runtime call (such
                 // as qiq_string_concat) right after the right one is
@@ -17421,6 +17497,41 @@ fn statements_indexed_variables(statements: &[Statement], found: &mut Vec<String
             _ => {}
         }
     }
+}
+
+/// The parts of `left + right` when it joins three or more pieces of text
+/// (an f-string, or `"a" + b + "c"`) that can be joined in one go: one of
+/// the first two is certainly text, so every `+` joins text; and a part
+/// that could be a null string, which makes `+` throw, is followed only by
+/// parts that run no code, so nothing after it would have run before the
+/// exception.
+fn string_chain<'a>(left: &'a Expr, right: &'a Expr) -> Option<Vec<&'a Expr>> {
+    let mut parts = vec![right];
+    let mut current = left;
+    while let Expr::Binary(BinaryOp::Add, inner_left, inner_right) = current {
+        parts.push(inner_right);
+        current = inner_left;
+    }
+    parts.push(current);
+    parts.reverse();
+    if parts.len() < 3 {
+        return None;
+    }
+    // Text that can't be null: literals, and what f-strings and sprintf make.
+    let never_null = |part: &Expr| match part {
+        Expr::Text(_) | Expr::Character(_) => true,
+        Expr::Call(name, arguments) => (name == "__interpolate" && arguments.len() == 1) || name == "sprintf",
+        _ => false,
+    };
+    if !never_null(parts[0]) && !never_null(parts[1]) {
+        return None;
+    }
+    for (index, part) in parts.iter().enumerate() {
+        if !never_null(part) && !parts[index + 1..].iter().all(|later| runs_no_code(later)) {
+            return None;
+        }
+    }
+    Some(parts)
 }
 
 fn is_pure(expression: &Expr) -> bool {
@@ -21509,6 +21620,48 @@ mod tests {
         assert!(compile_source("char c = 'a' + 'b';")
             .unwrap_err()
             .contains("cannot initialize char variable 'c' with string"));
+    }
+
+    #[test]
+    fn text_chains_are_joined_in_one_call() {
+        // An f-string's parts, ints included, go to one call; no int is
+        // converted to a string of its own.
+        let ir = compile_source("int n = 5; string s = \"x\"; print(f\"a {n} b {s} c {n * 2}\");").unwrap();
+        let main = main_ir(&ir);
+        assert_eq!(main.matches("call ptr @qiq_string_join_parts(ptr").count(), 1, "{main}");
+        assert!(!main.contains("@qiq_string_concat(") && !main.contains("@qiq_int_to_string("), "{main}");
+        assert!(ir.contains("c\"sisssi\\00\""), "{ir}");
+        assert!(ir.contains("declare ptr @qiq_string_join_parts(ptr, ptr, i64)"));
+        // `+` chains with a literal among the first two parts.
+        for source in ["string s = \"x\"; print(\"a\" + s + \"b\");", "string s = \"x\"; print(s + \"-\" + s + s);", "print('a' + 'b' + 'c');"] {
+            let ir = compile_source(source).unwrap();
+            let main = main_ir(&ir);
+            assert!(main.contains("@qiq_string_join_parts(") && !main.contains("@qiq_string_concat("), "{source}: {main}");
+        }
+        // Two at a time: two parts; nothing certainly text in the first two;
+        // or a part that could be a null string followed by code that runs
+        // (it must throw before that code runs).
+        for source in [
+            "string s = \"x\"; print(s + \"b\");",
+            "string s = \"x\"; string t = \"y\"; print(s + t + \"z\");",
+            "function f(): string { return \"f\"; } string s = \"x\"; print(\"a\" + s + f());",
+        ] {
+            let ir = compile_source(source).unwrap();
+            let main = main_ir(&ir);
+            assert!(!main.contains("@qiq_string_join_parts(") && main.contains("@qiq_string_concat("), "{source}: {main}");
+        }
+        // Parts that aren't text are reported as `+` reports them.
+        for (source, found) in [
+            ("string s = \"a\" + 1 + \"b\";", "found string and int"),
+            ("string s = 1 + \"a\" + \"b\";", "found int and string"),
+            ("string s = 'a' + 2.5 + \"b\";", "found char and double"),
+            ("string s = \"a\" + \"b\" + true;", "found string and bool"),
+            ("string s = \"a\" + \"b\" + to_byte(1);", "found string and byte (convert bytes with to_int)"),
+        ] {
+            let error = compile_source(source).unwrap_err();
+            assert!(error.contains("'+' requires two ints or two doubles, or strings and chars to concatenate"), "{error}");
+            assert!(error.contains(found), "{source}: {error}");
+        }
     }
 
     #[test]

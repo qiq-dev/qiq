@@ -1,0 +1,128 @@
+// Joining text: f-strings and `+` chains of three or more parts are joined
+// in one go, with ints written straight into the result. The result, the
+// order things run in, and the exceptions are as when joining two at a
+// time. Also sprintf, whose output starts in a buffer of its own, and
+// `%.Nf`, written without snprintf where that's exact.
+class Tag {
+    function __construct(public string name) {}
+    function __toString(): string {
+        println("  (tag " + this->name + ")");
+        return "<" + this->name + ">";
+    }
+}
+
+function noisy(string text): string {
+    println("  (noisy " + text + ")");
+    return text;
+}
+
+int smallest = -9223372036854775807 - 1;
+int largest = 9223372036854775807;
+?int maybe = 5;
+?int none = null;
+string nothing = null;
+char letter = 'é';
+println(f"ints {0} {-1} {42} {smallest} {largest} {maybe} {none}");
+println(f"others {2.5} {1.0 / 3.0} {true} {false} {letter} {to_byte(7)} {nothing} {null} {(1, "a")}");
+println(f"{1}{2}{3}", f"a{1}", f"{1}b", f"{"x"}{'y'}{"z"}");
+println(f"nested {f"inner {1 + 2} {f"deepest {smallest}"}"} done");
+println("a" + "b" + "c", 'x' + 'y' + 'z', "é" + 'ü' + "ß", "" + "" + "");
+string s = "mid";
+println("[" + s + "]" + "!", "<" + s + s + s + ">");
+
+// Objects with __toString, converted in order with everything else.
+Tag tag = new Tag("b");
+println("start");
+println("<" + tag + ">" + "|" + new Tag("i"));
+println(f"tags {tag} and {new Tag("u")} and {noisy("n")}");
+Tag noTag = null;
+println(f"[{noTag}]");
+
+// A null string makes + throw, after the parts before it ran and before
+// any part after it.
+function join(string a, string b): string {
+    return "<" + a + b + ">";
+}
+try {
+    println(join("x", nothing));
+} catch (RuntimeException e) {
+    println("caught:", e->getMessage());
+}
+try {
+    println("a" + noisy("first") + nothing + noisy("second") + "z");
+} catch (RuntimeException e) {
+    println("caught:", e->getMessage());
+}
+try {
+    println("a" + noisy("first") + nothing);
+} catch (RuntimeException e) {
+    println("caught:", e->getMessage());
+}
+try {
+    println(nothing + "a" + "b");
+} catch (RuntimeException e) {
+    println("caught:", e->getMessage());
+}
+try {
+    println("a" + nothing + 'c');
+} catch (RuntimeException e) {
+    println("caught:", e->getMessage());
+}
+
+// Long chains: up to 32 parts are joined from a list on the stack, more
+// two at a time.
+int n = 7;
+string thirtyTwo = f"{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}";
+string thirtyThree = f"{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}";
+println(len(thirtyTwo), len(thirtyThree), thirtyThree);
+string many = f"a{smallest}b{1}c{2}d{3}e{4}f{5}g{6}h{7}i{8}j{9}k{10}l{11}m{12}n{13}o{14}p{15}q{16}r{17}s{18}t{19}u{20}v{largest}w";
+println(len(many), many);
+try {
+    println("a" + "b" + "c" + "d" + "e" + "f" + "g" + "h" + "i" + "j" + "k" + "l" + "m" + "n" + "o" + "p" + "q" + "r"
+        + "s" + "t" + "u"
+        + "v" + "w" + "x" + "y" + "z" + "0" + "1" + "2" + "3" + "4" + "5" + "6" + "7" + "8" + nothing);
+} catch (RuntimeException e) {
+    println("caught:", e->getMessage());
+}
+string built = "";
+int i = 0;
+while (i < 5) {
+    built = built + f"{i}:" + to_string(i * i) + ";";
+    i++;
+}
+println(built);
+
+// sprintf: output longer than its first buffer, padding and precision by
+// characters, and errors after output was written.
+string longText = sprintf("%300s|%-10s|%'*12s|%s", "right", "left", "stars", str_repeat("ab", 200));
+println(len(longText), substr(longText, 290, 40), substr(longText, 330, 6));
+println(sprintf("[%5s] [%-5s] [%.2s] [%5.1s] [%'é6s]", "é", "ü", "héllo", "ñandú", "x"));
+println(sprintf("[%d] [%5d] [%-5d|] [%05d] [%+d] [%x] [%s] [%s]", -42, 42, 42, -42, 7, 255, 2.5, true));
+try {
+    println(sprintf(str_repeat("x", 400) + "%d %d", 1));
+} catch (InvalidArgumentException e) {
+    println("caught:", e->getMessage());
+}
+try {
+    println(sprintf(str_repeat("y", 400) + "%c", -1));
+} catch (InvalidArgumentException e) {
+    println("caught:", e->getMessage());
+}
+try {
+    string spec = "%z";
+    println(sprintf(str_repeat("z", 300) + spec, 1));
+} catch (InvalidArgumentException e) {
+    println("caught:", e->getMessage());
+}
+
+// %.Nf: rounding, ties (exact ones round to even, as C does), negative
+// values that round to zero, and values past the fast path.
+double[] values = [0.0, -0.0, 0.5, 1.5, 2.5, -2.5, 0.125, 0.375, 1.005, 2.675, 1.45, -0.001, 0.0049999, 123456.789,
+    1099511627775.5,
+    1099511627776.0, 1e15 + 0.3, 9.999999, 99.995, 0.1 + 0.2, 1.0 / 3.0, -1.0 / 7.0, 5e-324, 1.7976931348623157e308];
+foreach (values as value) {
+    println(sprintf("%.0f %.1f %.2f %.3f %.6f %.9f %.10f %f", value, value, value, value, value, value, value, value));
+}
+println(sprintf("[%8.2f] [%-8.2f|] [%08.2f] [%+.2f] [%+08.3f] [%.2F] [%5.0f]", 3.14159, 3.14159, -3.14159, 2.5,
+    2.5, 1.005, 2.5));
+println(f"{2.675:.2f} {1.005:.2f} {-0.004:.2f} {1234567.891:.1f}");
