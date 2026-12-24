@@ -1,0 +1,124 @@
+// `new` of a class whose constructor only stores its parameters does the
+// stores in place, taking over temporary arguments; and arguments read from
+// objects are passed borrowed to functions that can't let go of anything.
+class Pair {
+    function __construct(public Pair left, public Pair right) {}
+}
+class Labeled {
+    public string label;
+    public int[] values = [7, 8];
+    public ?int size;
+    function __construct(string label, int[] values, ?int size = 4) {
+        this->label = label;
+        this->values = values;
+        this->size = size;
+    }
+}
+class Named extends Labeled {
+    public string extra = "x";
+}
+class Fussy {
+    public string label;
+    function __construct(string label) {
+        this->label = label + "!";
+    }
+}
+
+function leaf(): Pair {
+    return new Pair(null, null);
+}
+
+function count(Pair pair): int {
+    if (pair == null) {
+        return 0;
+    }
+    return 1 + count(pair->left) + count(pair->right);
+}
+
+function fails(): Pair {
+    throw new Exception("no pair");
+}
+
+function build(): void {
+    // Temporaries taken over; a variable passed twice is held twice.
+    Pair shared = leaf();
+    Pair both = new Pair(shared, shared);
+    Pair tree = new Pair(new Pair(leaf(), leaf()), both);
+    println(count(tree), count(both), count(shared));
+    // A field with a default, replaced: the default is let go of.
+    int[] given = [1, 2, 3];
+    Labeled labeled = new Labeled("first", given);
+    given[] = 4;
+    println(labeled->label, labeled->values, labeled->size, len(given));
+    Labeled sized = new Labeled("second", [5], 9);
+    Labeled empty = new Labeled("third", [], null);
+    println(sized->values, sized->size, empty->size);
+    // An inherited constructor, with the subclass's own default.
+    Named named = new Named("named", [6]);
+    println(named->label, named->values, named->extra);
+    // A constructor that does more than store is called as before.
+    println(new Fussy("fussy")->label);
+    // An argument that throws after the object is made.
+    try {
+        Pair broken = new Pair(leaf(), fails());
+        println(count(broken));
+    } catch (Exception e) {
+        println("error:", e->getMessage());
+    }
+}
+
+// Borrowed arguments: `keep` lets go of nothing, so holder->item is passed
+// to it without a reference of its own, while it keeps the item in a new
+// object, a local, and its result. `swap` replaces holder->item, so
+// arguments read from objects are retained for it, and for `outer`, which
+// calls it.
+class Item {
+    function __construct(public int weight) {}
+}
+class Holder {
+    function __construct(public Item item) {}
+}
+class Box {
+    function __construct(public Item content) {}
+}
+
+function keep(Item item, int times): Box {
+    Item same = item;
+    int total = 0;
+    int i = 0;
+    while (i < times) {
+        total += same->weight;
+        i++;
+    }
+    if (total > 100) {
+        return null;
+    }
+    return new Box(same);
+}
+
+function swap(Holder holder, Item item): int {
+    holder->item = new Item(item->weight + 1);
+    return item->weight;
+}
+
+function outer(Holder holder, Item item): int {
+    return swap(holder, item) + item->weight;
+}
+
+function borrowing(): void {
+    Holder holder = new Holder(new Item(5));
+    Box box = keep(holder->item, 3);
+    holder->item = new Item(6);
+    println(box->content->weight, holder->item->weight);
+    println(swap(holder, holder->item), holder->item->weight);
+    println(outer(holder, holder->item), holder->item->weight);
+    Holder other = new Holder(null);
+    try {
+        println(keep(other->item, 1));
+    } catch (Exception e) {
+        println("error:", e->getMessage());
+    }
+}
+
+build();
+borrowing();

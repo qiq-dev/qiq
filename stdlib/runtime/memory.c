@@ -303,13 +303,37 @@ __attribute__((always_inline)) void qiq_release(void *value) {
 }
 
 // `new` for a class with `field_count` 8-byte fields, including the class id.
-void *qiq_object_new(int64_t field_count, int64_t class_id) {
+__attribute__((noinline)) void *qiq_object_new_slow(int64_t field_count, int64_t class_id) {
     // Tracked for cycles when a field can be part of one (see may_cycle in
     // src/compiler.rs).
     uint32_t flags = strchr(qiq_class_reference_fields[class_id], '2') != NULL ? QIQ_MAY_CYCLE : 0;
     int64_t *object = qiq_allocate((size_t)field_count * 8, QIQ_KIND_OBJECT, flags);
     object[0] = class_id;
     return object;
+}
+
+// Inlined into compiled code, where the field count and class id are
+// constants: so are the block's size class and the flags. A cached block
+// when there is one, nothing is being debugged, and no cycle collection is
+// due; otherwise the call above.
+__attribute__((always_inline)) void *qiq_object_new(int64_t field_count, int64_t class_id) {
+    uint32_t class = qiq_size_class(sizeof(QiqHeader) + (size_t)field_count * 8);
+    QiqHeader *header = qiq_cached[class];
+    if (__builtin_expect(class != 0 && header != NULL && qiq_debug == 0 && qiq_root_count < qiq_root_threshold, 1)) {
+        QiqHeader *next;
+        memcpy(&next, header, sizeof next);
+        qiq_cached[class] = next;
+        qiq_cached_bytes -= QIQ_CLASS_BYTES(class);
+        header->references = 1;
+        header->hash = 0;
+        header->kind = QIQ_KIND_OBJECT;
+        header->flags = (class << QIQ_CLASS_SHIFT) | (strchr(qiq_class_reference_fields[class_id], '2') != NULL ? QIQ_MAY_CYCLE : 0);
+        int64_t *object = (int64_t *)(header + 1);
+        object[0] = class_id;
+        memset(object + 1, 0, (size_t)(field_count - 1) * 8);
+        return object;
+    }
+    return qiq_object_new_slow(field_count, class_id);
 }
 
 // ---------------------------------------------------------------------------

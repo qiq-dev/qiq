@@ -5253,6 +5253,11 @@ struct Emitter {
     /// The methods that are quiet (see quiet_method), by the class that
     /// declares them and their name; found before any call is emitted.
     quiet_methods: HashSet<(u32, String)>,
+    /// The functions, by symbol, that let go of nothing they're given (see
+    /// harmless_functions); found before any call is emitted.
+    harmless: HashSet<String>,
+    /// Set for emit_arguments: the call's arguments may be borrowed.
+    borrow_arguments: bool,
     /// Where the program writes fields, once emit_program has looked (see
     /// fields_frozen); until then, no class's fields count as frozen.
     field_writes: Option<FieldWrites>,
@@ -5458,6 +5463,8 @@ impl Emitter {
             emitted_classes: Vec::new(),
             late_parents: Vec::new(),
             quiet_methods: HashSet::new(),
+            harmless: HashSet::new(),
+            borrow_arguments: false,
             field_writes: None,
             late_parent_generics: Vec::new(),
             generic_expectation: None,
@@ -5561,6 +5568,7 @@ impl Emitter {
             })
             .collect();
         self.quiet_methods.extend(quiet);
+        self.harmless = self.harmless_functions(program);
         self.check_generic_code(program)?;
         let is_stdlib = |function: &Function| program.modules[function.module as usize].is_stdlib;
         let mut functions_ir = String::new();
@@ -7854,20 +7862,11 @@ impl Emitter {
     /// functions from std/math that take and return numbers (sqrt, floor,
     /// sin, abs, ...), which can't reach the program's values.
     fn releases_nothing(&self, expression: &Expr, types: &HashMap<String, ValueType>) -> bool {
-        const PURE_MATH: [&str; 22] = [
-            "qiq_stdlib_floor", "qiq_stdlib_ceil", "qiq_stdlib_round", "qiq_stdlib_sqrt", "qiq_stdlib_exp", "qiq_stdlib_log",
-            "qiq_stdlib_log10", "qiq_stdlib_log2", "qiq_stdlib_hypot", "qiq_stdlib_sin", "qiq_stdlib_cos", "qiq_stdlib_tan",
-            "qiq_stdlib_asin", "qiq_stdlib_acos", "qiq_stdlib_atan", "qiq_stdlib_atan2", "qiq_stdlib_deg2rad", "qiq_stdlib_rad2deg",
-            "qiq_stdlib_pi", "qiq_stdlib_is_nan", "qiq_stdlib_is_finite", "qiq_stdlib_is_infinite",
-        ];
         let pure = |expressions: &[&Expr]| expressions.iter().all(|expression| self.releases_nothing(expression, types));
         match expression {
             Expr::Call(name, arguments) => {
                 let symbol = self.module_functions[self.current_module].get(name).map(String::as_str);
-                let math = symbol.is_some_and(|symbol| {
-                    PURE_MATH.contains(&symbol)
-                        || matches!(symbol, "qiq.stdlib.math.abs" | "qiq.stdlib.math.min" | "qiq.stdlib.math.max" | "qiq.stdlib.math.clamp")
-                });
+                let math = symbol.is_some_and(is_pure_math);
                 let conversion = matches!(name.as_str(), "to_int" | "to_double" | "to_byte" | "len");
                 (math || conversion) && arguments.iter().all(|argument| self.releases_nothing(argument, types))
             }
@@ -8033,6 +8032,160 @@ impl Emitter {
         }
         types.insert(name.to_string(), declared_type);
         self.borrow_holds(rest, &[name, root], &mut types)
+    }
+
+    /// The functions that let go of nothing they're given: none stores a
+    /// reference anywhere but in its own locals, assigns a variable not its
+    /// own, prints, throws, or calls anything but these functions, quiet
+    /// methods, `new` of a class whose constructor only stores its
+    /// parameters, and the conversions and math functions that can't reach
+    /// the program's values. So a value read from an object or array the
+    /// caller can reach stays there while one runs, and can be passed to it
+    /// without a reference of its own. Found by starting from every function
+    /// and dropping those that break a rule, given the rest, until none do:
+    /// recursion among them is fine.
+    fn harmless_functions(&self, program: &Program) -> HashSet<String> {
+        let mut harmless: HashSet<String> = program
+            .functions
+            .iter()
+            .filter(|function| !function.is_extern && !function.binds_values && function.type_params.is_empty())
+            .map(|function| function.symbol.clone())
+            .collect();
+        loop {
+            let dropped: Vec<String> = program
+                .functions
+                .iter()
+                .filter(|function| harmless.contains(&function.symbol))
+                .filter(|function| {
+                    let mut types: HashMap<String, ValueType> =
+                        function.parameters.iter().map(|parameter| (parameter.name.clone(), parameter.value_type)).collect();
+                    !self.harmless_statements(function.module as usize, &function.body, &mut types, &harmless)
+                })
+                .map(|function| function.symbol.clone())
+                .collect();
+            if dropped.is_empty() {
+                return harmless;
+            }
+            for symbol in dropped {
+                harmless.remove(&symbol);
+            }
+        }
+    }
+
+    /// For harmless_functions: `types` holds the function's own variables.
+    fn harmless_statements(&self, module: usize, statements: &[Statement], types: &mut HashMap<String, ValueType>, harmless: &HashSet<String>) -> bool {
+        let scalar_store = |target: Option<ValueType>| target.is_some_and(|target_type| !is_reference(target_type));
+        statements.iter().all(|statement| match &statement.kind {
+            StatementKind::Declare(declared_type, name, value) => {
+                let ok = self.harmless_value(module, value, types, harmless);
+                types.insert(name.clone(), *declared_type);
+                ok
+            }
+            StatementKind::DeclareArray(declared_type, name, initializer) => {
+                let ok = match initializer {
+                    ArrayInitializer::Uninitialized => true,
+                    ArrayInitializer::Existing(value) => self.harmless_value(module, value, types, harmless),
+                };
+                types.insert(name.clone(), *declared_type);
+                ok
+            }
+            StatementKind::DeclareMap(declared_type, name, initializer) => {
+                let ok = match initializer {
+                    MapInitializer::Empty => true,
+                    MapInitializer::Existing(value) => self.harmless_value(module, value, types, harmless),
+                };
+                types.insert(name.clone(), *declared_type);
+                ok
+            }
+            StatementKind::Assign(name, value) => types.contains_key(name) && self.harmless_value(module, value, types, harmless),
+            StatementKind::AssignIndex(target, index, value) => {
+                self.harmless_value(module, target, types, harmless)
+                    && self.harmless_value(module, index, types, harmless)
+                    && self.harmless_value(module, value, types, harmless)
+                    && scalar_store(self.static_type(&Expr::Index(Box::new(target.clone()), Box::new(index.clone())), types))
+            }
+            StatementKind::AssignMember(object, property, value) => {
+                self.harmless_value(module, object, types, harmless)
+                    && self.harmless_value(module, value, types, harmless)
+                    && scalar_store(self.static_type(&Expr::Member(Box::new(object.clone()), property.clone()), types))
+            }
+            StatementKind::Expression(value) => self.harmless_value(module, value, types, harmless),
+            StatementKind::Return(value) => value.as_ref().is_none_or(|value| self.harmless_value(module, value, types, harmless)),
+            StatementKind::Break(_) | StatementKind::Continue(_) => true,
+            StatementKind::If { condition, then_body, else_body } => {
+                self.harmless_value(module, condition, types, harmless)
+                    && self.harmless_statements(module, then_body, &mut types.clone(), harmless)
+                    && self.harmless_statements(module, else_body, &mut types.clone(), harmless)
+            }
+            StatementKind::While { condition, body } | StatementKind::DoWhile { body, condition } => {
+                self.harmless_value(module, condition, types, harmless) && self.harmless_statements(module, body, &mut types.clone(), harmless)
+            }
+            _ => false,
+        })
+    }
+
+    /// For harmless_functions: an expression that lets go of nothing.
+    fn harmless_value(&self, module: usize, expression: &Expr, types: &HashMap<String, ValueType>, harmless: &HashSet<String>) -> bool {
+        let all = |expressions: &[&Expr]| expressions.iter().all(|expression| self.harmless_value(module, expression, types, harmless));
+        match expression {
+            Expr::Variable(name) => types.contains_key(name),
+            Expr::Call(name, arguments) => {
+                let symbol = self.module_functions[module].get(name);
+                let callee = symbol.is_some_and(|symbol| harmless.contains(symbol) || is_pure_math(symbol))
+                    || matches!(name.as_str(), "to_int" | "to_double" | "to_byte" | "len");
+                callee && arguments.iter().all(|argument| self.harmless_value(module, argument, types, harmless))
+            }
+            Expr::MethodCall(object, name, arguments) => {
+                self.harmless_value(module, object, types, harmless)
+                    && arguments.iter().all(|argument| self.harmless_value(module, argument, types, harmless))
+                    && matches!(self.static_type(object, types), Some(ValueType::Class(class_id)) if self.call_is_quiet(class_id, name))
+            }
+            Expr::NewObject(class_id, arguments) => {
+                let direct = match self.find_implementation(*class_id, "__construct") {
+                    Some(owner) => self.constructor_stores(*class_id, owner).is_some(),
+                    None => true,
+                };
+                direct && !self.has_property_defaults(*class_id) && arguments.iter().all(|argument| self.harmless_value(module, argument, types, harmless))
+            }
+            Expr::Negate(operand) | Expr::BitNot(operand) | Expr::Not(operand) | Expr::Member(operand, _) => {
+                self.harmless_value(module, operand, types, harmless)
+            }
+            Expr::Binary(_, left, right)
+            | Expr::Compare(_, left, right)
+            | Expr::Logical(_, left, right)
+            | Expr::Coalesce(left, right)
+            | Expr::Index(left, right) => all(&[left, right]),
+            Expr::Ternary(condition, yes, no) => all(&[condition, yes, no]),
+            Expr::Number(_) | Expr::Decimal(_) | Expr::Boolean(_) | Expr::Null | Expr::Text(_) | Expr::Character(_) | Expr::One => true,
+            _ => false,
+        }
+    }
+
+    /// For `new` of `class_id` with `owner`'s constructor: when that
+    /// constructor only stores parameters in fields, `this->field = param;`
+    /// each, with the field's type the parameter's and no parameter or
+    /// field twice, the stores, as (parameter index, field index).
+    fn constructor_stores(&self, class_id: u32, owner: u32) -> Option<Vec<(usize, usize)>> {
+        let constructor = self.classes[owner as usize].methods.iter().find(|method| method.name == "__construct")?;
+        if constructor.is_extern || constructor.binds_values || constructor.parameters.iter().any(|parameter| parameter.variadic) {
+            return None;
+        }
+        let mut stores: Vec<(usize, usize)> = Vec::new();
+        for statement in &constructor.body {
+            let StatementKind::AssignMember(Expr::Variable(this), property, Expr::Variable(name)) = &statement.kind else { return None };
+            if this != "this" {
+                return None;
+            }
+            let parameter = constructor.parameters.iter().position(|parameter| parameter.name == *name)?;
+            let (property_index, property_type, ..) = self.find_property(class_id, property).ok()?;
+            if property_type != constructor.parameters[parameter].value_type
+                || stores.iter().any(|&(other, index)| other == parameter || index == property_index)
+            {
+                return None;
+            }
+            stores.push((parameter, property_index));
+        }
+        Some(stores)
     }
 
     /// Whether a call of `name` on an object whose type is `class_id` runs
@@ -10070,9 +10223,18 @@ impl Emitter {
         body: &mut String,
     ) -> Result<Vec<String>, String> {
         let mut values: Vec<Option<Value>> = vec![None; parameters.len()];
+        // A callee that lets go of nothing it's given, with arguments that
+        // run no code: an element or property read among them is borrowed,
+        // as the callee can't make what it came from let go of it.
+        let borrow = std::mem::take(&mut self.borrow_arguments) && resolved.iter().all(|(_, expression)| runs_no_code(expression));
         for (index, expression) in resolved {
             let parameter = &parameters[*index];
-            let value = match self.emit_expecting(expression, Some(parameter.value_type), variables, body) {
+            let emitted = if borrow {
+                self.emit_borrowed(expression, Some(parameter.value_type), variables, body)
+            } else {
+                self.emit_expecting(expression, Some(parameter.value_type), variables, body)
+            };
+            let value = match emitted {
                 Ok(value) => value,
                 // A value of the wrong type among the variadic parameter's.
                 Err(error) if parameter.variadic && matches!(expression, Expr::ArrayLiteral(_)) => {
@@ -15647,6 +15809,7 @@ impl Emitter {
                     let callee_name = format!("constructor '{class}'");
                     let arguments = Self::pack_variadic_arguments(&constructor_parameters, arguments, &callee_name)?;
                     let resolved = Self::resolve_arguments(&constructor_parameters, &arguments, &callee_name)?;
+                    let stores = self.constructor_stores(*class_id, owner);
                     let mut operands = vec![format!("ptr {object}")];
                     operands.extend(self.emit_arguments(
                         &constructor_parameters,
@@ -15657,12 +15820,37 @@ impl Emitter {
                         variables,
                         body,
                     )?);
-                    body.push_str(&format!(
-                        "  call void @qiq_{}___construct({})\n",
-                        self.classes[owner as usize].symbol,
-                        operands.join(", ")
-                    ));
-                    self.emit_exception_check(body);
+                    if let Some(stores) = stores {
+                        // A constructor that only stores its parameters: the
+                        // stores, here, each taking over a temporary argument
+                        // rather than retaining it for the constructor while
+                        // the caller lets go of it.
+                        for (parameter, property_index) in stores {
+                            let operand = operands[1 + parameter].split_once(' ').map(|(_, operand)| operand.to_string()).unwrap_or_default();
+                            let value = Value { value_type: constructor_parameters[parameter].value_type, operand, slot: None };
+                            if is_reference(value.value_type) {
+                                self.take(&value, body);
+                            }
+                            let encoded = self.encode_payload(&value, body)?;
+                            let address = self.new_register();
+                            body.push_str(&format!("  {address} = getelementptr inbounds i64, ptr {object}, i64 {property_index}\n"));
+                            if is_reference(value.value_type) {
+                                let old = self.new_register();
+                                body.push_str(&format!(
+                                    "  {old} = load ptr, ptr {address}, align 8\n  store i64 {encoded}, ptr {address}, align 8\n  call void @qiq_release(ptr {old})\n"
+                                ));
+                            } else {
+                                body.push_str(&format!("  store i64 {encoded}, ptr {address}, align 8\n"));
+                            }
+                        }
+                    } else {
+                        body.push_str(&format!(
+                            "  call void @qiq_{}___construct({})\n",
+                            self.classes[owner as usize].symbol,
+                            operands.join(", ")
+                        ));
+                        self.emit_exception_check(body);
+                    }
                 } else if !arguments.is_empty() {
                     return Err(format!("class '{class}' has no matching constructor"));
                 }
@@ -15814,6 +16002,7 @@ impl Emitter {
                 if let Some(function) = symbol.strip_prefix("qiq.stdlib.regex.") {
                     check_regex_literals(function, &resolved)?;
                 }
+                self.borrow_arguments = self.harmless.contains(&symbol);
                 let operands = self.emit_arguments(
                     &parameters,
                     &resolved,
@@ -17021,6 +17210,18 @@ fn sprintf_arguments_required(format: &str) -> Result<usize, String> {
 
 /// Whether values of this type are reference counted: strings, chars,
 /// arrays, maps, and objects.
+/// The math functions from std/math, by symbol, that take and return
+/// numbers, so can't reach the program's values (see releases_nothing).
+fn is_pure_math(symbol: &str) -> bool {
+    const PURE_MATH: [&str; 22] = [
+        "qiq_stdlib_floor", "qiq_stdlib_ceil", "qiq_stdlib_round", "qiq_stdlib_sqrt", "qiq_stdlib_exp", "qiq_stdlib_log",
+        "qiq_stdlib_log10", "qiq_stdlib_log2", "qiq_stdlib_hypot", "qiq_stdlib_sin", "qiq_stdlib_cos", "qiq_stdlib_tan",
+        "qiq_stdlib_asin", "qiq_stdlib_acos", "qiq_stdlib_atan", "qiq_stdlib_atan2", "qiq_stdlib_deg2rad", "qiq_stdlib_rad2deg",
+        "qiq_stdlib_pi", "qiq_stdlib_is_nan", "qiq_stdlib_is_finite", "qiq_stdlib_is_infinite",
+    ];
+    PURE_MATH.contains(&symbol) || matches!(symbol, "qiq.stdlib.math.abs" | "qiq.stdlib.math.min" | "qiq.stdlib.math.max" | "qiq.stdlib.math.clamp")
+}
+
 /// Whether evaluating `expression` can't run code that changes the program's
 /// arrays, maps, objects, or variables, so a value borrowed before it stays
 /// valid: literals, variables, and element and property reads of those (which
@@ -19505,7 +19706,9 @@ mod tests {
         let ir = compile_source(source).unwrap();
         assert!(ir.contains("define void @qiq_Person___construct(ptr %this, ptr %arg0)"));
         assert!(ir.contains("define ptr @qiq_Person_getName(ptr %this)"));
-        assert!(ir.contains("call void @qiq_Person___construct(ptr"));
+        // A constructor that only stores its parameters is done in place
+        // (see constructor_stores).
+        assert!(!main_ir(&ir).contains("call void @qiq_Person___construct(ptr"), "{ir}");
         assert!(ir.contains("call ptr @qiq_Person_getName(ptr"));
         assert!(ir.contains("getelementptr inbounds i64, ptr"));
     }
@@ -19883,7 +20086,7 @@ mod tests {
         assert_eq!(table_entries(&ir, "qiq_dispatch_shape.1.Shape_area"), ["@qiq_square.2.Square_area"]);
         assert!(ir.contains("define i64 @qiq.util.3.area(ptr %arg0)"));
         assert!(ir.contains("call i64 @qiq.util.3.area(ptr"));
-        assert!(ir.contains("call void @qiq_square.2.Square___construct(ptr"));
+        assert!(ir.contains("define void @qiq_square.2.Square___construct(ptr"));
     }
 
     #[test]
@@ -20167,6 +20370,52 @@ mod tests {
         assert_eq!(retains("foreach (bs as b) { total += b->get(); }"), 1);
         assert_eq!(retains("foreach (bs as b) { array_pop(bs); total += b->x; }"), 2);
         assert!(retains("B b = bs[0]; function(): double c = fn() => b->x; total = c();") >= 1);
+    }
+
+    #[test]
+    fn constructors_that_only_store_are_done_in_place() {
+        let main = |source: &str| main_ir(&compile_source(source).unwrap_or_else(|error| panic!("{error}"))).to_string();
+        let node = "class N { function __construct(public N left, public N right) {} } function leaf(): N { return new N(null, null); }";
+        // Temporaries are taken over: no retain, and no constructor call.
+        let made = main(&format!("{node} N n = new N(leaf(), leaf());"));
+        assert!(!made.contains("@qiq_N___construct") && !made.contains("@qiq_retain"), "{made}");
+        // A variable is retained once for each field it's stored in.
+        let shared = main(&format!("{node} N a = leaf(); N n = new N(a, a);"));
+        assert_eq!(shared.matches("call void @qiq_retain(").count(), 2, "{shared}");
+        // Anything else in the constructor, or a field of another type than
+        // its parameter: called.
+        for source in [
+            "class N { public N left; function __construct(N left) { this->left = left; print(1); } } N n = new N(null);",
+            "class N { public ?int size; function __construct(int size) { this->size = size; } } N n = new N(3);",
+            "class N { public int a; public int b; function __construct(int a) { this->a = a; this->b = a; } } N n = new N(3);",
+        ] {
+            assert!(main(source).contains("call void @qiq_N___construct("), "{source}");
+        }
+    }
+
+    #[test]
+    fn harmless_functions_borrow_their_arguments() {
+        // How many retains `f` has, passing h->item to `callee`.
+        let retains = |callee: &str| {
+            let source = format!(
+                "class I {{ public int w = 1; }} class H {{ public I item; }}
+                {callee}
+                function f(H h): int {{ return g(h->item, h->item->w); }}
+                int n = f(new H());"
+            );
+            let ir = compile_source(&source).unwrap_or_else(|error| panic!("{error}\n{source}"));
+            let start = ir.find("define i64 @f(").unwrap();
+            let function = &ir[start..];
+            function[..function.find("\n}").unwrap()].matches("call void @qiq_retain(").count()
+        };
+        // Reads, locals, loops, recursion, and new objects: borrowed.
+        assert_eq!(retains("function g(I i, int n): int { I same = i; int t = 0; while (n > 0) { t += same->w; n--; } return t; }"), 0);
+        assert_eq!(retains("function g(I i, int n): int { if (n == 0) { return i->w; } return g(i, n - 1); }"), 0);
+        // Storing a reference, or calling something that might: retained.
+        assert_eq!(retains("class B { public I i; } function g(I i, int n): int { B b = new B(); b->i = i; return n; }"), 1);
+        assert_eq!(retains("function g(I i, int n): int { print(i->w); return n; }"), 1);
+        assert_eq!(retains("function h(I i): void { print(i->w); } function g(I i, int n): int { h(i); return n; }"), 1);
+        assert_eq!(retains("function g(I i, int n): int { throw new Exception(\"x\"); }"), 1);
     }
 
     #[test]
@@ -21305,7 +21554,7 @@ mod tests {
         assert!(ir.contains("call void @f(i64 1, i64 5, double -1.50000000000000000e0, i1 true, ptr getelementptr inbounds ({ i64, i32, i32, [2 x i8] }, ptr @.str0"), "{ir}");
         assert!(ir.contains("call void @f(i64 1, i64 2, double -1.50000000000000000e0, i1 true"));
         // Methods and constructors use the defaults of the method that runs.
-        let methods = compile_source("class A { function __construct(int n = 3) {} function m(int x = 7): void {} } A a = new A(); a->m();").unwrap();
+        let methods = compile_source("class A { function __construct(int n = 3) { print(n); } function m(int x = 7): void {} } A a = new A(); a->m();").unwrap();
         assert!(methods.contains("call void @qiq_A___construct(ptr %v0, i64 3)"));
         assert!(register_between(&methods, "call void @qiq_A_m(ptr %v", ", i64 7)"), "{methods}");
         let parent = compile_source("class A { function __construct(int n = 3) {} } class B extends A { function __construct() { parent::__construct(); } }").unwrap();
@@ -21349,7 +21598,7 @@ mod tests {
 
     #[test]
     fn constructor_array_arguments_are_single_pointers() {
-        let ir = compile_source("class Bag { function __construct(int[] values) {} } class Sub extends Bag { function __construct(int[] values) { parent::__construct(values); } } int[] items = [1, 2, 3]; Bag bag = new Bag(items);").unwrap();
+        let ir = compile_source("class Bag { function __construct(int[] values) { print(len(values)); } } class Sub extends Bag { function __construct(int[] values) { parent::__construct(values); } } int[] items = [1, 2, 3]; Bag bag = new Bag(items);").unwrap();
         assert!(ir.contains("define void @qiq_Bag___construct(ptr %this, ptr %arg0)"));
         // The array parameter isn't reassigned, so it's passed on as is.
         assert!(ir.contains("call void @qiq_Bag___construct(ptr %this, ptr %arg0)"), "{ir}");
@@ -21361,7 +21610,7 @@ mod tests {
         let ir = compile_source("function f(int a, int b = 5, int c = 7): void {} f(1, c: 9); f(c: 3, a: 2);").unwrap();
         assert!(ir.contains("call void @f(i64 1, i64 5, i64 9)"), "{ir}");
         assert!(ir.contains("call void @f(i64 2, i64 5, i64 3)"));
-        let constructor = compile_source("class A { function __construct(int n = 1, int m = 2) {} function go(int x = 3, int y = 4): void {} } A a = new A(m: 8); a->go(y: 6);").unwrap();
+        let constructor = compile_source("class A { function __construct(int n = 1, int m = 2) { print(n + m); } function go(int x = 3, int y = 4): void {} } A a = new A(m: 8); a->go(y: 6);").unwrap();
         assert!(constructor.contains("call void @qiq_A___construct(ptr %v0, i64 1, i64 8)"));
         assert!(register_between(&constructor, "call void @qiq_A_go(ptr %v", ", i64 3, i64 6)"), "{constructor}");
         let parent = compile_source("class A { function __construct(int n = 1, int m = 2) {} } class B extends A { function __construct() { parent::__construct(m: 9); } }").unwrap();
@@ -21945,11 +22194,11 @@ mod tests {
         let ir = compile_source("class MyException extends Exception {} try { throw new MyException(\"x\"); } catch (MyException e) { print(1); } finally { print(2); }").unwrap();
         let main = main_ir(&ir);
         assert!(main.contains("store ptr %v0, ptr @qiq_pending_exception, align 8\n  br label %try.dispatch0"), "{main}");
-        assert!(main.contains("switch i64 %v2, label %try.rethrow0 ["), "{main}");
+        assert!(main.contains("switch i64 %v7, label %try.rethrow0 ["), "{main}");
         assert!(main.contains("try.catch0.0:\n  store ptr null, ptr @qiq_pending_exception, align 8"));
         // finally is emitted on the catch path and on the rethrow path.
         assert_eq!(main.matches("i64 2)").count(), 2, "{main}");
-        assert!(main.contains("try.rethrow0:\n  %v5 = load ptr, ptr @qiq_pending_exception"), "{main}");
+        assert!(main.contains("try.rethrow0:\n  %v10 = load ptr, ptr @qiq_pending_exception"), "{main}");
     }
 
     #[test]
@@ -21965,9 +22214,12 @@ mod tests {
 
     #[test]
     fn exception_subclasses_inherit_constructors() {
+        // Exception's constructor only stores its parameters, so it's done in
+        // place (see constructor_stores): `code` is set to 3.
         let ir = compile_source("class MyException extends Exception {} MyException e = new MyException(\"boom\", 3);").unwrap();
-        assert!(ir.contains("call void @qiq_stdlib.exceptions.Exception___construct(ptr %v0, ptr getelementptr"), "{ir}");
-        let user = compile_source("class A { function __construct(int n) {} } class B extends A {} class C extends B { function __construct() { parent::__construct(4); } } B b = new B(5);").unwrap();
+        assert!(!main_ir(&ir).contains("Exception___construct"), "{ir}");
+        assert!(main_ir(&ir).contains("= add i64 3, 0\n"), "{ir}");
+        let user = compile_source("class A { function __construct(int n) { print(n); } } class B extends A {} class C extends B { function __construct() { parent::__construct(4); } } B b = new B(5);").unwrap();
         assert!(user.contains("call void @qiq_A___construct(ptr %v0, i64 5)"));
         assert!(user.contains("call void @qiq_A___construct(ptr %this, i64 4)"));
     }
