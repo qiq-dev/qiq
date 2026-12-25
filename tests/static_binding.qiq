@@ -113,6 +113,6 @@ class Concrete extends Template {}
 println(Concrete::make());
 try {
     Template t = Template::make();
-} catch (RuntimeException e) {
-    println("RuntimeException: " + e->getMessage());
+} catch (LogicException e) {
+    println("LogicException: " + e->getMessage());
 }

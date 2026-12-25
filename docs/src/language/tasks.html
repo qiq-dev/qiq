@@ -129,7 +129,7 @@ println(which, message);
 <p>The program ends when its main code and every task have ended: tasks still running when the main code finishes are waited for. <code>exit()</code> ends the program at once, tasks and all.</p>
 
 <h2>Deadlocks</h2>
-<p>When every task is waiting for something only another task could do, such as receiving from a channel nothing will send on, none can go on. Rather than hang, the program throws a <code>RuntimeException</code> in a waiting task: <code>deadlock: every task is waiting (for a task, a channel, or the end of the program), so none can go on</code>.</p>
+<p>When every task is waiting for something only another task could do, such as receiving from a channel nothing will send on, none can go on. Rather than hang, the program throws a <code>LogicException</code> in a waiting task: <code>deadlock: every task is waiting (for a task, a channel, or the end of the program), so none can go on</code>.</p>
 
 <h2>What waits, and what doesn't</h2>
 <p>A task lets others run whenever it waits for something outside the program:</p>

@@ -7,4 +7,4 @@ a row in models
 base derived derived derived
 a square with side 3
 Concrete
-RuntimeException: cannot instantiate abstract class 'Template'
+LogicException: cannot instantiate abstract class 'Template'

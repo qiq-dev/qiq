@@ -27,7 +27,7 @@
 // Functions whose names start with "__" are internal to the standard
 // library.
 
-import Exception, RuntimeException, InvalidArgumentException, NetworkException, InvalidUtf8Exception, HttpException,
+import Exception, LogicException, InvalidArgumentException, NetworkException, InvalidUtf8Exception, HttpException,
     OutOfRangeException from "exceptions";
 import Channel from "async";
 import Iterator from "iterators";
@@ -687,7 +687,7 @@ final class WebSocket implements Iterator<WebSocketMessage> {
 //
 // A WebSocket keeps its connection open, so the server must run requests
 // as tasks: http_serve's concurrency above 1. Otherwise it throws
-// RuntimeException, as it does for a ResponseWriter not from http_serve.
+// LogicException, as it does for a ResponseWriter not from http_serve.
 // The request's concurrency slot is given back, and the WebSocket counts
 // against http_serve's maxWebSockets instead: past that, the answer is 503
 // Service Unavailable (and null). See WebSocket for `pingInterval`. With
@@ -695,10 +695,10 @@ final class WebSocket implements Iterator<WebSocketMessage> {
 function websocket_accept(Request r, ResponseWriter w, ?(string[]) protocols = null, int maxMessageSize = 1048576,
     int pingInterval = 30, bool compression = false): ?WebSocket {
     if (w->__connection() < 0) {
-        throw new RuntimeException("websocket_accept: this ResponseWriter isn't from http_serve");
+        throw new LogicException("websocket_accept: this ResponseWriter isn't from http_serve");
     }
     if (!w->__concurrent()) {
-        throw new RuntimeException("websocket_accept: a WebSocket keeps its connection open, so http_serve must "
+        throw new LogicException("websocket_accept: a WebSocket keeps its connection open, so http_serve must "
             + "run requests as tasks: give it a concurrency above 1");
     }
     __websocket_check_size("websocket_accept", maxMessageSize, pingInterval);
@@ -751,7 +751,7 @@ function websocket_accept(Request r, ResponseWriter w, ?(string[]) protocols = n
     // Not null: __concurrent() was checked above.
     ? __ServerWebSockets sockets = w->__sockets();
     if (sockets == null) {
-        throw new RuntimeException("websocket_accept: http_serve must run requests as tasks");
+        throw new LogicException("websocket_accept: http_serve must run requests as tasks");
     }
     if (sockets->open >= sockets->limit) {
         w->error(503, "503 Service Unavailable: this server has as many WebSockets open as it can take");

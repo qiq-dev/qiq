@@ -2547,7 +2547,7 @@ Hello, Ada!</pre>
 <pre class="code">const events = new EventSource("/events");
 events.onmessage = (event) =&gt; console.log(event.data);</pre>
 <ul>
-<li>Once the head is sent, the status and headers can't change: <code>status</code>, <code>header</code>, <code>redirect</code>, and <code>error</code> throw <code>RuntimeException</code>, and an exception the handler throws afterwards can't become a <code>500</code>; it's logged, and the connection is closed.</li>
+<li>Once the head is sent, the status and headers can't change: <code>status</code>, <code>header</code>, <code>redirect</code>, and <code>error</code> throw <code>LogicException</code>, and an exception the handler throws afterwards can't become a <code>500</code>; it's logged, and the connection is closed.</li>
 <li>When the client goes away, <code>flush()</code> throws <code>NetworkException</code>, which ends a streaming loop by itself, quietly.</li>
 <li>The server waits for requests in progress when it stops, and a stream that never ends would keep it waiting: check <a href="function.http-stopping.html">http_stopping()</a>, as above, and return when it's true.</li>
 <li>A streaming handler holds its worker, or with <code>concurrency</code> one of its slots, for as long as it runs, so for many long-lived streams give <code>http_serve</code> a <code>concurrency</code> that large. <a href="function.http-gzip.html">http_gzip</a> doesn't compress streamed responses.</li>
@@ -4096,7 +4096,7 @@ http_serve(":8080", router-&gt;handler(), concurrency: 100);</pre>
             "returns": "?WebSocket",
             "description": "Checks that <code>r</code> is a WebSocket handshake, sends <code>101 Switching Protocols</code>, and returns the <a href=\"class.websocket.html\">WebSocket</a>, which owns the connection from then on: the server sends no response of its own, and the WebSocket stays open after the handler returns, until one end closes it. The request gives its <code>concurrency</code> slot back, and the WebSocket counts against <code>http_serve</code>'s <code>maxWebSockets</code> instead.",
             "return_description": "The WebSocket, or <code>null</code> with an error response in <code>w</code>: <code>400 Bad Request</code> for a request that isn't a WebSocket handshake, <code>426 Upgrade Required</code> for a WebSocket version other than 13, or <code>503 Service Unavailable</code> when the worker already has <code>maxWebSockets</code> open.",
-            "errors": ["<code>RuntimeException</code> if <code>http_serve</code> doesn't run requests as tasks (its <code>concurrency</code> is 1), or <code>w</code> isn't from <code>http_serve</code>.", "<code>InvalidArgumentException</code> if <code>maxMessageSize</code> is less than 1, or <code>pingInterval</code> is negative."],
+            "errors": ["<code>LogicException</code> if <code>http_serve</code> doesn't run requests as tasks (its <code>concurrency</code> is 1), or <code>w</code> isn't from <code>http_serve</code>.", "<code>InvalidArgumentException</code> if <code>maxMessageSize</code> is less than 1, or <code>pingInterval</code> is negative."],
             "examples": [
                 {
                     "title": "Choosing a subprotocol",
@@ -4366,28 +4366,32 @@ cat app.log | qiq run count_lines.qiq
 EXCEPTION_CLASSES = """<h1>Exception classes</h1>
 <p>These classes are available in every file without an import, wherever they're defined. The runtime and the standard library throw them, and your own exceptions extend them. See <a href="exceptions.html">Exceptions</a> for <code>throw</code>, <code>try</code>, <code>catch</code>, and <code>finally</code>.</p>
 <h2>Hierarchy</h2>
+<p>There are two kinds, as in PHP. A <code>LogicException</code> is a mistake in the program, which the code should be changed to avoid rather than catch. A <code>RuntimeException</code> is something outside the program that a correct program should expect, such as bad input or a failed connection, so <code>catch (RuntimeException e)</code> handles those without hiding bugs.</p>
 <pre class="tree">Exception
-├── RuntimeException
-│   ├── IOException
-│   │   ├── FileNotFoundException
-│   │   ├── PermissionDeniedException
-│   │   └── NetworkException
-│   ├── DatabaseException
-│   │   └── ConstraintViolationException
-│   │       └── UniqueViolationException
-│   ├── ProcessException
-│   ├── UnhandledMatchException
-│   ├── KeyNotFoundException
+├── LogicException
+│   ├── InvalidArgumentException
 │   ├── OutOfRangeException
-│   └── InvalidUtf8Exception
-├── ArithmeticException
-│   └── DivisionByZeroException
-├── InvalidArgumentException
-├── JsonException
-├── RegexException
-├── CsvException
-├── CryptoException
-└── HttpException</pre>
+│   ├── KeyNotFoundException
+│   ├── UnhandledMatchException
+│   ├── EmptyCollectionException (std/collections)
+│   └── ArithmeticException
+│       └── DivisionByZeroException
+└── RuntimeException
+    ├── IOException
+    │   ├── FileNotFoundException
+    │   ├── PermissionDeniedException
+    │   └── NetworkException
+    ├── DatabaseException
+    │   └── ConstraintViolationException
+    │       └── UniqueViolationException
+    ├── ProcessException
+    ├── InvalidUtf8Exception
+    ├── JsonException
+    ├── CsvException
+    ├── RegexException
+    ├── CryptoException
+    ├── HttpException
+    └── ChannelClosedException, CancelledException, TimeoutException, WorkerException (std/async)</pre>
 <h2>The Exception class</h2>
 <div class="synopsis"><code><span class="kw">class</span> <span class="cls">Exception</span> {<br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">protected</span> <span class="type">string</span> message;<br>
@@ -4408,7 +4412,8 @@ EXCEPTION_CLASSES = """<h1>Exception classes</h1>
 <table>
 <thead><tr><th>Class</th><th>Thrown when</th></tr></thead>
 <tbody>
-<tr><td><code>RuntimeException</code></td><td>An error that can only be detected while the program runs, such as using a null array or string, or <code>new static</code> on an abstract class.</td></tr>
+<tr><td><code>LogicException</code></td><td>A mistake in the program not covered by the classes below, such as reading a <code>late</code> property before it's set, <code>new static</code> on an abstract class, adding a key to a map inside a <code>foreach</code> over it, or a deadlock between <a href="tasks.html">tasks</a>.</td></tr>
+<tr><td><code>RuntimeException</code></td><td>Something outside the program went wrong that the classes below don't cover, such as no source of random numbers. Your own exceptions for failures a correct program should expect can extend it.</td></tr>
 <tr><td><code>IOException</code></td><td>Reading or writing a file failed for a reason other than the two below, such as reading a directory.</td></tr>
 <tr><td><code>FileNotFoundException</code></td><td>A path given to a file function doesn't exist.</td></tr>
 <tr><td><code>PermissionDeniedException</code></td><td>The operating system denied access to a file.</td></tr>
@@ -5387,7 +5392,7 @@ foreach (unique as value) {
     "abstract function iterator(): Iterator<T>",
 ]) + r"""
 <h2>Empty collections</h2>
-<p>Taking a value from an empty collection (<code>ArrayList</code>'s <code>first</code> and <code>last</code>, <code>Deque</code>'s pops and peeks, <code>PriorityQueue</code>'s <code>pop</code> and <code>peek</code>) throws <code>EmptyCollectionException</code>, a <code>RuntimeException</code> from <code>std/collections</code>. An index outside a list or deque throws <code>OutOfRangeException</code>, and a key a <code>HashMap</code> doesn't have throws <code>KeyNotFoundException</code> from <code>get</code>.</p>
+<p>Taking a value from an empty collection (<code>ArrayList</code>'s <code>first</code> and <code>last</code>, <code>Deque</code>'s pops and peeks, <code>PriorityQueue</code>'s <code>pop</code> and <code>peek</code>) throws <code>EmptyCollectionException</code>, a <code>LogicException</code> from <code>std/collections</code>. An index outside a list or deque throws <code>OutOfRangeException</code>, and a key a <code>HashMap</code> doesn't have throws <code>KeyNotFoundException</code> from <code>get</code>.</p>
 """
 
 ARRAYLIST_CLASS = r"""<h1>The ArrayList class</h1>
@@ -5646,7 +5651,7 @@ TASK_CLASS = r"""<h1>The Task and Job classes</h1>
     ("isCancelled()", "Whether <code>cancel()</code> was called before it ended."),
 ]) + r"""
 <p><code>CancelledException</code> and <code>TimeoutException</code> (from <a href="function.with-timeout.html">with_timeout</a>) are <code>RuntimeException</code>s from <code>std/async</code>.</p>
-<p>A task that throws when nothing awaits it is reported as an uncaught exception when the program ends. Waiting for a task that can never end (one waiting for the task waiting for it, for example) throws a <code>RuntimeException</code> saying there's a deadlock.</p>
+<p>A task that throws when nothing awaits it is reported as an uncaught exception when the program ends. Waiting for a task that can never end (one waiting for the task waiting for it, for example) throws a <code>LogicException</code> saying there's a deadlock.</p>
 <h2>Example</h2>
 ```qiq
 import spawn, Task from "std/async";

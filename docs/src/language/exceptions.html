@@ -63,6 +63,7 @@ from try
 
 <h2>Exceptions raised by the runtime</h2>
 <p>Errors detected while the program runs are exceptions too, so they can be caught: integer division by zero, missing map keys, out-of-range array indexes, invalid UTF-8, invalid arguments to standard library functions, and failed file operations. Only running out of memory stops the program immediately.</p>
+<p>They come in two kinds, as in PHP. A <code>LogicException</code> is a mistake in the program, which the code should be changed to avoid rather than catch: a division by zero, a missing map key, an index out of range, an invalid argument, a <code>match</code> with no arm for its value. A <code>RuntimeException</code> is something outside the program that a correct program should expect: a missing file, a failed connection or query, text that isn't valid JSON, CSV, or UTF-8. So <code>catch (RuntimeException e)</code> handles what can go wrong in a correct program without hiding its bugs. The full list is in <a href="exception-classes.html">Exception classes</a>.</p>
 
 ```qiq
 int zero = 0;
@@ -74,13 +75,13 @@ try {
 map[string, int] ages = {"ada" => 36};
 try {
     println(ages["bob"]);
-} catch (RuntimeException e) {
-    println("caught a RuntimeException");
+} catch (LogicException e) {
+    println("caught a LogicException");
 }
 ```
 ```output
 caught: division by zero
-caught a RuntimeException
+caught a LogicException
 ```
 
 <h2>Uncaught exceptions</h2>

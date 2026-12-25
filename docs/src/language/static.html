@@ -127,6 +127,6 @@ hi a row in users
 <li>In a static method, the called class is the one named in the call (<code>User::create()</code>); in an instance method, it's the object's own class. <code>self::</code> and <code>parent::</code> pass the called class along, as in PHP.</li>
 <li><code>User::create()</code> above is typed as returning a <code>User</code>, so <code>user-&gt;greet()</code> compiles.</li>
 <li><code>static::</code> can call static methods only.</li>
-<li><code>new static(...)</code> requires every subclass to be constructible with the same arguments, which is checked at compile time. If the called class is abstract, it throws <code>RuntimeException</code>.</li>
+<li><code>new static(...)</code> requires every subclass to be constructible with the same arguments, which is checked at compile time. If the called class is abstract, it throws <code>LogicException</code>.</li>
 <li>A method declared <code>: static</code> can only be overridden by another <code>: static</code> method.</li>
 </ul>

@@ -15,7 +15,7 @@ errors
   InvalidArgumentException: chr needs a code point from 1 to 1114111, other than the surrogates 55296 to 57343, found 0
   InvalidArgumentException: chr needs a code point from 1 to 1114111, other than the surrogates 55296 to 57343, found 55296
   InvalidArgumentException: chr needs a code point from 1 to 1114111, other than the surrogates 55296 to 57343, found 1114112
-  RuntimeException: a key was added to a map during foreach over it
+  LogicException: a key was added to a map during foreach over it
 3
 o
   OutOfRangeException: index 0 is out of range for a string of length 0

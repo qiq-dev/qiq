@@ -75,7 +75,7 @@ pears are listed
 </ul>
 
 <h2>Changing a map during foreach</h2>
-<p>Inside a <code>foreach</code> over a map, you can change values and remove entries, including ones the loop hasn't reached yet (they're skipped). Adding a new key to the same map throws <code>RuntimeException</code>, as in Python; collect the new entries in another map and add them after the loop.</p>
+<p>Inside a <code>foreach</code> over a map, you can change values and remove entries, including ones the loop hasn't reached yet (they're skipped). Adding a new key to the same map throws <code>LogicException</code>, as in Python; collect the new entries in another map and add them after the loop.</p>
 
 ```qiq
 map[string, int] scores = {"ada" => 90, "lin" => 40, "bob" => 75};

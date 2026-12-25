@@ -71,6 +71,6 @@ try {
 int[][] holes = new int[][2];
 try {
     println(holes[1][0]);
-} catch (RuntimeException e) {
-    println("RuntimeException: " + e->getMessage());
+} catch (LogicException e) {
+    println("LogicException: " + e->getMessage());
 }

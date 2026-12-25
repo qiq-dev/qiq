@@ -43,7 +43,7 @@ router->handle("GET /late-header", function(Request r, ResponseWriter w): void {
     w->flush();
     try {
         w->header("X-Late", "1");
-    } catch (RuntimeException e) {
+    } catch (LogicException e) {
         w->write(" | " + e->getMessage());
     }
 });

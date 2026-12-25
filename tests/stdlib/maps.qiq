@@ -23,7 +23,7 @@ try {
     foreach (stock as fruit => count) {
         stock[fruit + "!"] = count;      // adding keys while iterating throws
     }
-} catch (RuntimeException e) {
+} catch (LogicException e) {
     println(e->getMessage());
 }
 

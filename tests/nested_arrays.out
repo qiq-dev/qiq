@@ -12,4 +12,4 @@ lin is 29
 10
 bc
 OutOfRangeException: index 7 is out of range for an array of length 3
-RuntimeException: index 0 is out of range for an array of length 0
+LogicException: index 0 is out of range for an array of length 0

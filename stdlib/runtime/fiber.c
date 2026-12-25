@@ -674,15 +674,15 @@ static void qiq_raise_cancelled(void) {
     qiq_release(message);
 }
 
-// Raises the deadlock RuntimeException (it becomes qiq_pending_exception).
+// Raises the deadlock LogicException (it becomes qiq_pending_exception).
 static void qiq_raise_deadlock(void) {
     char *text = qiq_string_from(QIQ_DEADLOCK, strlen(QIQ_DEADLOCK));
-    qiq_raise(0, text);
+    qiq_raise(QIQ_LOGIC_EXCEPTION, text);
     qiq_release(text);
 }
 
 // Waits (the current fiber being parked, or asleep) until it's woken, running
-// the other fibers meanwhile. A deadlock raises RuntimeException in the
+// the other fibers meanwhile. A deadlock raises LogicException in the
 // waiting fiber, which then goes on to see it.
 static void qiq_wait(void) {
     QiqFiber *next = qiq_next_fiber();

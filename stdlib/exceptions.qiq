@@ -3,27 +3,32 @@
 // try/catch; your own exceptions extend Exception or one of its subclasses.
 //
 // Exception
-// ├── RuntimeException
-// │   ├── IOException
-// │   │   ├── FileNotFoundException
-// │   │   ├── PermissionDeniedException
-// │   │   └── NetworkException
-// │   ├── DatabaseException
-// │   │   └── ConstraintViolationException
-// │   │       └── UniqueViolationException
-// │   ├── ProcessException
-// │   ├── UnhandledMatchException
-// │   ├── KeyNotFoundException
+// ├── LogicException: a mistake in the program, to fix rather than catch
+// │   ├── InvalidArgumentException
 // │   ├── OutOfRangeException
-// │   └── InvalidUtf8Exception
-// ├── ArithmeticException
-// │   └── DivisionByZeroException
-// ├── InvalidArgumentException
-// ├── JsonException
-// ├── RegexException
-// ├── CsvException
-// ├── CryptoException
-// └── HttpException
+// │   ├── KeyNotFoundException
+// │   ├── UnhandledMatchException
+// │   ├── EmptyCollectionException (std/collections)
+// │   └── ArithmeticException
+// │       └── DivisionByZeroException
+// └── RuntimeException: something outside the program went wrong, which a
+//     correct program should expect: bad input, a failed connection or query
+//     ├── IOException
+//     │   ├── FileNotFoundException
+//     │   ├── PermissionDeniedException
+//     │   └── NetworkException
+//     ├── DatabaseException
+//     │   └── ConstraintViolationException
+//     │       └── UniqueViolationException
+//     ├── ProcessException
+//     ├── InvalidUtf8Exception
+//     ├── JsonException
+//     ├── CsvException
+//     ├── RegexException
+//     ├── CryptoException
+//     ├── HttpException
+//     └── ChannelClosedException, CancelledException, TimeoutException,
+//         WorkerException (std/async)
 //
 // The runtime raises some of these itself (see QiqExceptionKind in
 // stdlib/runtime/qiq_runtime.h).
@@ -95,11 +100,19 @@ class Exception {
     }
 }
 
-// Errors that can only be detected while the program runs.
+// Something outside the program went wrong, which a correct program should
+// expect and may catch: bad input, a missing file, a failed connection or
+// query.
 class RuntimeException extends Exception {}
 
+// A mistake in the program, which the code should be fixed to avoid rather
+// than catch: a bad argument, an index or key that isn't there, a division
+// by zero. catch (RuntimeException e) doesn't catch these, so it can't hide
+// them.
+class LogicException extends Exception {}
+
 // A match expression without a default had no arm for its value.
-class UnhandledMatchException extends RuntimeException {}
+class UnhandledMatchException extends LogicException {}
 
 // Reading or writing files failed.
 class IOException extends RuntimeException {}
@@ -153,40 +166,40 @@ extern function __database_error_state(): string;
 // throw; check ProcessResult's exitCode.
 class ProcessException extends RuntimeException {}
 
-class KeyNotFoundException extends RuntimeException {}
+class KeyNotFoundException extends LogicException {}
 
 // An array index is below 0 or not less than the array's length.
-class OutOfRangeException extends RuntimeException {}
+class OutOfRangeException extends LogicException {}
 
 // A string is not valid UTF-8.
 class InvalidUtf8Exception extends RuntimeException {}
 
 // An arithmetic operation has no result, such as a negative int exponent.
-class ArithmeticException extends Exception {}
+class ArithmeticException extends LogicException {}
 
 // `/` or `%` on ints with a zero right-hand side.
 class DivisionByZeroException extends ArithmeticException {}
 
 // A function was given an argument it cannot accept.
-class InvalidArgumentException extends Exception {}
+class InvalidArgumentException extends LogicException {}
 
 // json_decode was given text that isn't JSON or doesn't match the type it
 // decodes into, or json_encode was given a value JSON can't represent.
-class JsonException extends Exception {}
+class JsonException extends RuntimeException {}
 
 // An HTTP request got an error status (from Response::raiseForStatus, with
 // the status as its code) or was redirected too many times.
-class HttpException extends Exception {}
+class HttpException extends RuntimeException {}
 
 // A regular expression (std/regex) is malformed, or needs too much
 // backtracking on the text it's matched against.
-class RegexException extends Exception {}
+class RegexException extends RuntimeException {}
 
 // CSV (std/csv) is malformed, such as a quoted field that's never closed,
 // or doesn't fit what it's read into: a missing column, or a value that
 // isn't a number where one is needed. The message names the line.
-class CsvException extends Exception {}
+class CsvException extends RuntimeException {}
 
 // decrypt (std/crypto) was given the wrong key, or data that was changed
 // after encrypt made it, or that encrypt didn't make.
-class CryptoException extends Exception {}
+class CryptoException extends RuntimeException {}

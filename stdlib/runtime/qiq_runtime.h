@@ -32,6 +32,9 @@ typedef enum {
     QIQ_CANCELLED_EXCEPTION = 18,
     // std/crypto's: decrypt was given the wrong key or changed data.
     QIQ_CRYPTO_EXCEPTION = 19,
+    // A mistake in the program (see exceptions.qiq), such as a late property
+    // read before it was set.
+    QIQ_LOGIC_EXCEPTION = 20,
 } QiqExceptionKind;
 
 // Raises a qiq exception of `kind` and abandons the current runtime call: the

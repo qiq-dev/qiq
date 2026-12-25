@@ -513,7 +513,7 @@ QIQ_GUARDED(bool, qiq_map_entry_live_checked, false, (void *handle, int64_t posi
             (handle, position, version)) {
     QiqMap *map = (QiqMap *)handle;
     if (map->additions != version) {
-        qiq_throw(QIQ_RUNTIME_EXCEPTION, "a key was added to a map during foreach over it");
+        qiq_throw(QIQ_LOGIC_EXCEPTION, "a key was added to a map during foreach over it");
     }
     return map->entries[position].live;
 }

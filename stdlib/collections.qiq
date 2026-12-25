@@ -16,13 +16,13 @@
 // it was. Values are compared as in_array compares them: numbers, strings,
 // arrays, maps, and tuples by value, objects and functions by identity.
 
-import RuntimeException, OutOfRangeException, KeyNotFoundException from "exceptions";
+import LogicException, OutOfRangeException, KeyNotFoundException from "exceptions";
 import Iterator, Iterable from "iterators";
 import array_map, array_filter, map_map, map_filter from "arrays";
 
 // Thrown by taking a value from an empty collection: ArrayList's first and
 // last, Deque's pops and peeks, and PriorityQueue's pop and peek.
-class EmptyCollectionException extends RuntimeException {}
+class EmptyCollectionException extends LogicException {}
 
 // What every collection has: its size, whether it holds a value, its values
 // as an array (a copy, in the collection's order), and ways to look at them

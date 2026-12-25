@@ -16,7 +16,7 @@
 // SIGTERM stop the server once the requests in progress finish. Functions
 // whose names start with "__" are internal to the standard library.
 
-import Exception, RuntimeException, InvalidArgumentException, NetworkException, InvalidUtf8Exception from "exceptions";
+import Exception, LogicException, InvalidArgumentException, NetworkException, InvalidUtf8Exception from "exceptions";
 import File, is_dir, is_file, file_get_bytes, scandir from "file";
 import gmdate, date, time, microtime, usleep from "date";
 import exit from "program";
@@ -251,7 +251,7 @@ final class ResponseWriter {
             return;
         }
         if (this->takenOver) {
-            throw new RuntimeException("flush: the connection belongs to a WebSocket");
+            throw new LogicException("flush: the connection belongs to a WebSocket");
         }
         // The head, the first time, then a chunk of what's been written.
         string prefix = "";
@@ -300,7 +300,7 @@ final class ResponseWriter {
 
     function __notStreamed(string method): void {
         if (this->streaming) {
-            throw new RuntimeException("ResponseWriter::" + method + ": the status and headers were sent by flush()");
+            throw new LogicException("ResponseWriter::" + method + ": the status and headers were sent by flush()");
         }
     }
 

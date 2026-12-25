@@ -114,7 +114,7 @@ base at 3
 ```
 
 <p>These rules let qiq use a value whose type can't be null without checking it first.</p>
-<p>A property that gets its value later, after the object is made, can be declared <code>late</code>. It starts without a value, and reading it before it's set throws <code>RuntimeException</code>:</p>
+<p>A property that gets its value later, after the object is made, can be declared <code>late</code>. It starts without a value, and reading it before it's set throws <code>LogicException</code>:</p>
 
 ```qiq
 class Connection {
@@ -129,7 +129,7 @@ class Connection {
 Connection c = new Connection();
 try {
     println(c->host);
-} catch (RuntimeException e) {
+} catch (LogicException e) {
     println(e->getMessage());
 }
 c->open("example.com");

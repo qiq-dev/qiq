@@ -5304,7 +5304,7 @@ fn check_regex_literals(function: &str, arguments: &[(usize, &Expr)]) -> Result<
 
 /// Exception classes the runtime raises, indexed by QiqExceptionKind in
 /// stdlib/runtime/qiq_runtime.h; keep the two lists in the same order.
-const RUNTIME_EXCEPTION_CLASSES: [&str; 20] = [
+const RUNTIME_EXCEPTION_CLASSES: [&str; 21] = [
     "RuntimeException",
     "ArithmeticException",
     "DivisionByZeroException",
@@ -5326,7 +5326,12 @@ const RUNTIME_EXCEPTION_CLASSES: [&str; 20] = [
     // In std/async.
     "CancelledException",
     "CryptoException",
+    "LogicException",
 ];
+
+/// QiqExceptionKind's QIQ_LOGIC_EXCEPTION: a mistake in the program, such as
+/// a late property read before it was set.
+const LOGIC_EXCEPTION_KIND: u32 = 20;
 
 /// Where `break` and `continue` go. Loops have both; a switch only has a
 /// break target, so `continue` inside a switch goes to the enclosing loop.
@@ -7242,7 +7247,7 @@ impl Emitter {
                     if exhaustive {
                         let enum_name = self.classes[enum_subject.expect("an enum switch") as usize].name.clone();
                         let text = self.string_literal(format!("switch on a null {enum_name}").as_bytes());
-                        body.push_str(&format!("{unmatched}:\n  call void @qiq_raise(i32 0, ptr {text}) {COLD}\n"));
+                        body.push_str(&format!("{unmatched}:\n  call void @qiq_raise(i32 {LOGIC_EXCEPTION_KIND}, ptr {text}) {COLD}\n"));
                         self.emit_exception_check(&mut body);
                         body.push_str("  unreachable\n");
                     }
@@ -7895,7 +7900,7 @@ impl Emitter {
         let is_null = self.new_register();
         let text = self.string_literal(message.as_bytes());
         body.push_str(&format!(
-            "  {is_null} = icmp eq ptr {}, null\n  br i1 {is_null}, label %null{id}, label %notnull{id}, !prof !{{!\"branch_weights\", i32 1, i32 1048575}}\nnull{id}:\n  call void @qiq_raise(i32 0, ptr {text}) {COLD}\n",
+            "  {is_null} = icmp eq ptr {}, null\n  br i1 {is_null}, label %null{id}, label %notnull{id}, !prof !{{!\"branch_weights\", i32 1, i32 1048575}}\nnull{id}:\n  call void @qiq_raise(i32 {LOGIC_EXCEPTION_KIND}, ptr {text}) {COLD}\n",
             object.operand
         ));
         self.emit_exception_check(body);
@@ -12987,7 +12992,7 @@ impl Emitter {
             if exhaustive {
                 let enum_name = self.classes[enum_subject.expect("an enum match") as usize].name.clone();
                 let text = self.string_literal(format!("match on a null {enum_name}").as_bytes());
-                body.push_str(&format!("  call void @qiq_raise(i32 0, ptr {text}) {COLD}\n"));
+                body.push_str(&format!("  call void @qiq_raise(i32 {LOGIC_EXCEPTION_KIND}, ptr {text}) {COLD}\n"));
                 self.emit_exception_check(body);
                 body.push_str("  unreachable\n");
             } else {
@@ -15442,7 +15447,7 @@ impl Emitter {
                 &mut body,
             )?;
             body.push_str(&format!(
-                "  call void @qiq_raise(i32 0, ptr {}) {COLD}\n  ret ptr null\n",
+                "  call void @qiq_raise(i32 {LOGIC_EXCEPTION_KIND}, ptr {}) {COLD}\n  ret ptr null\n",
                 message.operand
             ));
         } else {
@@ -17296,7 +17301,7 @@ impl Emitter {
                     let is_null = self.new_register();
                     let text = self.string_literal(format!("internal error: {name} returned null, though its type says it can't").as_bytes());
                     body.push_str(&format!(
-                        "  {is_null} = icmp eq ptr {operand}, null\n  br i1 {is_null}, label %extern.null{id}, label %extern.value{id}, {UNLIKELY_TRUE}\nextern.null{id}:\n  call void @qiq_raise(i32 0, ptr {text}) {COLD}\n"
+                        "  {is_null} = icmp eq ptr {operand}, null\n  br i1 {is_null}, label %extern.null{id}, label %extern.value{id}, {UNLIKELY_TRUE}\nextern.null{id}:\n  call void @qiq_raise(i32 {LOGIC_EXCEPTION_KIND}, ptr {text}) {COLD}\n"
                     ));
                     self.emit_exception_check(body);
                     body.push_str(&format!("  unreachable\nextern.value{id}:\n"));
