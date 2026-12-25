@@ -332,6 +332,27 @@ struct LineState {
 /// token before `previous` (for unary operators), `brace_is_block` whether a
 /// `{` or `}` here is a block's (not a map literal's), and `angles` what
 /// `previous` and `current` are as angle brackets.
+/// Whether `mark` is a `?` that makes the type after it allow null (`?int`,
+/// `?User`, `?map[...]`, `?(int[])`), rather than a ternary's: written
+/// against the type, which is a built-in one or a name with a capital (or,
+/// for `?(`, where a type goes, after `(`, `,`, `:`, `<`, a modifier, or at
+/// a statement's start).
+fn marks_null(before: Option<&Token>, mark: &Token, next: &Token) -> bool {
+    if !mark.is("?") || !next.space_before.is_empty() {
+        return false;
+    }
+    match next.kind {
+        Kind::Word => {
+            matches!(next.text.as_str(), "int" | "double" | "bool" | "byte" | "string" | "char" | "map" | "function")
+                || next.text.starts_with(|c: char| c.is_ascii_uppercase())
+        }
+        Kind::Punct if next.is("(") => before.is_none_or(|before| {
+            matches!(before.text.as_str(), "(" | "," | ":" | "<" | ";" | "{" | "}" | "public" | "private" | "protected" | "static" | "readonly" | "final")
+        }),
+        _ => false,
+    }
+}
+
 fn space(
     previous: &Token,
     before_previous: Option<&Token>,
@@ -404,8 +425,8 @@ fn space(
     if cp && c == "..." {
         return one;
     }
-    // ?int: a nullable type, written against its type.
-    if pp && p == "?" && current.kind == Kind::Word && current.space_before.is_empty() && matches!(c, "int" | "double" | "bool" | "byte") {
+    // ?int, ?User, ?(int[]): a type that allows null, written against its type.
+    if pp && p == "?" && marks_null(before_previous, previous, current) {
         return none;
     }
     // Two of these together would read as another operator: - -1 isn't --1.
@@ -766,9 +787,8 @@ fn render(line: &[Token], stack: &mut Vec<Opener>, last_code: &mut Option<Token>
             text.push_str(&space(&line[index - 1], before_previous, token, block, (angles[index - 1], angles[index]), &mut state));
         }
         // A ternary's `?`, not a nullable type's (?int), so its `:` is spaced.
-        let nullable = line.get(index + 1).is_some_and(|next| {
-            next.kind == Kind::Word && next.space_before.is_empty() && matches!(next.text.as_str(), "int" | "double" | "bool" | "byte")
-        });
+        let before = if index >= 1 { Some(&line[index - 1]) } else { before_line.as_ref() };
+        let nullable = line.get(index + 1).is_some_and(|next| marks_null(before, token, next));
         if token.is("?") && !nullable {
             state.ternaries += 1;
         }
@@ -894,6 +914,9 @@ mod tests {
         check("map[string,int] m = {\"a\"=>1};\n", "map[string, int] m = {\"a\" => 1};\n");
         check("x = a?b:c;\n", "x = a ? b : c;\n");
         check("function f(?int a,string ...rest):?int { return a; }\n", "function f(?int a, string ...rest): ?int { return a; }\n");
+        check("function f(?User a,?string b,?map[string, int] m):?User { return a; }\n", "function f(?User a, ?string b, ?map[string, int] m): ?User { return a; }\n");
+        check("?(int[])  a = null;\nfunction g(?(int, string) t):?(int[]) { return null; }\n", "?(int[]) a = null;\nfunction g(?(int, string) t): ?(int[]) { return null; }\n");
+        check("int y = ok ?(1) : 2;\nBox<?User> b = null;\n", "int y = ok ? (1) : 2;\nBox<?User> b = null;\n");
         check("f(times:2);\n", "f(times: 2);\n");
         check("if(x){y();}else{z();}\n", "if (x) { y(); } else { z(); }\n");
         check("foreach(xs as k=>v){}\n", "foreach (xs as k => v) {}\n");

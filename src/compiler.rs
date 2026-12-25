@@ -862,6 +862,12 @@ enum ValueType {
     /// is a pointer to a small immutable box (an object of the scalar's box
     /// class, see box_class) holding the scalar, or null.
     Nullable(Scalar),
+    /// `?User`, `?string`, `?(int[])`, `?map[string, int]`, `?function(int):
+    /// int`, `?(int, string)`, `?T`: a reference type, or null. The id
+    /// indexes the array type table, which is a table of types, holding the
+    /// type it adds null to (see or_null_type_of). A value is the same
+    /// pointer as the type's, or null.
+    OrNull(u32),
     /// A type parameter of a generic class or function (an index into
     /// Generics::params). Only in generic code, which is never emitted as
     /// written: each use is a copy with the parameters replaced (see
@@ -1071,6 +1077,7 @@ impl ValueType {
             | Self::Class(_)
             | Self::Function(_)
             | Self::Nullable(_)
+            | Self::OrNull(_)
             | Self::TypeParam(_)
             | Self::Applied(_)
             | Self::Null => "ptr",
@@ -1125,6 +1132,38 @@ fn array_type_of(array_types: &mut Vec<ValueType>, element: ValueType) -> ValueT
     ValueType::Array(id as u32)
 }
 
+thread_local! {
+    /// Turns on non-null types: a string, char, array, map, object, tuple, or
+    /// function type can't be null, and only its `?` form can. Off by
+    /// default, and for the standard library, while they move to `?` types;
+    /// QIQ_NON_NULL=1 turns it on too.
+    static NON_NULL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `inner` or null: `?inner`. A type that can already be null stays as
+/// it is, a scalar becomes its nullable form (`?int`), and anything else is
+/// registered in the table of types (the array type table) for OrNull.
+fn or_null_type_of(array_types: &mut Vec<ValueType>, inner: ValueType) -> ValueType {
+    if let Some(scalar) = Scalar::of(inner) {
+        return ValueType::Nullable(scalar);
+    }
+    match inner {
+        ValueType::OrNull(_) | ValueType::Nullable(_) | ValueType::Null | ValueType::Void => inner,
+        _ => match array_type_of(array_types, inner) {
+            ValueType::Array(id) => ValueType::OrNull(id),
+            _ => unreachable!("array_type_of makes an array type"),
+        },
+    }
+}
+
+/// The type an OrNull type adds null to; any other type as it is.
+fn without_null(array_types: &[ValueType], value_type: ValueType) -> ValueType {
+    match value_type {
+        ValueType::OrNull(id) => array_types[id as usize],
+        other => other,
+    }
+}
+
 /// The element type of an array type, or None for other types.
 fn element_type_of(array_types: &[ValueType], value_type: ValueType) -> Option<ValueType> {
     match value_type {
@@ -1176,6 +1215,12 @@ fn type_name(
         ValueType::Null => "null".to_string(),
         ValueType::Void => "void".to_string(),
         ValueType::Nullable(scalar) => format!("?{}", name(scalar.value_type())),
+        // `?(int[])`, since `?int[]` is an array of `?int`.
+        ValueType::OrNull(id) => match array_types.get(id as usize) {
+            Some(inner @ ValueType::Array(_)) => format!("?({})", name(*inner)),
+            Some(inner) => format!("?{}", name(*inner)),
+            None => "?object".to_string(),
+        },
         ValueType::TypeParam(id) => generics.params.get(id as usize).map_or_else(|| "T".to_string(), |param| param.name.clone()),
         ValueType::Applied(id) => match generics.applications.get(id as usize) {
             Some(application) if generics.is_tuple_template(application.generic) => {
@@ -4805,25 +4850,26 @@ impl Parser {
     }
 
     fn parse_value_type(&mut self) -> Result<ValueType, String> {
+        self.parse_type_base(true)
+    }
+
+    /// A type, with any `[]` after it when `suffixes` (without, for the type
+    /// after `?`: `?int[]` is an array of `?int`).
+    fn parse_type_base(&mut self, suffixes: bool) -> Result<ValueType, String> {
         if matches!(self.current().kind, TokenKind::Question) {
-            // `?int`: the scalar, or null.
+            // `?int`, `?User`, `?(int[])`, `?map[string, int]`, `?T`: the type,
+            // or null. `?int[]` is an array of `?int`, like `?User[]`.
             let at = self.error("");
             self.advance();
-            let inner = self.parse_scalar_type()?;
-            if let ValueType::TypeParam(_) = inner {
-                return Err(format!("{at}?{} isn't supported: a type parameter may already be a type that can be null", self.type_name(inner)));
+            if matches!(self.current().kind, TokenKind::Question) {
+                return Err(format!("{at}write one ?: a ? type already allows null"));
             }
-            let Some(scalar) = Scalar::of(inner) else {
-                let name = match inner {
-                    ValueType::Class(class_id) => self.classes.get(class_id as usize).map_or_else(|| "an object".to_string(), |class| class.name.clone()),
-                    ValueType::String => "string".to_string(),
-                    _ => "char".to_string(),
-                };
-                return Err(format!(
-                    "{at}a {name} can already be null, so write {name}, not ?{name}; only int, double, bool, and byte need ? to allow null"
-                ));
-            };
-            return Ok(self.parse_array_suffixes(ValueType::Nullable(scalar)));
+            let inner = self.parse_type_base(false)?;
+            if inner == ValueType::Void {
+                return Err(format!("{at}void can't be ?: a function that may return nothing returns void"));
+            }
+            let value_type = or_null_type_of(&mut self.array_types, inner);
+            return Ok(self.parse_array_suffixes(value_type));
         }
         if matches!(self.current().kind, TokenKind::LeftParen) {
             // Grouping, for arrays of functions: (function(int): int)[]; or,
@@ -4833,7 +4879,7 @@ impl Parser {
             let inner = self.parse_value_type()?;
             if !matches!(self.current().kind, TokenKind::Comma) {
                 self.expect(TokenKind::RightParen, "expected ')' after the type")?;
-                return Ok(self.parse_array_suffixes(inner));
+                return Ok(if suffixes { self.parse_array_suffixes(inner) } else { inner });
             }
             let mut elements = vec![inner];
             while matches!(self.current().kind, TokenKind::Comma) {
@@ -4845,7 +4891,7 @@ impl Parser {
             }
             self.expect(TokenKind::RightParen, "expected ')' after the tuple's types")?;
             let tuple = self.tuple_type(elements).map_err(|error| format!("{at}{error}"))?;
-            return Ok(self.parse_array_suffixes(tuple));
+            return Ok(if suffixes { self.parse_array_suffixes(tuple) } else { tuple });
         }
         if self.at_function_type() {
             // function(int, string): bool
@@ -4904,10 +4950,10 @@ impl Parser {
                 self.map_types.push(descriptor);
                 id
             };
-            return Ok(self.parse_array_suffixes(ValueType::Map(id)));
+            return Ok(if suffixes { self.parse_array_suffixes(ValueType::Map(id)) } else { ValueType::Map(id) });
         }
         let value_type = self.parse_scalar_type()?;
-        Ok(self.parse_array_suffixes(value_type))
+        Ok(if suffixes { self.parse_array_suffixes(value_type) } else { value_type })
     }
 
     /// Whether the tokens start a function type or anonymous function:
@@ -5340,6 +5386,9 @@ struct Emitter {
     /// Enclosing `finally` blocks, innermost last.
     finally_stack: Vec<FinallyContext>,
     module_is_stdlib: Vec<bool>,
+    /// Whether types other than `?` ones can't be null (see NON_NULL): only
+    /// for code outside the standard library until it uses `?` itself.
+    non_null: bool,
     /// Abstract methods called through dynamic dispatch, as (declaring type, method name).
     /// Each one gets a dispatch table indexed by class id.
     dispatch_tables: Vec<(u32, String)>,
@@ -5565,6 +5614,7 @@ impl Emitter {
             handlers: Vec::new(),
             finally_stack: Vec::new(),
             module_is_stdlib: modules.iter().map(|module| module.is_stdlib).collect(),
+            non_null: NON_NULL.with(|flag| flag.get()) || std::env::var_os("QIQ_NON_NULL").is_some_and(|value| value != "0"),
             dispatch_tables: Vec::new(),
             instanceof_tables: Vec::new(),
             adapter_tables: Vec::new(),
@@ -6037,6 +6087,9 @@ impl Emitter {
             if variables.contains_key(&parameter.name) {
                 return Err(format!("parameter '{}' is declared more than once", parameter.name));
             }
+            if matches!(parameter.default, Some(Expr::Null)) && !self.takes_null(parameter.value_type) {
+                return Err(format!("the default for '{}': {}", parameter.name, self.null_not_allowed(parameter.value_type)));
+            }
             let operand = format!("%arg{index}");
             let argument = Value {
                 value_type: parameter.value_type,
@@ -6391,7 +6444,7 @@ impl Emitter {
                     let object = self.emit_expression(object_expression, &variables, &mut body)?;
                     let class_id = match object.value_type {
                         ValueType::Class(class_id) => class_id,
-                        _ => return Err("property assignment requires a class instance".to_string()),
+                        _ => return Err(self.needs_kind(&object, "property assignment requires a class instance", "used to set a property with ->")),
                     };
                     self.emit_null_check(&object, object_expression, &format!("cannot assign property '{property_name}' of null"), &mut body);
                     let (property_index, property_type, visibility, owner_class) =
@@ -7257,6 +7310,8 @@ impl Emitter {
                             ));
                             map_version = Some(version);
                             (Some(descriptor.key_type), descriptor.value_type, length, 2)
+                        } else if matches!(collection.value_type, ValueType::OrNull(_)) {
+                            return Err(self.may_be_null(collection.value_type, "looped over with foreach"));
                         } else {
                             return Err(format!(
                                 "foreach requires an array, map, string, or an object that implements Iterable<T> or Iterator<T>, found {}",
@@ -7439,6 +7494,12 @@ impl Emitter {
         if null_test {
             self.null_for_unbounded(left.value_type, "be compared with null")?;
             self.null_for_unbounded(right.value_type, "be compared with null")?;
+            let tested = if left.value_type == ValueType::Null { right.value_type } else { left.value_type };
+            if self.non_null_rules() && self.cannot_be_null(tested) {
+                let name = self.type_name(tested);
+                let article = if name.starts_with(['a', 'e', 'i', 'o', 'u', 'A', 'E', 'I', 'O']) { "an" } else { "a" };
+                return Err(format!("{article} {name} can't be null, so comparing it with null is always {}; if it may be null, declare it ?{name}", if matches!(operator, CompareOp::Equal) { "false" } else { "true" }));
+            }
             let predicate = match operator {
                 CompareOp::Equal => "eq",
                 CompareOp::NotEqual => "ne",
@@ -7458,6 +7519,17 @@ impl Emitter {
         if let Some(scalar) = left.value_type.non_null().or(right.value_type.non_null()) {
             return self.emit_nullable_comparison(left, operator, right, scalar, body);
         }
+        // A `?User`, `?string`, ... is the same pointer as its type's, which
+        // the comparisons below handle when null too (the same object, or
+        // equal contents); ordering needs a value that isn't null.
+        let ordering = !matches!(operator, CompareOp::Equal | CompareOp::NotEqual);
+        for value in [&left, &right] {
+            if ordering && matches!(value.value_type, ValueType::OrNull(_)) {
+                self.require_non_null(value.clone(), "ordered with <, >, <=, or >=")?;
+            }
+        }
+        let left = Value { value_type: self.without_null(left.value_type), ..left };
+        let right = Value { value_type: self.without_null(right.value_type), ..right };
         // Tuples: equal values in order, when their types are the same.
         if self.tuple_elements(left.value_type).is_some() || self.tuple_elements(right.value_type).is_some() {
             if left.value_type != right.value_type {
@@ -7561,6 +7633,7 @@ impl Emitter {
             }
             ValueType::Class(_) => unreachable!("objects are compared above"),
             ValueType::Nullable(_) => unreachable!("nullable scalars are compared above"),
+            ValueType::OrNull(_) => unreachable!("? is taken off above"),
             ValueType::TypeParam(_) | ValueType::Applied(_) => unreachable!("generic code is emitted with its types filled in"),
             ValueType::Null => match operator {
                 CompareOp::Equal => "eq",
@@ -7632,6 +7705,12 @@ impl Emitter {
     ) -> Result<Value, String> {
         let Expr::Nullsafe(object_expression, placeholder, rest) = expression else { unreachable!() };
         let object = self.emit_expression(object_expression, variables, body)?;
+        if self.non_null_rules() && self.cannot_be_null(object.value_type) && matches!(object.value_type, ValueType::Class(_)) {
+            let name = self.type_name(object.value_type);
+            let article = if name.starts_with(['a', 'e', 'i', 'o', 'u', 'A', 'E', 'I', 'O']) { "an" } else { "a" };
+            return Err(format!("{article} {name} can't be null, so use -> rather than ?->; if it may be null, declare it ?{name}"));
+        }
+        let object = Value { value_type: self.without_null(object.value_type), ..object };
         if !matches!(object.value_type, ValueType::Class(_)) {
             return Err(format!("'?->' needs an object, found {}", self.type_name(object.value_type)));
         }
@@ -7675,6 +7754,8 @@ impl Emitter {
         }
         let encoded = self.encode_payload(&value, body)?;
         self.close_scope(body);
+        // Null when the object is: a `?` type (see the default below).
+        let mut result_type = if is_reference(value_type) { self.or_null(value_type) } else { value_type };
         if default.is_some() && is_reference(value_type) {
             // `?? default` also covers a null result.
             let missing = self.new_register();
@@ -7690,13 +7771,23 @@ impl Emitter {
             None => body.push_str(&format!("  store i64 0, ptr {slot}, align 8\n")),
             Some(default) => {
                 self.open_scope();
-                let fallback = self.emit_expecting(default, Some(value_type), variables, body)?;
-                if !self.is_assignable(value_type, fallback.value_type) {
+                // `user?->name ?? "anonymous"`: a string, never null, unless
+                // the default may be null too.
+                let inner = self.without_null(value_type);
+                let fallback = if matches!(default, Expr::Null) && is_reference(value_type) {
+                    Value { value_type: ValueType::Null, operand: "null".to_string(), slot: None }
+                } else {
+                    self.emit_expecting(default, Some(inner), variables, body)?
+                };
+                if !self.is_assignable(value_type, fallback.value_type) && fallback.value_type != ValueType::Null {
                     return Err(format!(
                         "'??' after '?->' needs a default of type {}, found {}",
-                        self.type_name(value_type),
+                        self.type_name(inner),
                         self.type_name(fallback.value_type)
                     ));
+                }
+                if fallback.value_type != ValueType::Null && self.is_assignable(inner, fallback.value_type) {
+                    result_type = inner;
                 }
                 if is_reference(value_type) {
                     self.take(&fallback, body);
@@ -7709,7 +7800,7 @@ impl Emitter {
         body.push_str(&format!("  br label %nullsafe.end{id}\nnullsafe.end{id}:\n"));
         let bits = self.new_register();
         body.push_str(&format!("  {bits} = load i64, ptr {slot}, align 8\n"));
-        let result = self.decode_payload(value_type, &bits, body)?;
+        let result = self.decode_payload(result_type, &bits, body)?;
         Ok(if is_reference(value_type) { self.own(result) } else { result })
     }
 
@@ -7822,6 +7913,7 @@ impl Emitter {
             }
             ValueType::Int | ValueType::Double | ValueType::Bool | ValueType::Byte | ValueType::String | ValueType::Char => true,
             ValueType::Nullable(_) => true,
+            ValueType::OrNull(_) => self.compares_by_contents(self.without_null(value_type)),
             ValueType::Class(_) if self.tuple_elements(value_type).is_some() => {
                 self.tuple_elements(value_type).expect("checked above").iter().all(|element| self.compares_by_contents(*element))
             }
@@ -9407,7 +9499,7 @@ impl Emitter {
                 _ => {}
             }
             if let Some(hint) = hint {
-                if !self.is_assignable(hint, value.value_type) && !(value.value_type == ValueType::Null && is_reference(hint)) {
+                if !self.is_assignable(hint, value.value_type) && !(value.value_type == ValueType::Null && self.takes_null(hint)) {
                     return Err(format!(
                         "value {position} of the tuple must be {}, found {}{}",
                         self.type_name(hint),
@@ -9451,6 +9543,13 @@ impl Emitter {
     /// For an error about using a value of type `found`: when it's a nullable
     /// scalar, how to get the scalar out.
     fn null_hint(&self, found: ValueType) -> String {
+        if matches!(found, ValueType::OrNull(_)) {
+            return format!(
+                "; a {} may be null: check it with != null first (then it's {} there), or give a fallback with ??",
+                self.type_name(found),
+                self.type_name(self.without_null(found))
+            );
+        }
         match found.non_null() {
             Some(_) => format!(
                 "; a {} may be null: check it with != null first (then it's {} there), or give a fallback with ??",
@@ -9494,6 +9593,14 @@ impl Emitter {
                 continue;
             }
             let Some(variable) = variables.get(&name) else { continue };
+            // A `?User` local or parameter: a User there, the same pointer.
+            if matches!(variable.value_type, ValueType::OrNull(_)) {
+                if !self.boxed.contains(&name) && !regions.iter().any(|statements| assigns(statements, &name)) {
+                    let value_type = self.without_null(variable.value_type);
+                    narrowed.insert(name, Value { value_type, ..variable.clone() });
+                }
+                continue;
+            }
             if variable.value_type.non_null().is_none() || self.boxed.contains(&name) {
                 continue;
             }
@@ -9860,13 +9967,103 @@ impl Emitter {
     }
 
     fn is_assignable(&self, expected: ValueType, actual: ValueType) -> bool {
-        expected == actual
-            || match (expected, actual) {
-                (ValueType::Class(parent), ValueType::Class(child)) => {
-                    self.is_subclass(child, parent)
-                }
-                _ => false,
-            }
+        if expected == actual {
+            return true;
+        }
+        match (expected, actual) {
+            (ValueType::Class(parent), ValueType::Class(child)) => self.is_subclass(child, parent),
+            // A `?User` takes a User, a `?User`, a subclass of User, or null.
+            (ValueType::OrNull(_), ValueType::Null) => true,
+            (ValueType::OrNull(_), _) => self.is_assignable(self.without_null(expected), self.without_null(actual)),
+            // A `?User` can't go where a User must be, unless null is allowed
+            // everywhere (see non_null_rules).
+            (_, ValueType::OrNull(_)) => !self.non_null_rules() && self.is_assignable(expected, self.without_null(actual)),
+            _ => false,
+        }
+    }
+
+    /// A parameter's default, for a call that leaves the argument out. A
+    /// null default was checked where the function is declared, under its
+    /// own module's rules, so it isn't checked again in the caller's.
+    fn emit_default(&mut self, default: &Expr, value_type: ValueType, variables: &HashMap<String, Value>, body: &mut String) -> Result<Value, String> {
+        if matches!(default, Expr::Null) && is_reference(value_type) && self.null_for_unbounded(value_type, "be null").is_ok() {
+            return Ok(Value { value_type, operand: "null".to_string(), slot: None });
+        }
+        self.emit_expecting(default, Some(value_type), variables, body)
+    }
+
+    /// Whether null can go where a value of this type is expected.
+    fn takes_null(&self, value_type: ValueType) -> bool {
+        self.takes_null_in(self.current_module, value_type)
+    }
+
+    /// Whether null can go where a value of this type is expected, in code
+    /// from `module`.
+    fn takes_null_in(&self, module: usize, value_type: ValueType) -> bool {
+        let rules = self.non_null && !self.module_is_stdlib.get(module).copied().unwrap_or(true);
+        is_reference(value_type) && !(rules && self.cannot_be_null(value_type))
+    }
+
+    /// Whether a value of this type is a reference that the non-null rules
+    /// keep from being null: not a ? type, a nullable scalar, or null.
+    fn cannot_be_null(&self, value_type: ValueType) -> bool {
+        is_reference(value_type) && !matches!(value_type, ValueType::OrNull(_) | ValueType::Nullable(_))
+    }
+
+    /// The error for null where a type that can't be null is expected.
+    fn null_not_allowed(&self, value_type: ValueType) -> String {
+        let name = self.type_name(value_type);
+        let written = if self.element_of(value_type).is_some() { format!("?({name})") } else { format!("?{name}") };
+        let article = if name.starts_with(['a', 'e', 'i', 'o', 'u', 'A', 'E', 'I', 'O']) { "an" } else { "a" };
+        format!("{article} {name} can't be null; write {written} to allow it")
+    }
+
+    /// Whether the code being emitted follows the non-null rules: a type
+    /// can't be null unless it's written with `?`.
+    fn non_null_rules(&self) -> bool {
+        self.non_null && !self.module_is_stdlib.get(self.current_module).copied().unwrap_or(true)
+    }
+
+    /// The type a `?User` (an OrNull type) adds null to; any other type as it is.
+    fn without_null(&self, value_type: ValueType) -> ValueType {
+        without_null(&self.array_types, value_type)
+    }
+
+    /// `?inner` (see or_null_type_of).
+    fn or_null(&mut self, inner: ValueType) -> ValueType {
+        or_null_type_of(&mut self.array_types, inner)
+    }
+
+    /// The error for an operation on a value of the wrong type: `message`,
+    /// or, for a `?User` and the like, that it may be null (as it can't be
+    /// `doing`).
+    fn needs_kind(&self, value: &Value, message: &str, doing: &str) -> String {
+        if matches!(value.value_type, ValueType::OrNull(_)) {
+            return self.may_be_null(value.value_type, doing);
+        }
+        message.to_string()
+    }
+
+    /// The error for a value of a ? type used where it can't be null.
+    fn may_be_null(&self, value_type: ValueType, doing: &str) -> String {
+        format!(
+            "this {} may be null, so it can't be {doing}; check it with != null first, or use ?-> or ?? to handle null",
+            self.type_name(value_type)
+        )
+    }
+
+    /// `value` for an operation that needs it not to be null, such as `->`
+    /// or `[i]`: a `?User` is an error when the non-null rules apply, and
+    /// otherwise used as a User (which is null-checked when it runs, as
+    /// every reference was before `?` types).
+    fn require_non_null(&self, value: Value, doing: &str) -> Result<Value, String> {
+        if !matches!(value.value_type, ValueType::OrNull(_)) {
+            return Ok(value);
+        }
+        if self.non_null_rules() {
+            return Err(self.may_be_null(value.value_type, doing));
+        }
+        Ok(Value { value_type: self.without_null(value.value_type), ..value })
     }
 
     fn find_method(
@@ -10036,7 +10233,8 @@ impl Emitter {
             Expr::Boolean(_) => scalar(self, ValueType::Bool),
             Expr::Text(_) => scalar(self, ValueType::String),
             Expr::Character(_) => scalar(self, ValueType::Char),
-            Expr::Null if is_reference(expected) => Ok(()),
+            Expr::Null if self.takes_null_in(self.classes[owner as usize].module as usize, expected) => Ok(()),
+            Expr::Null if is_reference(expected) => Err(format!("{at}{}", self.null_not_allowed(expected))),
             Expr::Null => mismatch(self, ValueType::Null),
             Expr::StaticProperty(target, constant_name) if self.enum_case(Self::static_target_class(*target), constant_name).is_some() => {
                 scalar(self, ValueType::Class(Self::static_target_class(*target)))
@@ -10159,8 +10357,10 @@ impl Emitter {
         for (property, slot) in self.class_fields(class_id) {
             let Some(default) = &property.default else { continue };
             let (line, column) = property.default_at;
+            // Checked under the rules of its class's module (see
+            // validate_constants_and_defaults).
             let value = self
-                .emit_expecting(default, Some(property.value_type), &HashMap::new(), &mut body)
+                .emit_default(default, property.value_type, &HashMap::new(), &mut body)
                 .map_err(|error| at(line, column, error))?;
             if is_reference(property.value_type) {
                 self.take(&value, &mut body);
@@ -10487,7 +10687,7 @@ impl Emitter {
                 Some(value) => value,
                 None if fill_defaults => {
                     let default = parameter.default.as_ref().expect("omitted parameters have defaults");
-                    self.emit_expecting(default, Some(parameter.value_type), variables, body)?
+                    self.emit_default(default, parameter.value_type, variables, body)?
                 }
                 None => continue,
             };
@@ -10531,7 +10731,7 @@ impl Emitter {
                 let default = parameter.default.as_ref().ok_or_else(|| {
                     format!("method '{method_name}' has no default for parameter '{}'", parameter.name)
                 })?;
-                let value = self.emit_expecting(default, Some(parameter.value_type), &HashMap::new(), &mut body)?;
+                let value = self.emit_default(default, parameter.value_type, &HashMap::new(), &mut body)?;
                 operands.push(format!("{llvm} {}", value.operand));
             }
         }
@@ -10961,6 +11161,7 @@ impl Emitter {
         if name == "len" {
             let cached = self.cached_array(argument, variables);
             let value = self.emit_borrowed(argument, None, variables, body)?;
+            let value = self.require_non_null(value, "measured with len()")?;
             if let Some((length, _)) = cached {
                 // The loop keeps the length; a null array still throws.
                 let id = self.next_label;
@@ -10976,6 +11177,12 @@ impl Emitter {
             return self.emit_len(value, body);
         }
         let value = self.emit_expression(argument, variables, body)?;
+        // to_string(null) is "null"; the other conversions need a value.
+        let value = if name == "to_string" && matches!(value.value_type, ValueType::OrNull(_)) {
+            Value { value_type: self.without_null(value.value_type), ..value }
+        } else {
+            self.require_non_null(value, &format!("converted with {name}()"))?
+        };
         let from = value.value_type;
         let result = |value_type: ValueType, operand: String| Value {
             value_type,
@@ -11101,6 +11308,12 @@ impl Emitter {
                 self.emit_borrowed(expression, None, variables, body)?
             } else {
                 self.emit_expression(expression, variables, body)?
+            };
+            // `{name}` in an f-string shows null as "null"; `+` needs a value.
+            let value = if interpolated.is_some() && matches!(value.value_type, ValueType::OrNull(_)) {
+                Value { value_type: self.without_null(value.value_type), ..value }
+            } else {
+                self.require_non_null(value, "used with '+'")?
             };
             let value = match (interpolated, value.value_type) {
                 // An int is written by the call itself.
@@ -11805,6 +12018,8 @@ impl Emitter {
         let left_value = match left {
             Expr::Index(container_expression, key_expression) => {
                 let container = self.emit_expression(container_expression, variables, body)?;
+                // A null array, map, or tuple counts as missing too (see below).
+                let container = Value { value_type: self.without_null(container.value_type), ..container };
                 // `pair[1] ?? fallback`: missing when the tuple is null.
                 if let Some(elements) = self.tuple_elements(container.value_type) {
                     let position = match **key_expression {
@@ -11888,6 +12103,11 @@ impl Emitter {
             _ => {
                 let value = self.emit_expression(left, variables, body)?;
                 self.null_for_unbounded(value.value_type, "have a ?? fallback")?;
+                if self.non_null_rules() && self.cannot_be_null(value.value_type) {
+                    let name = self.type_name(value.value_type);
+                    let article = if name.starts_with(['a', 'e', 'i', 'o', 'u', 'A', 'E', 'I', 'O']) { "an" } else { "a" };
+                    return Err(format!("{article} {name} can't be null, so the right side of '??' is never used; if it may be null, declare it ?{name}"));
+                }
                 if !is_reference(value.value_type) {
                     return Err(format!(
                         "'??' needs a map or array element, or a value that can be null (a ?int or other nullable scalar, string, char, array, map, or object); found {}",
@@ -11897,7 +12117,7 @@ impl Emitter {
                 value
             }
         };
-        let value_type = left_value.value_type;
+        let mut value_type = left_value.value_type;
         // A null element or value counts as missing, as in PHP.
         if is_reference(value_type) {
             let not_null = self.new_register();
@@ -11941,6 +12161,20 @@ impl Emitter {
                     Value { value_type, operand: "null".to_string(), slot: None }
                 } else {
                     raw
+                }
+            }
+            // `name ?? "anonymous"` for a ?string: a string, never null,
+            // unless the fallback may be null too.
+            None if matches!(value_type, ValueType::OrNull(_)) => {
+                let inner = self.without_null(value_type);
+                if matches!(right, Expr::Null) {
+                    Value { value_type, operand: "null".to_string(), slot: None }
+                } else {
+                    let fallback = self.emit_expecting(right, Some(inner), variables, body)?;
+                    if self.is_assignable(inner, fallback.value_type) {
+                        value_type = inner;
+                    }
+                    fallback
                 }
             }
             None => self.emit_expecting(right, Some(value_type), variables, body)?,
@@ -12134,14 +12368,30 @@ impl Emitter {
                 if needs_type(expression) != later {
                     continue;
                 }
+                // A null arm makes the match's type a ? type, unless where
+                // it's used says what its type is.
+                if matches!(expression, Expr::Null) && expected.is_none() && self.non_null_rules() {
+                    if let Some(first) = result_type.filter(|first| self.cannot_be_null(*first)) {
+                        result_type = Some(self.or_null(first));
+                    }
+                }
                 body.push_str(&format!("{label}:\n"));
                 self.open_scope();
                 let value = self.emit_expecting(expression, result_type, arm_variables(*index), body)?;
                 if value.value_type == ValueType::Void || (value.value_type == ValueType::Null && !matches!(expression, Expr::Null)) {
                     return Err("an arm of match has no value (it calls a void function)".to_string());
                 }
+                // An arm that may be null, after one that can't be: the
+                // match may be null, unless where it's used says otherwise.
+                if expected.is_none() && true {
+                    if let (Some(first), ValueType::OrNull(_)) = (result_type, value.value_type) {
+                        if self.is_assignable(value.value_type, first) {
+                            result_type = Some(value.value_type);
+                        }
+                    }
+                }
                 let value_type = *result_type.get_or_insert(value.value_type);
-                if !self.is_assignable(value_type, value.value_type) && !(value.value_type == ValueType::Null && is_reference(value_type)) {
+                if !self.is_assignable(value_type, value.value_type) && !(value.value_type == ValueType::Null && self.takes_null(value_type)) {
                     return Err(format!(
                         "the arms of match must have the same type: {} and {}",
                         self.type_name(value_type),
@@ -12240,7 +12490,11 @@ impl Emitter {
         let mut branches: Vec<(ValueType, String, usize)> = Vec::new();
         for (expression, label) in order {
             body.push_str(&format!("{label}:\n"));
-            let hint = expected.or(branches.first().map(|branch| branch.0).filter(|first| *first != ValueType::Null));
+            let mut hint = expected.or(branches.first().map(|branch| branch.0).filter(|first| *first != ValueType::Null));
+            // `ok ? user : null` is a ?User when nothing else says its type.
+            if expected.is_none() && matches!(expression, Expr::Null) && self.non_null_rules() {
+                hint = hint.map(|first| if self.cannot_be_null(first) { self.or_null(first) } else { first });
+            }
             self.open_scope();
             let branch_variables = self.narrow(condition_expression, label == &then_label, variables, &[], body)?;
             let value = self.emit_expecting(expression, hint, &branch_variables, body)?;
@@ -12258,9 +12512,9 @@ impl Emitter {
         let value_type = if first == second {
             first
         } else if first == ValueType::Null && is_reference(second) {
-            second
+            if self.non_null_rules() { self.or_null(second) } else { second }
         } else if second == ValueType::Null && is_reference(first) {
-            first
+            if self.non_null_rules() { self.or_null(first) } else { first }
         } else if self.is_assignable(first, second) {
             first
         } else if self.is_assignable(second, first) {
@@ -12753,7 +13007,8 @@ impl Emitter {
         body: &mut String,
     ) -> Result<Value, String> {
         let ValueType::Function(type_id) = callee.value_type else {
-            return Err(format!("{} is not a function, so it can't be called", self.type_name(callee.value_type)));
+            let message = format!("{} is not a function, so it can't be called", self.type_name(callee.value_type));
+            return Err(self.needs_kind(&callee, &message, "called"));
         };
         let signature = self.function_types[type_id as usize].clone();
         let description = self.type_name(callee.value_type);
@@ -13703,6 +13958,7 @@ impl Emitter {
                 format!("t{class_id};{})", elements.iter().map(|element| self.json_descriptor(*element)).collect::<String>())
             }
             ValueType::Class(class_id) => format!("o{class_id};"),
+            ValueType::OrNull(_) => self.json_descriptor(self.without_null(value_type)),
             ValueType::Nullable(scalar) => format!("N{}", self.type_descriptor(scalar.value_type())),
             ValueType::Array(_) => format!("a{}", self.json_descriptor(self.element_of(value_type).expect("array type"))),
             ValueType::Map(type_id) => {
@@ -13807,7 +14063,7 @@ impl Emitter {
             ValueType::Null => body.push_str(&format!(
                 "  call i32 (ptr, ...) @printf(ptr @.fmt.string{line}, ptr @.str.null)\n",
             )),
-            ValueType::Void | ValueType::Array(_) | ValueType::Map(_) | ValueType::Class(_) | ValueType::Function(_) | ValueType::Nullable(_) | ValueType::TypeParam(_) | ValueType::Applied(_) => {
+            ValueType::Void | ValueType::Array(_) | ValueType::Map(_) | ValueType::Class(_) | ValueType::Function(_) | ValueType::Nullable(_) | ValueType::OrNull(_) | ValueType::TypeParam(_) | ValueType::Applied(_) => {
                 unreachable!("only scalars and null take the printf path")
             }
         }
@@ -13833,6 +14089,8 @@ impl Emitter {
             ValueType::Class(_) | ValueType::Function(_) | ValueType::TypeParam(_) | ValueType::Applied(_) => "o".to_string(),
             // A nullable scalar: null, or a box holding the scalar.
             ValueType::Nullable(scalar) => format!("N{}", self.type_descriptor(scalar.value_type())),
+            // The runtime handles null for every reference type.
+            ValueType::OrNull(_) => self.type_descriptor(self.without_null(value_type)),
             ValueType::Array(_) => format!(
                 "a{}",
                 self.type_descriptor(self.element_of(value_type).expect("array type"))
@@ -13853,6 +14111,9 @@ impl Emitter {
     /// names the type found and, for an object, the methods that read it
     /// instead (`row["name"]` on a Row is a common slip from PHP).
     fn not_indexable(&self, what: &str, reading: bool, value_type: ValueType) -> String {
+        if matches!(value_type, ValueType::OrNull(_)) {
+            return self.may_be_null(value_type, "indexed with []");
+        }
         let name = self.type_name(value_type);
         let article = if name.starts_with(['a', 'e', 'i', 'o', 'u', 'A', 'E', 'I', 'O', 'U']) { "an" } else { "a" };
         let mut message = format!("{what} is {article} {name}, not an array or map");
@@ -13989,6 +14250,11 @@ impl Emitter {
             // `null` can be stored wherever a reference is expected: a string,
             // char, array, map, or object variable, property, element, map
             // value, argument, or return value.
+            // Under the non-null rules only a ? type, or a nullable scalar,
+            // takes null.
+            Expr::Null if expected.is_some_and(|expected| self.non_null_rules() && self.cannot_be_null(expected)) => {
+                Err(self.null_not_allowed(expected.expect("checked above")))
+            }
             Expr::Null if expected.is_some_and(|expected| self.null_for_unbounded(expected, "be null").is_err()) => {
                 self.null_for_unbounded(expected.expect("checked above"), "be null").map(|_| unreachable!())
             }
@@ -14608,7 +14874,9 @@ impl Emitter {
         let mut ir = String::new();
         let saved_allocas = std::mem::take(&mut self.entry_allocas);
         let mut init = String::new();
+        let saved_module = self.current_module;
         for class in self.classes.clone() {
+            self.current_module = class.module as usize;
             for property in &class.static_properties {
                 let global = format!("@qiq_static.{}.{}", class.symbol, property.name);
                 let initial = match &property.default {
@@ -14638,6 +14906,7 @@ impl Emitter {
                 ir.push_str(&format!("{global} = internal global {} {initial}, align 8\n", property.value_type.llvm()));
             }
         }
+        self.current_module = saved_module;
         let allocas = std::mem::replace(&mut self.entry_allocas, saved_allocas);
         ir.push_str(&format!("define internal void @qiq_statics_init() {{\nentry:\n{allocas}{init}  ret void\n}}\n"));
         Ok(ir)
@@ -14999,6 +15268,7 @@ impl Emitter {
         match value_type {
             // A function value holds its captured variables, which can refer back to it.
             ValueType::Function(_) => true,
+            ValueType::OrNull(_) => self.may_cycle_within(self.without_null(value_type), visiting),
             ValueType::Class(class_id) => self.class_may_cycle(class_id, visiting),
             ValueType::Array(_) => self.element_of(value_type).is_some_and(&mut within),
             ValueType::Map(type_id) => self.map_types.get(type_id as usize).is_some_and(|map| within(map.value_type)),
@@ -15207,6 +15477,7 @@ impl Emitter {
     fn same_type(&self, a: ValueType, b: ValueType, params: &[(u32, u32)]) -> bool {
         match (a, b) {
             (ValueType::TypeParam(x), ValueType::TypeParam(y)) => x == y || params.contains(&(x, y)),
+            (ValueType::OrNull(_), ValueType::OrNull(_)) => self.same_type(self.without_null(a), self.without_null(b), params),
             (ValueType::Array(_), ValueType::Array(_)) => {
                 self.same_type(self.element_of(a).expect("array"), self.element_of(b).expect("array"), params)
             }
@@ -15434,6 +15705,22 @@ impl Emitter {
         variables: &HashMap<String, Value>,
         body: &mut String,
     ) -> Result<Value, String> {
+        let value = self.emit_expression_with_null(expression, variables, body)?;
+        // Without the non-null rules every reference can be null, so a
+        // `?User` is used as a User (null-checked where it's used, as before).
+        if matches!(value.value_type, ValueType::OrNull(_)) && !self.non_null_rules() {
+            return Ok(Value { value_type: self.without_null(value.value_type), ..value });
+        }
+        Ok(value)
+    }
+
+    /// emit_expression, leaving a `?User` value's type as it is.
+    fn emit_expression_with_null(
+        &mut self,
+        expression: &Expr,
+        variables: &HashMap<String, Value>,
+        body: &mut String,
+    ) -> Result<Value, String> {
         match expression {
             Expr::One => Err("internal error: '++' outside an increment".to_string()),
             Expr::InstanceOf(_, _, Some(name)) => Err(format!(
@@ -15598,7 +15885,7 @@ impl Emitter {
                 let object = self.emit_container(object_expression, None, variables, body)?;
                 let class_id = match object.value_type {
                     ValueType::Class(class_id) => class_id,
-                    _ => return Err("property access requires a class instance".to_string()),
+                    _ => return Err(self.needs_kind(&object, "property access requires a class instance", "read with ->")),
                 };
                 if self.tuple_elements(object.value_type).is_some() {
                     return Err("a tuple has no properties; read its values with [0], [1], and so on, or take it apart with (a, b) = ...".to_string());
@@ -15634,7 +15921,7 @@ impl Emitter {
                 let object = self.emit_expression(object_expression, variables, body)?;
                 let class_id = match object.value_type {
                     ValueType::Class(class_id) => class_id,
-                    _ => return Err("method call requires a class instance".to_string()),
+                    _ => return Err(self.needs_kind(&object, "method call requires a class instance", "used to call a method with ->")),
                 };
                 self.emit_null_check(&object, object_expression, &format!("cannot call method '{method_name}' on null"), body);
                 if explicit.is_some() {
@@ -16240,7 +16527,7 @@ impl Emitter {
             }
             // A variable holding a function value: call it.
             Expr::Call(name, arguments)
-                if variables.get(name).is_some_and(|variable| matches!(variable.value_type, ValueType::Function(_))) =>
+                if variables.get(name).is_some_and(|variable| matches!(self.without_null(variable.value_type), ValueType::Function(_))) =>
             {
                 let callee = self.emit_expression(&Expr::Variable(name.clone()), variables, body)?;
                 self.emit_value_call(callee, arguments, variables, body)
@@ -16372,6 +16659,9 @@ impl Emitter {
                     self.emit_borrowed(right, None, variables, body)?
                 };
                 let _ = right_expression;
+                let doing = format!("used with '{}'", operator.symbol());
+                let left = self.require_non_null(left, &doing)?;
+                let right = self.require_non_null(right, &doing)?;
                 let is_text = |value: &Value| matches!(value.value_type, ValueType::String | ValueType::Char);
                 let (left, right) = if *operator == BinaryOp::Add && (is_text(&left) || is_text(&right)) {
                     let left = match self.emit_to_string_call(&left, variables, body)? {
@@ -16769,6 +17059,7 @@ impl Emitter {
             | ValueType::Map(_)
             | ValueType::Class(_)
             | ValueType::Nullable(_)
+            | ValueType::OrNull(_)
             | ValueType::TypeParam(_)
             | ValueType::Applied(_)
             | ValueType::Function(_) => body.push_str(&format!(
@@ -16808,6 +17099,7 @@ impl Emitter {
             | ValueType::Map(_)
             | ValueType::Class(_)
             | ValueType::Nullable(_)
+            | ValueType::OrNull(_)
             | ValueType::TypeParam(_)
             | ValueType::Applied(_)
             | ValueType::Function(_) => body.push_str(&format!(
@@ -16850,6 +17142,7 @@ fn type_has_params(value_type: ValueType, generics: &Generics, array_types: &[Va
         ValueType::TypeParam(_) => true,
         ValueType::Applied(id) => generics.applications[id as usize].arguments.iter().any(|argument| has(*argument)),
         ValueType::Array(_) => element_type_of(array_types, value_type).is_some_and(has),
+        ValueType::OrNull(_) => has(without_null(array_types, value_type)),
         ValueType::Map(id) => has(map_types[id as usize].key_type) || has(map_types[id as usize].value_type),
         ValueType::Function(id) => {
             let function = &function_types[id as usize];
@@ -16942,6 +17235,12 @@ impl Monomorphizer<'_> {
                 let element = element_type_of(self.array_types, value_type).expect("an array type has an element type");
                 let replaced = self.subst(element, bindings)?;
                 if replaced == element { value_type } else { array_type_of(self.array_types, replaced) }
+            }
+            // `?T` for T = int is `?int`, for T = User `?User`, for T = ?User `?User`.
+            ValueType::OrNull(id) => {
+                let inner = self.array_types[id as usize];
+                let replaced = self.subst(inner, bindings)?;
+                if replaced == inner { value_type } else { or_null_type_of(self.array_types, replaced) }
             }
             ValueType::Map(id) => {
                 let map = self.map_types[id as usize];
@@ -17764,6 +18063,7 @@ fn is_reference(value_type: ValueType) -> bool {
             | ValueType::Class(_)
             | ValueType::Function(_)
             | ValueType::Nullable(_)
+            | ValueType::OrNull(_)
     )
 }
 
@@ -22190,6 +22490,78 @@ mod tests {
         }
     }
 
+    /// compile_source with the non-null rules on (see NON_NULL).
+    fn compile_non_null(source: &str) -> Result<String, String> {
+        super::NON_NULL.with(|flag| flag.set(true));
+        let result = compile_source(source);
+        super::NON_NULL.with(|flag| flag.set(false));
+        result
+    }
+
+    #[test]
+    fn question_mark_reference_types() {
+        // Written in every mode; without the non-null rules a ?User is used
+        // as a User, so nothing else changes.
+        for source in [
+            "class U {} ?U u = null; ?U[] us = [null, new U()]; ?(int[]) a = null; ?map[string, int] m = null;",
+            "?string s = null; ?char c = null; ?function(int): int f = null; ?(int, string) t = null; print(s == null);",
+            "class Box<T> { public ?T value = null; } Box<int> a = new Box<int>(); Box<string> b = new Box<string>(); print(a->value == null, b->value == null);",
+            "function first<T>(T[] items): ?T { return len(items) > 0 ? items[0] : null; } print(first([1]), first([\"a\"]));",
+            "class U { public string name = \"x\"; } ?U u = new U(); print(u->name, len(u->name));",
+        ] {
+            compile_source(source).unwrap_or_else(|error| panic!("{source}: {error}"));
+        }
+    }
+
+    #[test]
+    fn non_null_rules() {
+        let class = "class U { public function __construct(public string name) {} public function hi(): string { return this->name; } } ";
+        for source in [
+            "?U u = null; u = new U(\"a\"); print(u == null);",
+            "function f(bool ok): ?U { return ok ? new U(\"a\") : null; } print(f(true) == null);",
+            "function f(int n): ?U { return match (n) { 1 => new U(\"a\"), default => null }; } print(f(1) == null);",
+            "?U u = null; print(u?->name ?? \"none\"); string n = u?->name ?? \"x\"; ?string m = u?->name; print(n, m);",
+            "?string s = null; string t = s ?? \"fallback\"; print(t, f\"{s}\");",
+            "function show(?U u): string { if (u == null) { return \"nobody\"; } return u->name; } print(show(null));",
+            "function show(?U u): string { return u != null ? u->hi() : \"nobody\"; } print(show(null));",
+            "function show(?U u): bool { return u != null && len(u->name) > 0; } print(show(null));",
+            "?(int[]) a = null; print(a[0] ?? 7); ?string s = \"ab\"; if (s != null) { print(len(s), s + \"!\"); }",
+            "function g(?string x = null): void {} g();",
+            // The standard library keeps its own rules until it uses ? types.
+            "print(array_map([1, 2], fn(int x) => x + 1));",
+        ] {
+            let source = format!("{class}{source}");
+            compile_non_null(&source).unwrap_or_else(|error| panic!("{source}: {error}"));
+        }
+        for (source, message) in [
+            ("U u = null;", "a U can't be null; write ?U to allow it"),
+            ("string s = null;", "a string can't be null; write ?string to allow it"),
+            ("int[] a = null;", "an int[] can't be null; write ?(int[]) to allow it"),
+            ("function f(): U { return null; }", "a U can't be null; write ?U to allow it"),
+            ("function g(string x = null): void {}", "the default for 'x': a string can't be null; write ?string to allow it"),
+            ("class V { public string s = null; }", "a string can't be null; write ?string to allow it"),
+            ("?string s = null; string t = s;", "cannot initialize string variable 't' with ?string; a ?string may be null: check it with != null first"),
+            ("?U u = null; print(u->name);", "this ?U may be null, so it can't be read with ->"),
+            ("?U u = null; print(u->hi());", "this ?U may be null, so it can't be used to call a method with ->"),
+            ("?U u = null; u->name = \"x\";", "this ?U may be null, so it can't be used to set a property with ->"),
+            ("?(int[]) a = null; print(a[0]);", "this ?(int[]) may be null, so it can't be indexed with []"),
+            ("?(int[]) a = null; print(len(a));", "this ?(int[]) may be null, so it can't be measured with len()"),
+            ("?(int[]) a = null; foreach (a as x) {}", "this ?(int[]) may be null, so it can't be looped over with foreach"),
+            ("?function(): int f = null; print(f());", "this ?function(): int may be null, so it can't be called"),
+            ("?string s = null; print(\"x\" + s);", "this ?string may be null, so it can't be used with '+'"),
+            ("?string s = null; print(s < \"x\");", "this ?string may be null, so it can't be ordered with <"),
+            ("string s = \"a\"; print(s == null);", "a string can't be null, so comparing it with null is always false"),
+            ("U u = new U(\"a\"); print(u != null);", "a U can't be null, so comparing it with null is always true"),
+            ("string s = \"a\"; print(s ?? \"b\");", "a string can't be null, so the right side of '??' is never used"),
+            ("U u = new U(\"a\"); print(u?->name);", "a U can't be null, so use -> rather than ?->"),
+            ("?U u = null; if (u != null) { u = null; print(u->name); }", "this ?U may be null, so it can't be read with ->"),
+        ] {
+            let source = format!("{class}{source}");
+            let error = compile_non_null(&source).unwrap_err();
+            assert!(error.contains(message), "{source}: expected '{message}', got '{error}'");
+        }
+    }
+
     #[test]
     fn omitted_arguments_are_filled_with_defaults_at_the_call() {
         let ir = compile_source("function f(int a, int b = 5, double c = -1.5, bool d = true, string e = \"x\", char g = 'y'): void {} f(1); f(1, 2);").unwrap();
@@ -22314,13 +22686,12 @@ mod tests {
             ("function g<T>(T x, T y): T { return x ?? y; }", "a T can't have a ?? fallback"),
             ("class B<T> { public T value = null; }", "1:180: a T can't be null"),
             ("print(1 instanceof Box);", "instanceof can't test for generic class Box"),
-            ("function f<T>(?T x): void {}", "?T isn't supported"),
             ("function f<T, T>(T x): void {}", "type parameter 'T' is declared more than once"),
             ("function f<int>(): void {}", "expected a type parameter's name"),
         ];
         for (code, message) in cases {
             let source = format!("{declared}{code}");
-            let error = compile_source(&source).unwrap_err();
+            let Err(error) = compile_source(&source) else { panic!("{code}: compiled, expected '{message}'") };
             assert!(error.contains(message), "{code}: expected '{message}', got '{error}'");
         }
     }
@@ -22439,7 +22810,6 @@ mod tests {
             ("print((1, 2, 3, 4, 5, 6, 7, 8, 9));", "a tuple has 2 to 8 values, not 9; for more, declare a class"),
             ("(int, int, int, int, int, int, int, int, int) t = null;", "a tuple has 2 to 8 values, not 9"),
             ("(int, void) t = null;", "a tuple's values can't be void"),
-            ("(int, ?string) t = null;", "a string can already be null, so write string, not ?string"),
             ("(int, int) a = (1, 2); (int, string) b = (1, \"x\"); print(a == b);", "comparison requires matching types, found (int, int) and (int, string)"),
             ("class P {} (P, int) a = (new P(), 1); print(a == a);", "(P, int) values can't be compared: objects and functions in them can only be compared with null"),
             ("(int, string) a = (1, \"x\"); print(a < a);", "(int, string) values support only == and != comparisons"),
@@ -22576,8 +22946,6 @@ mod tests {
             ("?int a = 1; if (a != null) { a = null; print(a + 1); }", hint),
             // Captured by an anonymous function, which could set it to null.
             ("?int a = 1; function(): void f = function(): void { a = null; }; if (a != null) { print(a + 1); }", hint),
-            ("?string s = \"x\";", "a string can already be null, so write string, not ?string"),
-            ("class U {} ?U u = null;", "a U can already be null, so write U, not ?U"),
             ("map[?int, int] m = {};", "map keys must use a scalar type"),
             ("print(sort([1, null]));", "array elements must all be int, found null; for an array that can hold null, declare it as ?int[]"),
             ("?int a = 1; switch (a) { case 1: print(1); }", "switch requires an int, double, bool, byte, string, char, or enum, found ?int"),
@@ -22625,7 +22993,7 @@ mod tests {
         ];
         for (code, message) in cases {
             let source = format!("{declared}{code}");
-            let error = compile_source(&source).unwrap_err();
+            let Err(error) = compile_source(&source) else { panic!("{code}: compiled, expected '{message}'") };
             assert!(error.contains(message), "{code}: expected '{message}', got '{error}'");
         }
         // `match` is a keyword only before `(...) {`.
@@ -22662,7 +23030,7 @@ mod tests {
         ];
         for (code, message) in cases {
             let source = format!("{declared}{code}");
-            let error = compile_source(&source).unwrap_err();
+            let Err(error) = compile_source(&source) else { panic!("{code}: compiled, expected '{message}'") };
             assert!(error.contains(message), "{code}: expected '{message}', got '{error}'");
         }
         // `enum` is a keyword only where an enum is declared.
