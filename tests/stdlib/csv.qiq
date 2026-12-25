@@ -71,3 +71,16 @@ try { broken = csv_decode("name,price,stock,active\nTea,cheap,2,true"); } catch 
 try { broken = csv_decode("name,price,stock,active\nTea,1,2,maybe"); } catch (CsvException e) { println("error:", e->getMessage()); }
 try { broken = csv_decode("name,price,stock,active\nTea,1,2.5,true"); } catch (CsvException e) { println("error:", e->getMessage()); }
 try { CsvReader::open("tests/csv_no_such_file.csv"); } catch (FileNotFoundException e) { println("error:", e->getMessage()); }
+
+// A ?string property: null is written as an empty field, and an empty field
+// reads as null, where a string property reads it as "". A field of spaces
+// is text.
+class Contact {
+    function __construct(public string name, public ?string phone, public string note) {}
+}
+string contacts = csv_encode([new Contact("Ada", null, ""), new Contact("Grace", "555, ext 2", "admiral")]);
+print(contacts);
+Contact[] read = csv_decode(contacts + "Bo,  ,x\n");
+foreach (read as contact) {
+    println(contact->name, contact->phone == null ? "null" : f"[{contact->phone}]", f"[{contact->note}]");
+}

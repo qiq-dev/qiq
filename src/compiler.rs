@@ -14277,9 +14277,11 @@ impl Emitter {
                             | ValueType::String
                             | ValueType::Nullable(Scalar::Int | Scalar::Double | Scalar::Bool)
                     )
+                    // A ?string: null as an empty field.
+                    && !(matches!(property.value_type, ValueType::OrNull(_)) && self.without_null(property.value_type) == ValueType::String)
                 {
                     return Err(format!(
-                        "{function} can't {} {}'s property '{}', a {}: CSV holds ints, doubles, bools (or their ? forms), and strings",
+                        "{function} can't {} {}'s property '{}', a {}: CSV holds ints, doubles, bools, and strings, or their ? forms",
                         if function == "csv_decode" { "read" } else { "write" },
                         class.name,
                         property.name,
@@ -20891,6 +20893,9 @@ mod tests {
         assert!(error("abstract class R { public int n; } R[] r = csv_decode(\"n\");").contains("csv_decode can't create R, which is abstract"));
         let ir = compile_source("import csv_decode, csv_encode from \"std/csv\";\nclass Q { public int n; public string s = \"\"; }\nQ[] q = csv_decode(\"n,s\", \";\");\nprint(csv_encode(q, lineEnding: \"\\r\\n\"));").unwrap();
         assert!(ir.contains("@qiq_csv_decode(") && ir.contains("@qiq_csv_encode("));
+        // ?string, like the nullable scalars: null for an empty field.
+        assert!(compile_source("import csv_decode, csv_encode from \"std/csv\";\nclass N { public ?string s = null; public ?int n = null; }\nN[] rows = csv_decode(\"s,n\");\nprint(csv_encode(rows));").is_ok());
+        assert!(error("class P { public ?(string[]) tags = null; } P[] p = csv_decode(\"tags\");").contains("csv_decode can't read P's property 'tags', a ?(string[]): CSV holds ints, doubles, bools, and strings, or their ? forms"));
     }
 
     #[test]

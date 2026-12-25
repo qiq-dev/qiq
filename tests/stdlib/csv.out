@@ -30,3 +30,9 @@ error: line 2, column 'price': "cheap" isn't a number
 error: line 2, column 'active': "maybe" isn't a bool (true, false, 1, 0, yes, or no)
 error: line 2, column 'stock': "2.5" isn't an int
 error: could not open tests/csv_no_such_file.csv: No such file or directory
+name,phone,note
+Ada,,
+Grace,"555, ext 2",admiral
+Ada null []
+Grace [555, ext 2] [admiral]
+Bo [  ] [x]

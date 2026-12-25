@@ -530,6 +530,12 @@ static bool qiq_csv_json_value(QiqCsvText *out, const QiqCsvProperty *property, 
         qiq_csv_add(out, "null", 4);
         return true;
     }
+    // A ?string (a string without the "V" mark): null for an empty field.
+    // One of only spaces is text.
+    if (property->kind == 's' && !property->required && *field == '\0') {
+        qiq_csv_add(out, "null", 4);
+        return true;
+    }
     switch (property->kind) {
     case 's':
         qiq_csv_json_string(out, field);
