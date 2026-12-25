@@ -2188,6 +2188,8 @@ impl Parser {
                 let map = &self.map_types[id as usize];
                 map.key_type.is_scalar() && self.only_scalars(map.value_type)
             }
+            // `?string`, `?(int[])`: the same pointer, or null.
+            ValueType::OrNull(_) => self.only_scalars(without_null(&self.array_types, value_type)),
             other => other.is_scalar(),
         }
     }
@@ -2214,7 +2216,7 @@ impl Parser {
         if let Some(value_type) = unsupported {
             let token = &self.tokens[start];
             return Err(format!(
-                "{}:{}: extern function '{}' uses {}; extern functions support only int, double, bool, byte, string, char, and arrays and maps of these",
+                "{}:{}: extern function '{}' uses {}; extern functions support only int, double, bool, byte, string, char, arrays and maps of these, and their ? forms",
                 token.line,
                 token.column,
                 function.name,
@@ -11685,12 +11687,18 @@ impl Emitter {
         }
         let row_class = self.stdlib_class("Row").ok_or("internal error: std/sql's Row class isn't loaded")?;
         let class_name = self.classes[class_id as usize].name.clone();
+        // Under the non-null rules of the class's module, a NULL column for
+        // a string, byte[], or DateTime that can't be null throws.
+        let module = self.classes[class_id as usize].module as usize;
+        let strict = self.non_null && !self.module_is_stdlib.get(module).copied().unwrap_or(true);
         let row = || Box::new(Expr::Variable("#row".to_string()));
         let text = |name: &str| Expr::Text(name.to_string());
         let statement = |kind: StatementKind| Statement { kind, line: 0, column: 0 };
         let has = |name: &str| Expr::MethodCall(row(), "has".to_string(), vec![text(name)]);
         // How to read a column of this type, or why it can't be.
         let getter = |this: &Self, value_type: ValueType, what: &str| -> Result<(&'static str, Option<&'static str>), String> {
+            // A `?string` and the like: the same getter, which gives null for NULL.
+            let value_type = this.without_null(value_type);
             Ok(match value_type {
                 ValueType::Int => ("getInt", Some("getIntOr")),
                 ValueType::Double => ("getDouble", Some("getDoubleOr")),
@@ -11736,7 +11744,11 @@ impl Emitter {
         if let Ok((parameters, ..)) = self.find_method(class_id, "__construct") {
             let mut arguments = Vec::new();
             for (index, parameter) in parameters.iter().enumerate() {
-                let how = getter(self, parameter.value_type, &format!("the constructor's parameter '{}'", parameter.name))?;
+                let what = format!("the constructor's parameter '{}'", parameter.name);
+                let how = getter(self, parameter.value_type, &what)?;
+                if parameter.default.is_none() && strict && self.cannot_be_null(parameter.value_type) {
+                    steps.push(statement(StatementKind::Expression(Expr::MethodCall(row(), "__requireValue".to_string(), vec![text(&parameter.name), text(&what)]))));
+                }
                 match &parameter.default {
                     None => arguments.push(Expr::MethodCall(row(), how.0.to_string(), vec![text(&parameter.name)])),
                     Some(default) => {
@@ -11754,8 +11766,12 @@ impl Emitter {
                 if property.visibility != Visibility::Public {
                     continue;
                 }
-                let how = getter(self, property.value_type, &format!("the property '{}'", property.name))?;
+                let what = format!("the property '{}'", property.name);
+                let how = getter(self, property.value_type, &what)?;
                 let target = Expr::Member(Box::new(Expr::Variable("#object".to_string())), property.name.clone());
+                if property.default.is_none() && strict && self.cannot_be_null(property.value_type) {
+                    steps.push(statement(StatementKind::Expression(Expr::MethodCall(row(), "__requireValue".to_string(), vec![text(&property.name), text(&what)]))));
+                }
                 match &property.default {
                     None => steps.push(statement(StatementKind::AssignMember(
                         Expr::Variable("#object".to_string()),
@@ -13843,7 +13859,7 @@ impl Emitter {
             }
             None => "false".to_string(),
         };
-        let descriptor = self.json_descriptor(value.value_type);
+        let descriptor = self.json_descriptor(value.value_type, false);
         let descriptor = self.string_literal(descriptor.as_bytes());
         let payload = if value.value_type == ValueType::Null {
             "0".to_string()
@@ -13931,7 +13947,7 @@ impl Emitter {
         let callee = format!("function '{called}'");
         let resolved = Self::resolve_arguments(&parameters, arguments, &callee)?;
         let operands = self.emit_arguments(&parameters, &resolved, true, &callee, &format!("argument type mismatch calling '{called}'"), variables, body)?;
-        let descriptor = self.json_descriptor(target);
+        let descriptor = self.json_descriptor(target, self.non_null_rules());
         let descriptor = self.string_literal(descriptor.as_bytes());
         let payload = self.new_register();
         body.push_str(&format!("  {payload} = call i64 @qiq_csv_decode({}, ptr {descriptor})\n", operands.join(", ")));
@@ -13948,7 +13964,7 @@ impl Emitter {
         };
         let objects = self.emit_expression(first, variables, body)?;
         self.csv_class(objects.value_type, "csv_encode")?;
-        let descriptor = self.json_descriptor(objects.value_type);
+        let descriptor = self.json_descriptor(objects.value_type, false);
         let mut parameters = self.signatures.get("qiq_stdlib_csv_encode").ok_or("std/csv isn't loaded")?.parameters.clone();
         parameters[0].value_type = objects.value_type;
         let mut scope = variables.clone();
@@ -14004,7 +14020,7 @@ impl Emitter {
         if text.value_type != ValueType::String {
             return Err(format!("json_decode expects a string, found {}", self.type_name(text.value_type)));
         }
-        let descriptor = self.json_descriptor(target);
+        let descriptor = self.json_descriptor(target, self.non_null_rules());
         let descriptor = self.string_literal(descriptor.as_bytes());
         let payload = self.new_register();
         body.push_str(&format!(
@@ -14085,24 +14101,46 @@ impl Emitter {
     }
 
     /// A type's descriptor for json.c: like `type_descriptor`, with each
-    /// class id written as `o<id>;`.
-    fn json_descriptor(&self, value_type: ValueType) -> String {
+    /// class id written as `o<id>;`; and, when `marked` (the non-null rules
+    /// apply), "V" before each type that can't be null, so json_decode
+    /// rejects null there.
+    fn json_descriptor(&self, value_type: ValueType, marked: bool) -> String {
+        if marked && self.cannot_be_null(value_type) {
+            return format!("V{}", self.json_descriptor_unmarked(value_type, marked));
+        }
+        self.json_descriptor_unmarked(value_type, marked)
+    }
+
+    /// json_descriptor, without a "V" for `value_type` itself.
+    fn json_descriptor_unmarked(&self, value_type: ValueType, marked: bool) -> String {
         match value_type {
             // A tuple: "t<class id>;", its values' types, then ')'.
             ValueType::Class(class_id) if self.tuple_elements(value_type).is_some() => {
                 let elements = self.tuple_elements(value_type).expect("checked above");
-                format!("t{class_id};{})", elements.iter().map(|element| self.json_descriptor(*element)).collect::<String>())
+                format!("t{class_id};{})", elements.iter().map(|element| self.json_descriptor(*element, marked)).collect::<String>())
             }
             ValueType::Class(class_id) => format!("o{class_id};"),
-            ValueType::OrNull(_) => self.json_descriptor(self.without_null(value_type)),
+            ValueType::OrNull(_) => self.json_descriptor_unmarked(self.without_null(value_type), marked),
             ValueType::Nullable(scalar) => format!("N{}", self.type_descriptor(scalar.value_type())),
-            ValueType::Array(_) => format!("a{}", self.json_descriptor(self.element_of(value_type).expect("array type"))),
+            ValueType::Array(_) => format!("a{}", self.json_descriptor(self.element_of(value_type).expect("array type"), marked)),
+            // Keys are never null, so not marked.
             ValueType::Map(type_id) => {
                 let map = self.map_types[type_id as usize];
-                format!("m{}{}", self.json_descriptor(map.key_type), self.json_descriptor(map.value_type))
+                format!("m{}{}", self.json_descriptor(map.key_type, false), self.json_descriptor(map.value_type, marked))
             }
             other => self.type_descriptor(other),
         }
+    }
+
+    /// The class that declares each of class_fields(class_id), in its order.
+    fn field_owners(&self, class_id: u32) -> Vec<u32> {
+        let class = &self.classes[class_id as usize];
+        let mut owners = match class.parent_class {
+            Some(parent) => self.field_owners(parent),
+            None => Vec::new(),
+        };
+        owners.extend(std::iter::repeat_n(class_id, class.properties.len()));
+        owners
     }
 
     /// An object's properties with their slots, in layout order (inherited
@@ -15342,8 +15380,12 @@ impl Emitter {
                 };
             }
             let special = text.starts_with('!');
-            for (property, slot) in fields.iter().filter(|(property, _)| property.visibility == Visibility::Public && !special) {
-                text.push_str(&format!("{}:{slot}:{};", property.name, self.json_descriptor(property.value_type)));
+            let owners = self.field_owners(class_id);
+            for ((property, slot), owner) in fields.iter().zip(owners).filter(|((property, _), _)| property.visibility == Visibility::Public && !special) {
+                // Under the rules of the module that declares the property.
+                let module = self.classes[owner as usize].module as usize;
+                let marked = self.non_null && !self.module_is_stdlib.get(module).copied().unwrap_or(true);
+                text.push_str(&format!("{}:{slot}:{};", property.name, self.json_descriptor(property.value_type, marked)));
             }
             ir.push_str(&format!(
                 "@.class.json{class_id} = private unnamed_addr constant [{} x i8] c\"{}\\00\", align 1\n",
@@ -16772,6 +16814,20 @@ impl Emitter {
                 if !self.quiet_functions.contains_key(&symbol) && !QUIET_MATH.contains(&symbol.as_str()) {
                     self.emit_exception_check(body);
                 }
+                // An extern (written in C) declared to return a type that
+                // can't be null: checked, so a mistake in the runtime throws
+                // here rather than surfacing as a null somewhere else.
+                if self.non_null_rules() && symbol.starts_with("qiq_stdlib_") && self.cannot_be_null(return_type) {
+                    let id = self.next_label;
+                    self.next_label += 1;
+                    let is_null = self.new_register();
+                    let text = self.string_literal(format!("internal error: {name} returned null, though its type says it can't").as_bytes());
+                    body.push_str(&format!(
+                        "  {is_null} = icmp eq ptr {operand}, null\n  br i1 {is_null}, label %extern.null{id}, label %extern.value{id}, {UNLIKELY_TRUE}\nextern.null{id}:\n  call void @qiq_raise(i32 0, ptr {text}) {COLD}\n"
+                    ));
+                    self.emit_exception_check(body);
+                    body.push_str(&format!("  unreachable\nextern.value{id}:\n"));
+                }
                 Ok(self.own(Value {
                     value_type: Self::call_result_type(return_type),
                     operand,
@@ -16966,6 +17022,20 @@ impl Emitter {
                 if matches!(element_type, ValueType::Void | ValueType::Null) {
                     return Err(format!("arrays of {} are not supported", self.type_name(*element_type)));
                 }
+                // Its elements start as null (or empty, for arrays of
+                // scalars, zero), so they must be of a type that allows it;
+                // except in code the compiler writes, which fills them.
+                let filled_by_compiler = matches!(&**size_expression, Expr::Call(function, arguments)
+                    if function == "len" && matches!(arguments.as_slice(), [Expr::Variable(name)] if name.starts_with('#')));
+                let collections = self.non_null_rules() && matches!(element_type, ValueType::Array(_) | ValueType::Map(_));
+                if self.non_null_rules() && self.cannot_be_null(*element_type) && !filled_by_compiler && !collections {
+                    let name = self.type_name(*element_type);
+                    let written = if self.element_of(*element_type).is_some() { format!("({name})") } else { name.clone() };
+                    return Err(format!(
+                        "new {name}[...] would start with nulls, and {} {name} can't be null: start with [] and append, use array_repeat(value, count), or make an array that allows null with new ?{written}[...]",
+                        if name.starts_with(['a', 'e', 'i', 'o', 'u', 'A', 'E', 'I', 'O']) { "an" } else { "a" }
+                    ));
+                }
                 let size = self.emit_expression(size_expression, variables, body)?;
                 if size.value_type != ValueType::Int {
                     return Err(format!("array size must be an int, found {}", self.type_name(size.value_type)));
@@ -16988,6 +17058,29 @@ impl Emitter {
                     "  {length} = load i64, ptr {array}, align 8, {TBAA_ARRAY_HEADER}\n  {same} = icmp eq i64 {length}, {}\n  call void @llvm.assume(i1 {same})\n",
                     size.operand
                 ));
+                // `new int[][n]`: n empty arrays of their own (as array fields
+                // start empty), not nulls.
+                if collections && !filled_by_compiler {
+                    let id = self.next_label;
+                    self.next_label += 1;
+                    let counter = format!("%fill.index{id}");
+                    self.entry_allocas.push_str(&format!("  {counter} = alloca i64, align 8\n"));
+                    let (index, more, data, address, next) = (self.new_register(), self.new_register(), self.new_register(), self.new_register(), self.new_register());
+                    body.push_str(&format!(
+                        "  store i64 0, ptr {counter}, align 8\n  br label %fill.test{id}\nfill.test{id}:\n  {index} = load i64, ptr {counter}, align 8\n  {more} = icmp slt i64 {index}, {length}\n  br i1 {more}, label %fill.body{id}, label %fill.end{id}\nfill.body{id}:\n"
+                    ));
+                    self.open_scope();
+                    let empty = match element_type {
+                        ValueType::Array(_) => Expr::ArrayLiteral(Vec::new()),
+                        _ => Expr::MapLiteral(Vec::new()),
+                    };
+                    let value = self.emit_expecting(&empty, Some(*element_type), variables, body)?;
+                    let operand = self.take(&value, body);
+                    self.close_scope(body);
+                    body.push_str(&format!(
+                        "  {data}.at = getelementptr inbounds i8, ptr {array}, i64 {ARRAY_DATA_OFFSET}\n  {data} = load ptr, ptr {data}.at, align 8\n  {address} = getelementptr inbounds ptr, ptr {data}, i64 {index}\n  store ptr {operand}, ptr {address}, align 8\n  {next} = add i64 {index}, 1\n  store i64 {next}, ptr {counter}, align 8\n  br label %fill.test{id}\nfill.end{id}:\n"
+                    ));
+                }
                 let array_type = self.array_of(*element_type);
                 Ok(self.own(Value {
                     value_type: array_type,
@@ -22731,6 +22824,8 @@ mod tests {
             "class A { public string name; public function __construct(bool b) { if (b) { this->name = \"x\"; } else { throw new RuntimeException(\"no\"); } } }",
             "class A { public function __construct(public string name) {} }",
             "class Box<T> { public T value; public function __construct(T value) { this->value = value; } } print((new Box<string>(\"s\"))->value);",
+            // Arrays: of ? types, of arrays and maps (each element empty), and array_repeat.
+            "?U[] us = new ?U[3]; int[][] grid = new int[][3]; map[string, int][] counts = new map[string, int][2]; string[] blanks = array_repeat(\"\", 3); print(len(us), len(grid), len(counts), blanks);",
             // The standard library keeps its own rules until it uses ? types.
             "print(array_map([1, 2], fn(int x) => x + 1));",
         ] {
@@ -22766,11 +22861,30 @@ mod tests {
             ("class A { public string s; public function __construct() { if (true) { return; } this->s = \"x\"; } }", "property 's' has no value until it's set"),
             ("class Box<T> { public T value; }", "property 'value' has no value until it's set, and a T can't be null"),
             ("class A { public static string s; }", "static property 's' needs a default, since a string can't be null; or declare it ?string"),
+            ("U[] us = new U[3];", "new U[...] would start with nulls, and a U can't be null: start with [] and append, use array_repeat(value, count), or make an array that allows null with new ?U[...]"),
+            ("string[] s = new string[2];", "new string[...] would start with nulls"),
         ] {
             let source = format!("{class}{source}");
             let error = compile_non_null(&source).unwrap_err();
             assert!(error.contains(message), "{source}: expected '{message}', got '{error}'");
         }
+    }
+
+    #[test]
+    fn non_null_rules_reach_decoding_and_externs() {
+        // json_decode's descriptors mark the types that can't be null ("V"),
+        // in the target and in each class's properties, under the rules.
+        let source = "class P { public string name = \"\"; public ?string nick = null; public string[] tags = []; } P p = json_decode(\"{}\"); print(trim(p->name));";
+        let strict = compile_non_null(source).unwrap();
+        assert!(strict.contains("name:0:Vs;nick:1:s;tags:2:VaVs;"), "{strict}");
+        assert!(strict.contains("c\"Vo"), "{strict}");
+        // A call of an extern declared non-null is checked.
+        assert!(strict.contains("returned null, though its type says it can't"), "{strict}");
+        let lenient = compile_source(source).unwrap();
+        assert!(lenient.contains("name:0:s;nick:1:s;tags:2:as;"), "{lenient}");
+        assert!(!lenient.contains("returned null, though its type says it can't"));
+        let error = compile_non_null("import getenv from \"std/os\"; string home = getenv(\"HOME\");").unwrap_err();
+        assert!(error.contains("cannot initialize string variable 'home' with ?string"), "{error}");
     }
 
     #[test]

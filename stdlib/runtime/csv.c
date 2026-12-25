@@ -468,6 +468,9 @@ static size_t qiq_csv_properties(int64_t class_id, QiqCsvProperty *properties, s
         memcpy(property->name, cursor, length);
         property->name[length] = '\0';
         property->slot = strtoll(colon + 1, NULL, 10);
+        // "V" before a string that can't be null (see json.c): CSV
+        // always has text for it.
+        if (second[1] == 'V') second++;
         // "N" before the kind: a nullable scalar ("Ni" for ?int).
         property->nullable = second[1] == 'N';
         property->kind = second[property->nullable ? 2 : 1];
@@ -481,8 +484,9 @@ static size_t qiq_csv_properties(int64_t class_id, QiqCsvProperty *properties, s
 }
 
 static int64_t qiq_csv_class(const char *descriptor) {
-    // "ao<class id>"
-    return strtoll(descriptor + 2, NULL, 10);
+    // "ao<class id>", with a "V" before either when they can't be null.
+    while (*descriptor == 'V' || *descriptor == 'a' || *descriptor == 'o') descriptor++;
+    return strtoll(descriptor, NULL, 10);
 }
 
 // Adds `text` to `out` as a JSON string.

@@ -22,7 +22,7 @@ extern function __csv_parse_maps(string text, string delimiter): map[string, str
 extern function __csv_format(string[][] rows, string delimiter, string lineEnding): string;
 extern function __csv_format_row(string[] row, string delimiter, string lineEnding): string;
 extern function __csv_open(string path, string delimiter): int;
-extern function __csv_next(int handle): string[];
+extern function __csv_next(int handle): ?(string[]);
 extern function __csv_line(int handle): int;
 extern function __csv_close(int handle): void;
 

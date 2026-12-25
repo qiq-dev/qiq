@@ -3,6 +3,9 @@
 // Both work from a type descriptor the compiler passes along with the value:
 //   i int   d double   b bool   y byte   s string   c char   n null
 //   a<element>   m<key><value>   o<class id>;
+// with "V" before a type that can't be null (under the non-null rules):
+// json_decode rejects null there, and a missing property of such a type
+// that has no default. Map keys, never null, aren't marked.
 // and from qiq_class_json, generated per class: "<field count>|" then
 // "<name>:<slot>:<descriptor>;" for each public property, in layout order.
 //
@@ -45,6 +48,8 @@ void *qiq_object_new(int64_t field_count, int64_t class_id);
 
 static const char *qiq_skip_descriptor(const char *descriptor) {
     switch (*descriptor) {
+    case 'V':
+        return qiq_skip_descriptor(descriptor + 1);
     case 'a':
         return qiq_skip_descriptor(descriptor + 1);
     case 'm':
@@ -70,7 +75,7 @@ static const char *qiq_tuple_elements(const char *descriptor) {
 }
 
 static bool qiq_is_reference_descriptor(char kind) {
-    return kind == 's' || kind == 'c' || kind == 'a' || kind == 'm' || kind == 'o' || kind == 'N' || kind == 't';
+    return kind == 's' || kind == 'c' || kind == 'a' || kind == 'm' || kind == 'o' || kind == 'N' || kind == 't' || kind == 'V';
 }
 
 // Whether values of this type can be part of a cycle: it can hold an object.
@@ -95,6 +100,7 @@ static uint64_t qiq_load_element(const void *data, int64_t index, char kind) {
 
 // The type as written in qiq, for error messages.
 static void qiq_descriptor_name(const char *descriptor, char *out, size_t size) {
+    if (*descriptor == 'V') descriptor++;
     switch (*descriptor) {
     case 'i': snprintf(out, size, "int"); break;
     case 'd': snprintf(out, size, "double"); break;
@@ -469,6 +475,7 @@ static bool qiq_encode_field(void *context, const char *name, size_t name_length
 
 static void qiq_encode_value(QiqEncoder *encoder, const char *descriptor, uint64_t payload) {
     if (encoder->error != NULL) return;
+    if (*descriptor == 'V') descriptor++;
     char number[64];
     switch (*descriptor) {
     case 'i':
@@ -1338,6 +1345,19 @@ static bool qiq_decode_object(QiqDecoder *decoder, const char *descriptor, uint6
             break;
         }
     }
+    // A property that can't be null, missing, with no default to keep.
+    for (size_t index = 0; ok && !is_map && index < class->count; index++) {
+        const QiqJsonField *field = &class->fields[index];
+        if (*field->descriptor == 'V' && field->first_of_name && ((int64_t *)container)[field->slot] == 0) {
+            char expected[256];
+            char message[400];
+            qiq_descriptor_name(field->descriptor, expected, sizeof expected);
+            snprintf(message, sizeof message, "missing \"%.*s\", which has no default, and %s %s can't be null",
+                     (int)field->name_length, field->name, strchr("aeiouAEIO", expected[0]) ? "an" : "a", expected);
+            qiq_path_error(decoder, message);
+            ok = false;
+        }
+    }
     if (!ok) {
         qiq_release(container);
         return false;
@@ -1349,8 +1369,17 @@ static bool qiq_decode_object(QiqDecoder *decoder, const char *descriptor, uint6
 static bool qiq_decode_value(QiqDecoder *decoder, const char *descriptor, uint64_t *out) {
     qiq_skip_space(decoder);
     char first = *decoder->cursor;
-    char kind = *descriptor;
     *out = 0;
+    // A type that can't be null.
+    if (*descriptor == 'V') {
+        descriptor++;
+        if (first == 'n') {
+            if (!qiq_match_literal(decoder, "null")) return false;
+            qiq_type_error(decoder, descriptor, "null");
+            return false;
+        }
+    }
+    char kind = *descriptor;
     // A backed enum: its value, as the case with that value.
     if (kind == 'o' && first != 'n') {
         int64_t class_id = strtol(descriptor + 1, NULL, 10);

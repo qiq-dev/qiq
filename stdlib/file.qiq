@@ -134,7 +134,7 @@ extern function glob(string pattern): string[];
 // the standard library; programs use the File class below.
 
 extern function __file_open(string path, string mode): int;
-extern function __file_read_line(int handle): string;
+extern function __file_read_line(int handle): ?string;
 extern function __file_read(int handle, int length): byte[];
 extern function __file_write(int handle, string text): void;
 extern function __file_write_bytes(int handle, byte[] data): void;

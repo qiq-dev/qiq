@@ -31,12 +31,12 @@ extern function __sql_in_transaction(int handle): bool;
 extern function __sql_columns(): string[];
 extern function __sql_kinds(): int[];
 extern function __sql_values(): int[];
-extern function __sql_doubles(): double[];
-extern function __sql_text_bytes(): byte[];
-extern function __sql_text_starts(): int[];
+extern function __sql_doubles(): ?(double[]);
+extern function __sql_text_bytes(): ?(byte[]);
+extern function __sql_text_starts(): ?(int[]);
 extern function __sql_text(byte[] data, int start, int end): string;
-extern function __sql_blobs(): byte[];
-extern function __sql_blob_starts(): int[];
+extern function __sql_blobs(): ?(byte[]);
+extern function __sql_blob_starts(): ?(int[]);
 extern function __sql_slice(byte[] data, int start, int end): byte[];
 extern function __sql_cursor(int handle, string sql): int;
 extern function __sql_fetch(int cursor, int count): int;
@@ -165,6 +165,13 @@ final class Row {
     // Whether the column is NULL.
     function isNull(string column): bool {
         return this->result->kinds[this->cell(column)] == 5;
+    }
+    // For queryAs: throws when the column is NULL, since `what` (one of
+    // the class's properties or constructor parameters) can't be null.
+    function __requireValue(string column, string what): void {
+        if (this->isNull(column)) {
+            throw new DatabaseException(sprintf("column '%s' is NULL, and %s can't be null", column, what));
+        }
     }
 
     // An INTEGER column. Throws when it's NULL or holds another type.

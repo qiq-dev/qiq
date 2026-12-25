@@ -1,4 +1,5 @@
-// Array and map functions that take a callback. They're ordinary generic
+// Array and map functions written in qiq, most of them taking a callback.
+// They're ordinary generic
 // functions: T and U (and K and V for maps) come from the arguments, or from
 // the type the result is used as, so an anonymous function's parameters can
 // leave out their types:
@@ -9,6 +10,22 @@
 // changes it behaves as it would in a loop written by hand. Every function
 // here is available in every file without an import, and cannot be
 // redeclared. (array_find and usort are built into the compiler.)
+
+// A new array of `count` elements, each `value`: array_repeat("", 3) is
+// ["", "", ""]. An object, array, or map is the same one in each; for
+// arrays of their own, use new int[][count], and for objects, start with
+// [] and append each.
+function array_repeat<T>(T value, int count): T[] {
+    // A negative count throws InvalidArgumentException, as new T[count] does.
+    int[] checked = new int[count < 0 ? count : 0];
+    T[] result = [];
+    int added = 0;
+    while (added < count) {
+        array_push(result, value);
+        added++;
+    }
+    return result;
+}
 
 // A new array of what `callback` returns for each element, in order.
 function array_map<T, U>(T[] array, function(T): U callback): U[] {
