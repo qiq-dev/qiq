@@ -64,8 +64,8 @@ Socket s = Socket::connect("127.0.0.1", 18769);
 s->write("GET /ticks HTTP/1.1\r\nHost: x\r\nAccept-Encoding: gzip\r\n\r\n");
 int start = hrtime();
 string[] head = [];
-string line = s->readLine();
-while (line != "") {
+?string line = s->readLine();
+while (line != null && line != "") {
     head[] = line;
     line = s->readLine();
 }
@@ -73,8 +73,8 @@ println(head[0], "|", in_array("Transfer-Encoding: chunked", head), "| no Conten
     !in_array("Content-Length", head),
     "| not gzipped:", !in_array("Content-Encoding: gzip", head));
 foreach (range(4) as i) {
-    string size = s->readLine();
-    string data = s->readLine();
+    ?string size = s->readLine();
+    ?string data = s->readLine();
     s->readLine();
     int at = (hrtime() - start) / 1000000;
     println("chunk", size, "=", data, "| on time:", at >= i * 300 - 50 && at < i * 300 + 250);

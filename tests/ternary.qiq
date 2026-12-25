@@ -39,7 +39,7 @@ function run(): void {
     println(x < 0 ? fail() : "safe");
 
     // null, [], and {} take the other branch's type.
-    string missing = x > 10 ? "found" : null;
+    ?string missing = x > 10 ? "found" : null;
     println(missing ?? "not found");
     int[] evens = x > 10 ? [x] : [];
     println(len(evens));

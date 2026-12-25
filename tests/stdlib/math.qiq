@@ -84,9 +84,3 @@ try {
 } catch (InvalidArgumentException e) {
     println(e->getMessage());
 }
-try {
-    double[] missing = null;
-    println(dot(a, missing));
-} catch (RuntimeException e) {
-    println(e->getMessage());
-}

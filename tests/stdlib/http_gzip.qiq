@@ -57,11 +57,11 @@ function post(byte[] body): string {
     socket->write("POST /echo HTTP/1.1\r\nHost: x\r\nContent-Encoding: gzip\r\nConnection: close\r\nContent-Length: "
         + to_string(len(body)) + "\r\n\r\n");
     socket->writeBytes(body);
-    string status = socket->readLine();
+    ?string status = socket->readLine();
     byte[] rest = socket->readAll();
     socket->close();
     string text = bytes_to_string(rest);
-    return status + " | " + substr(text, strpos(text, "\r\n\r\n") + 4);
+    return (status ?? "") + " | " + substr(text, strpos(text, "\r\n\r\n") + 4);
 }
 println(post(gzencode(string_to_bytes(str_repeat("héllo ", 1000)))));
 println(substr(post(string_to_bytes("not gzip")), 0, 24));

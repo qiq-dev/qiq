@@ -36,25 +36,6 @@ try {
     println(small, e->getMessage());
 }
 
-// A null array throws as it would anywhere: indexed, or measured.
-int[] missing = null;
-try {
-    int total = 0;
-    foreach (range(3) as i) {
-        total += missing[i];
-    }
-} catch (RuntimeException e) {
-    println("indexing:", e->getMessage());
-}
-try {
-    int i = 0;
-    while (i < len(missing)) {
-        i++;
-    }
-} catch (RuntimeException e) {
-    println("len:", e->getMessage());
-}
-
 // A loop that resizes an array (array_push is a call) reads it afresh.
 int[] growing = [1];
 int index = 0;

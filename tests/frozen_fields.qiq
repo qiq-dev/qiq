@@ -9,11 +9,11 @@ import gc_collect_cycles from "std/memory";
 
 // Frozen: a tree, set only by its constructor.
 class Tree {
-    public Tree left;
-    public Tree right;
+    public ?Tree left;
+    public ?Tree right;
     public int size;
 
-    function __construct(Tree left, Tree right) {
+    function __construct(?Tree left, ?Tree right) {
         this->left = left;
         this->right = right;
         this->size = 1 + (left == null ? 0 : left->size) + (right == null ? 0 : right->size);
@@ -27,17 +27,17 @@ function tree(int depth): Tree {
 // Frozen through a promoted parameter, and a field cleared later (null
 // can't make a cycle).
 class Link {
-    function __construct(public Link next) {}
+    function __construct(public ?Link next) {}
 }
 
 // Not frozen: set after the object is made.
 class Pair {
-    public Pair other;
+    public ?Pair other;
 }
 
 // Not frozen: the constructor gives `this` away.
 class Holder {
-    public Leaky held;
+    public ?Leaky held;
 }
 
 class Leaky {
@@ -51,7 +51,7 @@ class Leaky {
 
 // Not frozen: a closure made by the constructor captures `this`.
 class Captured {
-    public Captured self;
+    public ?Captured self;
     public function(): void later;
 
     function __construct() {
@@ -61,7 +61,7 @@ class Captured {
 
 // Not frozen: the constructor calls a method, which could store `this`.
 class Initialized {
-    public Initialized self;
+    public ?Initialized self;
 
     function __construct() {
         this->init();
@@ -91,12 +91,12 @@ class Owner {
 }
 
 class Pet {
-    public Owner owner;
+    public ?Owner owner;
 }
 
 // A child whose parent constructor gives `this` away.
 class Base {
-    public Base self;
+    public ?Base self;
 
     function __construct(Base[] all) {
         all[] = this;
@@ -104,9 +104,9 @@ class Base {
 }
 
 final class Derived extends Base {
-    public Derived next;
+    public ?Derived next;
 
-    function __construct(Base[] all, Derived next) {
+    function __construct(Base[] all, ?Derived next) {
         parent::__construct(all);
         this->next = next;
     }
@@ -128,7 +128,7 @@ function pairs(): void {
     Pair b = new Pair();
     a->other = b;
     b->other = a;
-    println("pair", a->other->other == a);
+    println("pair", a->other?->other == a);
 }
 
 function leaky(): void {
@@ -158,7 +158,7 @@ function owners(): void {
     Pet pet = new Pet();
     Owner owner = new Owner(pet);
     pet->owner = owner;
-    println("owner", pet->owner->pet == pet);
+    println("owner", pet->owner?->pet == pet);
 }
 
 function derived(): void {

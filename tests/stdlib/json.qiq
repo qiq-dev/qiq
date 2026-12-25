@@ -1,18 +1,18 @@
 // json_encode and json_decode. json_decode decodes into the type its result
 // is used as, checking the JSON against it.
 class Address {
-    public string city;
+    public late string city;
     public string[] lines;
 }
 
 class User {
-    public string name;
+    public late string name;
     public int age;
     public bool admin;
     public string[] tags;
-    public Address address;
+    public late Address address;
     public map[string, int] scores;
-    private string password;
+    private late string password;
 }
 
 string text = "{\"name\": \"Ada\", \"age\": 36, \"admin\": true, \"tags\": [\"math\", \"code\"], \"address\": {\"city\": \"London\", \"lines\": [\"12 Main St\"]}, \"scores\": {\"b\": 2, \"a\": 1}, \"unknown\": [1, 2]}";

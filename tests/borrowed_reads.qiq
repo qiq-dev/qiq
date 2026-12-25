@@ -9,7 +9,7 @@
 class Point {
     public double x;
     public string name;
-    public Point next;
+    public ?Point next;
     function __construct(double x, string name) {
         this->x = x;
         this->name = name;
@@ -43,21 +43,12 @@ function work(): void {
         total += grid->points[i]->x + grid->rows[i][2] + grid->rows[len(grid->rows) - 1 - i][0];
         names = names + grid->points[i]->name;
         if (grid->points[i]->next != null) {
-            names = names + "<" + grid->points[i]->next->name;
+            names = names + "<" + (grid->points[i]->next?->name ?? "");
         }
         total += to_double(grid->lists["l" + to_string(i)][1]);
         i++;
     }
     println(total, names);
-
-    // A read of a property through an element that's null throws, partway
-    // through an expression whose other temporaries are still released.
-    Point[] some = [new Point(1.0, "a"), null];
-    try {
-        println(some[0]->name + some[1]->name);
-    } catch (RuntimeException e) {
-        println(e->getMessage());
-    }
 
     // After an element is replaced, reads through it see the new one, and
     // the old one is freed.

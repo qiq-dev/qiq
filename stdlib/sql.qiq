@@ -17,7 +17,7 @@
 // the SQL text, so they can't change what the statement does (SQL
 // injection). Errors throw DatabaseException.
 
-import Exception, DatabaseException, InvalidArgumentException from "exceptions";
+import Exception, DatabaseException, InvalidArgumentException, OutOfRangeException from "exceptions";
 import implode, str_contains from "string";
 import DateTime from "date";
 import Iterator from "iterators";
@@ -61,7 +61,7 @@ final class __Result {
     public byte[] textBytes;
     public int[] textStarts;
     // Text cells already made into strings, by index; null until read.
-    public string[] texts;
+    public ?string[] texts;
     public byte[] blobs;
     public int[] blobStarts;
 
@@ -70,23 +70,25 @@ final class __Result {
         this->columns = __sql_columns();
         this->kinds = __sql_kinds();
         this->values = __sql_values();
-        this->doubles = __sql_doubles();
-        this->textBytes = __sql_text_bytes();
-        this->textStarts = __sql_text_starts();
-        if (this->textStarts != null) {
-            this->texts = new string[len(this->textStarts) - 1];
+        // null when the rows have no such cells: then they're never read.
+        this->doubles = __sql_doubles() ?? [];
+        this->textBytes = __sql_text_bytes() ?? [];
+        this->textStarts = __sql_text_starts() ?? [];
+        if (len(this->textStarts) > 0) {
+            this->texts = new ?string[len(this->textStarts) - 1];
         }
-        this->blobs = __sql_blobs();
-        this->blobStarts = __sql_blob_starts();
+        this->blobs = __sql_blobs() ?? [];
+        this->blobStarts = __sql_blob_starts() ?? [];
     }
 
     // Text cell `index` as a string, made when first read.
     function text(int index): string {
-        string made = this->texts[index];
-        if (made == null) {
-            made = __sql_text(this->textBytes, this->textStarts[index], this->textStarts[index + 1]);
-            this->texts[index] = made;
+        ?string cached = this->texts[index];
+        if (cached != null) {
+            return cached;
         }
+        string made = __sql_text(this->textBytes, this->textStarts[index], this->textStarts[index + 1]);
+        this->texts[index] = made;
         return made;
     }
 
@@ -102,8 +104,8 @@ final class __Result {
             }
             return -1;
         }
-        if (this->positions == null) {
-            this->positions = {};
+        // Empty until built: there are more than 8 columns here.
+        if (len(this->positions) == 0) {
             foreach (this->columns as index => name) {
                 if (!map_key_exists(name, this->positions)) {
                     this->positions[name] = index;
@@ -138,8 +140,13 @@ final class Row {
 
     private function mismatch(string column, int kind, string wanted): DatabaseException {
         if (kind == 5) {
-            return new DatabaseException(sprintf("column '%s' is NULL; check with isNull first, or read it with a fallback, as %sOr(\"%s\", fallback)",
-                column, wanted, column));
+            // getString, getBytes, and getDateTime have an OrNull form;
+            // the others have an Or form, which takes a fallback.
+            string fallback = wanted == "getString" || wanted == "getBytes" || wanted == "getDateTime"
+                ? sprintf("%sOrNull(\"%s\") ?? fallback", wanted, column)
+                : sprintf("%sOr(\"%s\", fallback)", wanted, column);
+            return new DatabaseException(sprintf("column '%s' is NULL; check with isNull first, or read it with a fallback, as %s",
+                column, fallback));
         }
         string[] names = ["", "an int", "a double", "a string", "bytes", "NULL", "a decimal"];
         string[] getters = ["", "getInt", "getDouble", "getString", "getBytes", "", "getDouble or getString"];
@@ -150,11 +157,7 @@ final class Row {
     // The column names, in the order the query gives them.
     function columns(): string[] {
         // A copy: the result's array is shared with later queries.
-        string[] names = new string[len(this->result->columns)];
-        foreach (this->result->columns as index => name) {
-            names[index] = name;
-        }
-        return names;
+        return this->result->columns[:];
     }
 
     // Whether the result has a column named `column`.
@@ -172,6 +175,32 @@ final class Row {
         if (this->isNull(column)) {
             throw new DatabaseException(sprintf("column '%s' is NULL, and %s can't be null", column, what));
         }
+    }
+
+    // For queryAs: a column read into `what`, which can't be null; throws
+    // when it's NULL, as __requireValue does.
+    function __stringValue(string column, string what): string {
+        ?string value = this->getStringOrNull(column);
+        if (value == null) {
+            throw new DatabaseException(sprintf("column '%s' is NULL, and %s can't be null", column, what));
+        }
+        return value;
+    }
+
+    function __bytesValue(string column, string what): byte[] {
+        ?(byte[]) value = this->getBytesOrNull(column);
+        if (value == null) {
+            throw new DatabaseException(sprintf("column '%s' is NULL, and %s can't be null", column, what));
+        }
+        return value;
+    }
+
+    function __dateTimeValue(string column, string what): DateTime {
+        ?DateTime value = this->getDateTimeOrNull(column);
+        if (value == null) {
+            throw new DatabaseException(sprintf("column '%s' is NULL, and %s can't be null", column, what));
+        }
+        return value;
     }
 
     // An INTEGER column. Throws when it's NULL or holds another type.
@@ -265,10 +294,20 @@ final class Row {
         return this->getBool(column);
     }
 
-    // A TEXT column (or a PostgreSQL numeric, as its exact text), or null
-    // when it's NULL (so `?? ""` gives a default).
-    // Text that isn't valid UTF-8 can only be read with getBytes.
+    // A TEXT column (or a PostgreSQL numeric, as its exact text). Throws
+    // when it's NULL or holds another type; getStringOrNull gives null for
+    // NULL. Text that isn't valid UTF-8 can only be read with getBytes.
     function getString(string column): string {
+        int cell = this->cell(column);
+        int kind = this->result->kinds[cell];
+        if (kind != 3 && kind != 6) {
+            throw this->mismatch(column, kind, "getString");
+        }
+        return this->result->text(this->result->values[cell]);
+    }
+
+    // A TEXT column, or null when it's NULL (so `?? ""` gives a default).
+    function getStringOrNull(string column): ?string {
         int cell = this->cell(column);
         int kind = this->result->kinds[cell];
         if (kind == 5) {
@@ -282,12 +321,18 @@ final class Row {
 
     // A BLOB column, or null when it's NULL. Also reads TEXT that isn't
     // valid UTF-8.
+    function getBytesOrNull(string column): ?(byte[]) {
+        if (this->isNull(column)) {
+            return null;
+        }
+        return this->getBytes(column);
+    }
+
+    // A BLOB column (or TEXT that isn't valid UTF-8). Throws when it's NULL
+    // or holds another type.
     function getBytes(string column): byte[] {
         int cell = this->cell(column);
         int kind = this->result->kinds[cell];
-        if (kind == 5) {
-            return null;
-        }
         if (kind != 4) {
             throw this->mismatch(column, kind, "getBytes");
         }
@@ -299,12 +344,17 @@ final class Row {
     // such as a PostgreSQL timestamptz or a MySQL DATETIME (see
     // DateTime::parse; a time without an offset is in `zone`, or the
     // default zone), or an INTEGER Unix timestamp.
-    function getDateTime(string column, string zone = null): DateTime {
-        int cell = this->cell(column);
-        int kind = this->result->kinds[cell];
-        if (kind == 5) {
+    function getDateTimeOrNull(string column, ?string zone = null): ?DateTime {
+        if (this->isNull(column)) {
             return null;
         }
+        return this->getDateTime(column, zone);
+    }
+
+    // The same, throwing when the column is NULL.
+    function getDateTime(string column, ?string zone = null): DateTime {
+        int cell = this->cell(column);
+        int kind = this->result->kinds[cell];
         if (kind == 1) {
             return DateTime::fromTimestamp(this->result->values[cell], zone);
         }
@@ -322,8 +372,8 @@ final class Row {
 
     // The row as text, for printing and debugging: each column's value
     // written as print writes it, NULL as null, and bytes as "(N bytes)".
-    function toMap(): map[string, string] {
-        map[string, string] row = {};
+    function toMap(): map[string, ?string] {
+        map[string, ?string] row = {};
         foreach (this->result->columns as index => name) {
             if (map_key_exists(name, row)) {
                 continue;
@@ -381,9 +431,9 @@ final class Cursor implements Iterator<Row> {
         int fetched = __sql_fetch(this->handle, count);
         __Result result = new __Result();
         int width = len(result->columns);
-        Row[] rows = new Row[fetched];
+        Row[] rows = [];
         foreach (range(fetched) as index) {
-            rows[index] = new Row(result, index * width);
+            array_push(rows, new Row(result, index * width));
         }
         return rows;
     }
@@ -397,14 +447,23 @@ final class Cursor implements Iterator<Row> {
         return this->at < len(this->batch);
     }
 
-    // The next row, or null after the last.
+    // The next row. Throws OutOfRangeException after the last: check
+    // hasNext() first, as foreach does.
     function next(): Row {
         if (!this->hasNext()) {
-            return null;
+            throw new OutOfRangeException("Cursor::next: there are no rows left; check hasNext() first");
         }
         Row row = this->batch[this->at];
         this->at++;
         return row;
+    }
+
+    // The next row, or null after the last (for nextAs).
+    function __nextOrNull(): ?Row {
+        if (!this->hasNext()) {
+            return null;
+        }
+        return this->next();
     }
 
     // Up to `count` more rows: fewer only at the end, and none after it.
@@ -472,16 +531,16 @@ final class Database {
         int count = __sql_run(this->handle, sql, 1);
         __Result result = new __Result();
         int width = len(result->columns);
-        Row[] rows = new Row[count];
+        Row[] rows = [];
         foreach (range(count) as index) {
-            rows[index] = new Row(result, index * width);
+            array_push(rows, new Row(result, index * width));
         }
         return rows;
     }
 
     // The first row of a query, or null when there is none. The rest of the
     // rows aren't read.
-    function queryOne(string sql, ...): Row {
+    function queryOne(string sql, ...): ?Row {
         int count = __sql_run(this->handle, sql, 2);
         __Result result = new __Result();
         if (count == 0) {

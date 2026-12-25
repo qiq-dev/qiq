@@ -1,10 +1,10 @@
 // if, else, while, and foreach take a single statement without braces.
 class Node {
-    function __construct(public int value, public Node next = null) {}
+    function __construct(public int value, public ?Node next = null) {}
 }
 class Leaf extends Node {}
 
-function sum(Node node): int {
+function sum(?Node node): int {
     if (node == null) return 0;
     return node->value + sum(node->next);
 }

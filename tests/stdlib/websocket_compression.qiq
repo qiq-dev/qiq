@@ -10,9 +10,17 @@ import base64_encode_bytes, random_bytes from "std/crypto";
 import exec, getpid from "std/os";
 import usleep from "std/time";
 
+// The message a test expects to arrive.
+function got(?WebSocketMessage message): WebSocketMessage {
+    if (message == null) {
+        throw new Exception("the connection closed before a message arrived");
+    }
+    return message;
+}
+
 Job server = launch(function(): void {
     http_serve("127.0.0.1:18768", function(Request r, ResponseWriter w): void {
-        WebSocket ws = websocket_accept(r, w, compression: r->path != "/plain", maxMessageSize: 5000000);
+        ?WebSocket ws = websocket_accept(r, w, compression: r->path != "/plain", maxMessageSize: 5000000);
         if (ws == null) {
             return;
         }
@@ -31,14 +39,14 @@ bool intact = true;
 foreach (range(40) as i) {
     string text = str_repeat("message " + to_string(i) + " ", i * 50 + 1);
     client->send(text);
-    intact = intact && client->receive()->text() == text;
+    intact = intact && got(client->receive())->text() == text;
 }
 byte[] binary = random_bytes(3000);
 client->sendBytes(binary);
-intact = intact && client->receive()->bytes() == binary;
+intact = intact && got(client->receive())->bytes() == binary;
 string big = str_repeat("abcdefgh", 500000);
 client->send(big);
-intact = intact && client->receive()->text() == big;
+intact = intact && got(client->receive())->text() == big;
 println("42 echoes intact:", intact);
 client->close();
 println("closed:", client->closeCode());
@@ -48,7 +56,7 @@ WebSocket plain = WebSocket::connect(base + "/plain", compression: true);
 WebSocket uncompressed = WebSocket::connect(base + "/");
 println("server without compression:", plain->compressed(), "| client without:", uncompressed->compressed());
 plain->send(str_repeat("x", 1000));
-println(len(plain->receive()->text()));
+println(len(got(plain->receive())->text()));
 plain->close();
 uncompressed->close();
 
@@ -59,8 +67,8 @@ function answer(string offer): string {
         + base64_encode_bytes(random_bytes(16)) + "\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Extensions: " + offer
         + "\r\n\r\n");
     string extensions = "(none)";
-    string line = socket->readLine();
-    while (line != "") {
+    ?string line = socket->readLine();
+    while (line != null && line != "") {
         if (str_starts_with(line, "Sec-WebSocket-Extensions: ")) {
             extensions = substr(line, 26);
         }

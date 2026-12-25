@@ -14,7 +14,7 @@ class Post {
 class Repository<T: object> {
     function __construct(private Database db, private string table) {}
 
-    function find(int id): T {
+    function find(int id): ?T {
         return this->db->queryOneAs("select * from " + this->table + " where id = ?", id);
     }
 
@@ -25,7 +25,7 @@ class Repository<T: object> {
     function each(function(T): void visit): void {
         Cursor rows = this->db->cursor("select * from " + this->table + " order by id");
         while (true) {
-            T row = rows->nextAs();
+            ?T row = rows->nextAs();
             if (row == null) { break; }
             visit(row);
         }
@@ -41,7 +41,7 @@ db->execute("insert into posts (title) values (?)", "Hello");
 
 Repository<User> users = new Repository<User>(db, "users");
 Repository<Post> posts = new Repository<Post>(db, "posts");
-println(users->find(1)->name, users->find(2)->age);
+println(users->find(1)?->name, users->find(2)?->age);
 println(len(users->all()), posts->all()[0]->title);
 users->each(function(User u): void { println("each:", u->name); });
 println(users->find(99) == null);

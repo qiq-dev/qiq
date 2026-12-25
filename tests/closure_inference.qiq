@@ -47,6 +47,9 @@ function adder(int n): function(int): int {
 println(adder(5)(1));
 class Button {
     public function(string): string onClick;
+    function __construct() {
+        this->onClick = fn(string label) => label;
+    }
 }
 Button button = new Button();
 button->onClick = fn(label) => f"clicked {label}";

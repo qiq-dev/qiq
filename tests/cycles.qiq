@@ -6,7 +6,7 @@ import gc_collect_cycles from "std/memory";
 // QIQ_DEBUG_MEMORY=1 to check that every cycle is freed.
 class Node {
     public int id = 0;
-    public Node other = null;
+    public ?Node other = null;
     public Node[] list = [];
     public map[string, Node] named = {};
     public string label = "";
@@ -65,8 +65,9 @@ while (round < 20) {
     }
     Node keeper = new Node();
     keeper->id = round;
-    keeper->other = new Node();
-    keeper->other->other = keeper;
+    Node partner = new Node();
+    keeper->other = partner;
+    partner->other = keeper;
     keeper->label = "kept " + to_string(round);
     kept[] = keeper;
     ring(500);
@@ -80,7 +81,7 @@ function check(Node[] nodes): int {
     int sum = 0;
     foreach (nodes as node) {
         sum += node->id;
-        if (node->other->other != node) {
+        if (node->other?->other != node) {
             println("a kept cycle was broken");
         }
     }

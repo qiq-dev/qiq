@@ -6,7 +6,7 @@
 
 class Node {
     public string name;
-    public Node next;
+    public ?Node next;
     public int[] scores;
 
     function __construct(string name) {
@@ -52,15 +52,17 @@ function work(int round): int {
 
     // Objects that point to other objects.
     Node head = new Node("a");
-    head->next = new Node("b");
-    head->next->next = new Node("c");
-    head->next = head->next->next;
-    total = total + len(head->label() + head->next->label());
+    Node second = new Node("b");
+    Node third = new Node("c");
+    head->next = second;
+    second->next = third;
+    head->next = third;
+    total = total + len(head->label() + third->label());
 
     // A cycle, freed by the cycle collector once work() returns.
     Node other = new Node("d");
     other->next = head;
-    head->next->next = other;
+    third->next = other;
 
     // Exceptions, caught here and thrown from deeper calls.
     string[] inputs = ["#1", "x", "#22", "y"];

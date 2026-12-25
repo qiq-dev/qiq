@@ -44,7 +44,7 @@ class Response {
     }
 
     // A header's value, by name in any case, or null if it wasn't sent.
-    function header(string name): string {
+    function header(string name): ?string {
         return this->headers[strtolower(name)] ?? null;
     }
 
@@ -73,17 +73,17 @@ class Response {
 // are added to qiq's defaults (User-Agent, Accept, Accept-Encoding: gzip,
 // Connection: close), replacing any with the same name. `timeout` limits
 // each connect, read, and write, in seconds.
-function http_request(string method, string url, string body = null, map[string, string] headers = null,
+function http_request(string method, string url, ?string body = null, map[string, string] headers = {},
     int timeout = 30): Response {
     string verb = strtoupper(method);
     string current = url;
-    string payload = body;
+    ?string payload = body;
     map[string, string] sent = headers;
     int redirects = 0;
     while (true) {
         Response response = __http_send(verb, current, payload, sent, timeout);
         int status = response->status;
-        string location = response->header("location");
+        ?string location = response->header("location");
         bool redirected = status == 301 || status == 302 || status == 303 || status == 307 || status == 308;
         if (!redirected || location == null) {
             return response;
@@ -100,7 +100,7 @@ function http_request(string method, string url, string body = null, map[string,
             payload = null;
         }
         // Credentials don't follow a redirect to another host.
-        if (sent != null && __http_parse(next)[1] != __http_parse(current)[1]) {
+        if (__http_parse(next)[1] != __http_parse(current)[1]) {
             map[string, string] kept = {};
             foreach (sent as name => value) {
                 if (strtolower(name) != "authorization") {
@@ -113,11 +113,11 @@ function http_request(string method, string url, string body = null, map[string,
     }
 }
 
-function http_get(string url, map[string, string] headers = null, int timeout = 30): Response {
+function http_get(string url, map[string, string] headers = {}, int timeout = 30): Response {
     return http_request("GET", url, null, headers, timeout);
 }
 
-function http_post(string url, string body = "", map[string, string] headers = null, int timeout = 30): Response {
+function http_post(string url, string body = "", map[string, string] headers = {}, int timeout = 30): Response {
     return http_request("POST", url, body, headers, timeout);
 }
 
@@ -288,7 +288,7 @@ function __http_header_value(string text, string what): string {
     return text;
 }
 
-function __http_send(string method, string url, string body, map[string, string] headers, int timeout): Response {
+function __http_send(string method, string url, ?string body, map[string, string] headers, int timeout): Response {
     string[] parts = __http_parse(url);
     int port = 0;
     try {
@@ -316,18 +316,16 @@ function __http_send(string method, string url, string body, map[string, string]
     // The body is decompressed here unless the caller asked for an encoding
     // themselves, and then gets it as it came.
     bool decompress = true;
-    if (headers != null) {
-        foreach (headers as name => value) {
-            if (strtolower(name) == "accept-encoding") {
-                decompress = false;
-            }
-            foreach (map_keys(fields) as existing) {
-                if (strtolower(existing) == strtolower(name)) {
-                    unset(fields[existing]);
-                }
-            }
-            fields[__http_header_value(name, "header names")] = __http_header_value(value, "header values");
+    foreach (headers as name => value) {
+        if (strtolower(name) == "accept-encoding") {
+            decompress = false;
         }
+        foreach (map_keys(fields) as existing) {
+            if (strtolower(existing) == strtolower(name)) {
+                unset(fields[existing]);
+            }
+        }
+        fields[__http_header_value(name, "header names")] = __http_header_value(value, "header values");
     }
     string request = method + " " + __http_header_value(parts[3], "paths") + " HTTP/1.1\r\n";
     foreach (fields as name => value) {
@@ -347,7 +345,7 @@ function __http_send(string method, string url, string body, map[string, string]
         string reason = "";
         map[string, string] received = {};
         while (status >= 100 && status < 200 && status != 101) {
-            string line = socket->readLine();
+            ?string line = socket->readLine();
             if (line == null) {
                 throw new NetworkException(parts[1] + " closed the connection without responding");
             }
@@ -362,13 +360,13 @@ function __http_send(string method, string url, string body, map[string, string]
             }
             reason = words[2] ?? "";
             received = {};
-            string header = socket->readLine();
+            ?string header = socket->readLine();
             while (header != null && header != "") {
                 int colon = strpos(header, ":");
                 if (colon > 0) {
                     string name = strtolower(trim(substr(header, 0, colon)));
                     string value = trim(substr(header, colon + 1));
-                    string earlier = received[name] ?? null;
+                    ?string earlier = received[name] ?? null;
                     if (earlier != null) {
                         value = earlier + ", " + value;
                     }
@@ -381,15 +379,16 @@ function __http_send(string method, string url, string body, map[string, string]
         // The body: none, chunked, a known length, or until the connection closes.
         byte[] content;
         string encoding = strtolower(received["transfer-encoding"] ?? "");
-        string length = received["content-length"] ?? null;
+        ?string length = received["content-length"] ?? null;
         if (method == "HEAD" || status == 204 || status == 304) {
             content = [];
         } else if (str_contains(encoding, "chunked")) {
             while (true) {
-                string sizeLine = socket->readLine();
-                if (sizeLine == null) {
+                ?string read = socket->readLine();
+                if (read == null) {
                     throw new NetworkException(parts[1] + " closed the connection in the middle of the response");
                 }
+                string sizeLine = read;
                 int extension = strpos(sizeLine, ";");
                 if (extension >= 0) {
                     sizeLine = substr(sizeLine, 0, extension);
@@ -402,7 +401,7 @@ function __http_send(string method, string url, string body, map[string, string]
                 socket->readLine();
             }
             // Trailer headers, up to the blank line.
-            string trailer = socket->readLine();
+            ?string trailer = socket->readLine();
             while (trailer != null && trailer != "") {
                 trailer = socket->readLine();
             }

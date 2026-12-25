@@ -7,7 +7,7 @@
 
 // A tree whose nodes and their parent refer to each other.
 class Tree {
-    private Node root = null;
+    private ?Node root = null;
 
     function add(string name): Node {
         Node node = new Node(name, this);
@@ -41,7 +41,7 @@ class Shop {
         return new Box<int>(Later::COUNT);
     }
 
-    function label(Size size = null): string {
+    function label(?Size size = null): string {
         return (size ?? Size::Large)->name;
     }
 

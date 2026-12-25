@@ -19,7 +19,7 @@ foreach (shapes as shape) {
     println(shape instanceof Circle, shape instanceof Square, shape instanceof Cube, shape instanceof Shape,
         !shape instanceof Circle);
 }
-Shape none = null;
+?Shape none = null;
 println(none instanceof Shape, none instanceof Circle);
 
 // Bindings: the members of the class it's checked to be.

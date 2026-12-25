@@ -11,7 +11,7 @@ class Box {
     }
 }
 
-function names(Box[] boxes): string {
+function names(?Box[] boxes): string {
     string text = "";
     foreach (boxes as box) {
         text = text + (box == null ? "-" : to_string(box->n));
@@ -19,23 +19,31 @@ function names(Box[] boxes): string {
     return text;
 }
 
-function swapped(Box[] boxes, int i, int j): string {
-    Box held = boxes[i];
+function sortedNames(Box[] boxes): string {
+    string text = "";
+    foreach (boxes as box) {
+        text = text + to_string(box->n);
+    }
+    return text;
+}
+
+function swapped(?Box[] boxes, int i, int j): string {
+    ?Box held = boxes[i];
     boxes[i] = boxes[j];
     boxes[j] = held;
     return names(boxes);
 }
 
 // The same, with `held` used after: not a swap the compiler shortcuts.
-function plain(Box[] boxes, int i, int j): string {
-    Box held = boxes[i];
+function plain(?Box[] boxes, int i, int j): string {
+    ?Box held = boxes[i];
     boxes[i] = boxes[j];
     boxes[j] = held;
     string after = held == null ? "" : "";
     return names(boxes) + after;
 }
 
-function boxes(): Box[] {
+function boxes(): ?Box[] {
     return [new Box(1), new Box(2), null, new Box(4)];
 }
 
@@ -43,8 +51,8 @@ function boxes(): Box[] {
 // range (which throw before anything changes).
 int[][] pairs = [[0, 3], [3, 0], [1, 1], [2, 0], [0, 4], [5, 1], [-1, 0]];
 foreach (pairs as pair) {
-    Box[] a = boxes();
-    Box[] b = boxes();
+    ?Box[] a = boxes();
+    ?Box[] b = boxes();
     string x = "";
     string y = "";
     try {
@@ -103,4 +111,4 @@ while (pass < len(sorting)) {
     }
     pass++;
 }
-println(names(sorting));
+println(sortedNames(sorting));

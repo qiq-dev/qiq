@@ -15,7 +15,7 @@ function middle(string text): string {
 }
 println(middle("[x]"), middle(f"({s[0:2]})"));
 // ?? gives the fallback for an index out of range, or a null string.
-string none = null;
+?string none = null;
 println(s[0] ?? '?', s[50] ?? '?', s[-1] ?? '?', none[0] ?? '?');
 foreach ([20, -1] as wrong) {
     try {
@@ -23,11 +23,6 @@ foreach ([20, -1] as wrong) {
     } catch (OutOfRangeException e) {
         println(e->getMessage());
     }
-}
-try {
-    println(none[0:1]);
-} catch (RuntimeException e) {
-    println(e->getMessage());
 }
 
 // Arrays: a new array, sharing the objects the original holds.

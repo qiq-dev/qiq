@@ -8,7 +8,7 @@ import gc_collect_cycles from "std/memory";
 // still held them).
 class Node {
     public int id = 0;
-    public Node other = null;
+    public ?Node other = null;
 }
 
 function pairs(int count): Node[] {

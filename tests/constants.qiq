@@ -22,7 +22,7 @@ class Http implements Limits {
     public int limit = self::MAX_ITEMS;
     public double ratio = -0.5;
     public string label = "unset";
-    public Http next = null;
+    public ?Http next = null;
 
     function __construct() {
         // Defaults are set before the constructor runs.

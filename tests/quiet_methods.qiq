@@ -38,20 +38,6 @@ function sum(Shape[] shapes): double {
     return total;
 }
 
-// A null among quiet calls still throws.
-function withNull(): void {
-    Shape[] shapes = [new Circle(1.0), new Square(2.0)];
-    Shape missing = null;
-    shapes[] = missing;
-    shapes[] = new Square(3.0);
-    try {
-        println(sum(shapes));
-    } catch (Exception e) {
-        println("error:", e->getMessage());
-    }
-    println(sum([new Circle(1.0), new Square(2.0)]));
-}
-
 // One implementation that can throw: every call through Measure keeps
 // its check.
 interface Measure {
@@ -180,7 +166,6 @@ function crates(): void {
     }
 }
 
-withNull();
 crates();
 sizes();
 shelves();

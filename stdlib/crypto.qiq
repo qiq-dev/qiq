@@ -245,9 +245,9 @@ final class SealingKey {
     // The key toBytes() gave: 32 bytes. Throws InvalidArgumentException
     // for any other length.
     static function fromBytes(byte[] bytes): SealingKey {
-        if (bytes == null || len(bytes) != 32) {
+        if (len(bytes) != 32) {
             throw new InvalidArgumentException("SealingKey::fromBytes: a sealing key is 32 bytes, found "
-                + (bytes == null ? "null" : to_string(len(bytes))));
+                + to_string(len(bytes)));
         }
         return new SealingKey(bytes[:]);
     }
@@ -289,7 +289,7 @@ final class SealingPublicKey {
     // The key toBytes() gave: 1216 bytes. Throws InvalidArgumentException if
     // it isn't one.
     static function fromBytes(byte[] bytes): SealingPublicKey {
-        if (bytes == null || !__box_public_valid(bytes)) {
+        if (!__box_public_valid(bytes)) {
             throw new InvalidArgumentException("SealingPublicKey::fromBytes: this isn't a sealing public key (1216 bytes from toBytes)");
         }
         return new SealingPublicKey(bytes[:]);

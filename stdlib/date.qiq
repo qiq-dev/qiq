@@ -59,12 +59,12 @@ extern function usleep(int microseconds): void;
 // (date_default_timezone_set's, or the system's). Zone data comes from the
 // system's zoneinfo files, or the copy built into qiq when there are none.
 
-extern function __zone_name(string zone): string;
+extern function __zone_name(?string zone): string;
 extern function __zone_offset(string zone, int seconds): int;
 extern function __zone_local_to_utc(string zone, int local, int prefer): int;
 extern function __datetime_now(): int;
 extern function __datetime_format(string format, int micros, string zone): string;
-extern function __datetime_parse(string text, string format, string zone): int;
+extern function __datetime_parse(string text, ?string format, ?string zone): int;
 extern function __datetime_parsed_zone(): string;
 extern function __datetime_check(int year, int month, int day, int hour, int minute, int second, int microsecond,
     string caller): void;
@@ -149,7 +149,7 @@ final class Duration {
     function isZero(): bool { return this->micros == 0; }
 
     function equals(Duration other): bool {
-        return other != null && this->micros == other->micros;
+        return this->micros == other->micros;
     }
 
     function compareTo(Duration other): int {
@@ -264,25 +264,25 @@ final class DateTime {
     }
 
     // The current time, in `zone` (or the default zone).
-    static function now(string zone = null): DateTime {
+    static function now(?string zone = null): DateTime {
         return new DateTime(__datetime_now(), __zone_name(zone));
     }
 
     // A date and time on `zone`'s clock. Throws InvalidArgumentException for
     // fields that don't make a date or time, such as April 31.
     static function of(int year, int month, int day, int hour = 0, int minute = 0, int second = 0, int microsecond = 0,
-        string zone = null): DateTime {
+        ?string zone = null): DateTime {
         __datetime_check(year, month, day, hour, minute, second, microsecond, "DateTime::of");
         return DateTime::atLocal(year, month, day, hour, minute, second, microsecond, __zone_name(zone));
     }
 
     // The instant `seconds` after 1970-01-01 00:00:00 UTC (a Unix timestamp).
-    static function fromTimestamp(int seconds, string zone = null): DateTime {
+    static function fromTimestamp(int seconds, ?string zone = null): DateTime {
         return new DateTime(seconds * 1000000, __zone_name(zone));
     }
 
     // The instant `microseconds` after 1970-01-01 00:00:00 UTC.
-    static function fromTimestampMicros(int microseconds, string zone = null): DateTime {
+    static function fromTimestampMicros(int microseconds, ?string zone = null): DateTime {
         return new DateTime(microseconds, __zone_name(zone));
     }
 
@@ -292,7 +292,7 @@ final class DateTime {
     // letters, as in parse("22/11/2026 10:30", "d/m/Y H:i"). A time with an
     // offset or zone of its own is in it; others are in `zone` (or the
     // default zone). Throws InvalidArgumentException when it can't.
-    static function parse(string text, string format = null, string zone = null): DateTime {
+    static function parse(string text, ?string format = null, ?string zone = null): DateTime {
         int micros = __datetime_parse(text, format, zone);
         return new DateTime(micros, __datetime_parsed_zone());
     }
@@ -343,8 +343,8 @@ final class DateTime {
         return this->offsetSeconds;
     }
 
-    // The same instant on another zone's clock.
-    function withZone(string zone): DateTime {
+    // The same instant on another zone's clock (null: the default zone's).
+    function withZone(?string zone): DateTime {
         return new DateTime(this->micros, __zone_name(zone));
     }
 
@@ -444,7 +444,7 @@ final class DateTime {
     }
 
     function equals(DateTime other): bool {
-        return other != null && this->micros == other->micros;
+        return this->micros == other->micros;
     }
 
     // -1, 0, or 1, as this is before, at, or after `other`.
@@ -488,7 +488,7 @@ final class DateTime {
     // whose column has no zone (MySQL's DATETIME, which gets the time
     // without the offset) holds times that getDateTime reads back as the
     // same instants, and a column's text sorts in time order.
-    static function __sqlText(DateTime value): string {
+    static function __sqlText(?DateTime value): ?string {
         if (value == null) {
             return null;
         }

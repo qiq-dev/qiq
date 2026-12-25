@@ -15,7 +15,7 @@ class Box<T> {
 // can mention itself (Node<T> next) and other generic classes.
 class Node<T> {
     public T value;
-    public Node<T> next = null;
+    public ?Node<T> next = null;
 
     function __construct(T value) {
         this->value = value;
@@ -23,7 +23,7 @@ class Node<T> {
 }
 
 class LinkedList<T> implements Show {
-    private Node<T> head = null;
+    private ?Node<T> head = null;
     private int count = 0;
 
     function prepend(T value): LinkedList<T> {
@@ -36,7 +36,7 @@ class LinkedList<T> implements Show {
 
     function toArray(): T[] {
         T[] values = [];
-        Node<T> current = this->head;
+        ?Node<T> current = this->head;
         while (current != null) {
             array_push(values, current->value);
             current = current->next;
@@ -253,7 +253,7 @@ println(Lists::repeat("ab", 3), Lists::repeat(Money::class, 1));
 
 // T: object: any object type, so a T can be null.
 class Slot<T: object> {
-    public T value = null;
+    public ?T value = null;
 
     function isEmpty(): bool {
         return this->value == null;

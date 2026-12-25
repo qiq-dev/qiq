@@ -18,7 +18,7 @@ Job server = launch(function(): void {
             w->write("plain");
             return;
         }
-        WebSocket ws = websocket_accept(r, w, pingInterval: 1);
+        ?WebSocket ws = websocket_accept(r, w, pingInterval: 1);
         if (ws == null) {
             return;
         }

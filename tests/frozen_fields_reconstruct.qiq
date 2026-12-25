@@ -6,9 +6,9 @@
 import gc_collect_cycles from "std/memory";
 
 class Again {
-    public Again next;
+    public ?Again next;
 
-    function __construct(Again next) {
+    function __construct(?Again next) {
         this->next = next;
     }
 }

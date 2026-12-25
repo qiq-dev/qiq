@@ -25,7 +25,7 @@ println(len(people), people[1]["email"], people[0]);
 
 // Into and from objects: each column by name, converted to its property's type.
 class Product {
-    public string name;
+    public late string name;
     public double price;
     public int stock;
     public bool active;
@@ -51,10 +51,9 @@ foreach (range(1, 3) as n) {
 }
 writer->close();
 CsvReader reader = CsvReader::open("tests/csv_stream.csv");
-string[] record = reader->next();
-while (record != null) {
+while (reader->hasNext()) {
+    string[] record = reader->next();
     println(reader->line(), record[0], record[1], len(record[2]));
-    record = reader->next();
 }
 reader->close();
 reader->close();

@@ -8,9 +8,6 @@ function report(Exception e): void {
 }
 
 string text = "héllo wörld";
-string none = null;
-int[] noArray = null;
-map[string, int] noMap = null;
 
 println("common cases");
 println(len(text), len([1, 2, 3]), len({"a" => 1}));
@@ -37,40 +34,12 @@ foreach (numbers as number) {
 println(count);
 
 println("errors");
-try { println(len(none)); } catch (Exception e) { report(e); }
-try { println(len(noArray)); } catch (Exception e) { report(e); }
-try { println(len(noMap)); } catch (Exception e) { report(e); }
-try { println(none < "a"); } catch (Exception e) { report(e); }
-try { println("a" > none); } catch (Exception e) { report(e); }
-try { println(strcmp(none, "a")); } catch (Exception e) { report(e); }
 try { println(text[11]); } catch (Exception e) { report(e); }
 try { println(text[-1]); } catch (Exception e) { report(e); }
-try { println(none[0]); } catch (Exception e) { report(e); }
-try { println(none[0:1]); } catch (Exception e) { report(e); }
-try { println(substr(none, 0, 1)); } catch (Exception e) { report(e); }
-try { println(str_contains(none, "a")); } catch (Exception e) { report(e); }
-try { println(str_contains("a", none)); } catch (Exception e) { report(e); }
-try { println(str_ends_with(none, "a")); } catch (Exception e) { report(e); }
 try { println(ord("")); } catch (Exception e) { report(e); }
-try { println(ord(none)); } catch (Exception e) { report(e); }
 try { println(chr(0)); } catch (Exception e) { report(e); }
 try { println(chr(55296)); } catch (Exception e) { report(e); }
 try { println(chr(1114112)); } catch (Exception e) { report(e); }
-try {
-    foreach (none as letter) {
-        println(letter);
-    }
-} catch (Exception e) { report(e); }
-try {
-    foreach (noArray as number) {
-        println(number);
-    }
-} catch (Exception e) { report(e); }
-try {
-    foreach (noMap as key => value) {
-        println(key);
-    }
-} catch (Exception e) { report(e); }
 map[string, int] growing = {"a" => 1, "b" => 2};
 try {
     foreach (growing as key => value) {

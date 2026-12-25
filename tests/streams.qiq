@@ -16,7 +16,7 @@ out->close();                                // closing twice is harmless
 File log = File::open(path);
 try {
     int number = 0;
-    string line = log->readLine();
+    ?string line = log->readLine();
     while (line != null) {
         number = number + 1;
         if (str_starts_with(line, "ERROR")) {
@@ -32,7 +32,7 @@ try {
 File again = File::open(path, "r");
 int count = 0;
 while (!again->eof()) {
-    string line = again->readLine();
+    ?string line = again->readLine();
     count = count + 1;
 }
 again->close();

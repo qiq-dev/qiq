@@ -28,6 +28,6 @@ try {
 }
 
 string[] args = ["run"];
-string missing = null;
+?string missing = null;
 println(args[0] ?? "help", args[5] ?? "none", missing ?? "default");
 println(json_encode(stock));

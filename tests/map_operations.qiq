@@ -115,15 +115,6 @@ function strings(): void {
     seen[second] = seen[second] + 1;
     println(seen["ab"], len(seen));
 
-    // A null key throws, and doesn't upset the next search.
-    string missing = null;
-    try {
-        seen[missing] = 1;
-    } catch (RuntimeException e) {
-        println("caught:", e->getMessage());
-    }
-    println(seen["ab"]);
-
     // Character keys are strings too.
     map[char, int] letters = {};
     foreach ("banana" as letter) {

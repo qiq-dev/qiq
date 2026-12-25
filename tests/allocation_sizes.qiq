@@ -132,7 +132,7 @@ class Wide {
     public int g = 0;
     public int h = 0;
     public string label = "";
-    public Wide next = null;
+    public ?Wide next = null;
 }
 
 function text(int length, int seed): string {
@@ -200,7 +200,7 @@ while (round < 40) {
         i++;
     }
     // A chain of new objects, then all of it dropped at once.
-    Wide head = null;
+    ?Wide head = null;
     int n = 0;
     while (n < 2000) {
         Wide link = new Wide();

@@ -7,9 +7,9 @@ class User {
     function __toString(): string { return sprintf("#%d %s <%s> %d %s", this->id, this->name, this->email, this->age, this->admin); }
 }
 class Tag {
-    public string label;
+    public late string label;
     public int uses = 1;
-    public byte[] icon = null;
+    public ?(byte[]) icon = null;
 }
 
 Database db = Database::open("sqlite::memory:");
@@ -24,9 +24,9 @@ User[] users = db->queryAs("select * from users order by id");
 foreach (users as u) { println(u); }
 User[] names = db->queryAs("select id, name from users where id > ?", 1);
 println(names[0]);
-User ada = db->queryOneAs("select * from users where name = ?", "Ada");
-println(ada->name, ada->admin);
-User nobody = db->queryOneAs("select * from users where name = ?", "Nobody");
+?User ada = db->queryOneAs("select * from users where name = ?", "Ada");
+println(ada?->name, ada?->admin ?? false);
+?User nobody = db->queryOneAs("select * from users where name = ?", "Nobody");
 println(nobody == null);
 Tag[] tags = db->queryAs("select * from tags order by label");
 foreach (tags as t) { println(t->label, t->uses, t->icon); }

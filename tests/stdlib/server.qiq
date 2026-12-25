@@ -18,8 +18,8 @@ router->handle("/static/", named("static"));
 router->handle("/files/{path...}", named("files"));
 router->handle("POST /form", function(Request r, ResponseWriter w): void {
     w->status(201);
-    w->header("X-Name", r->form("name"));
-    w->write("hello " + r->form("name") + " page " + r->form("page"));
+    w->header("X-Name", r->form("name") ?? "");
+    w->write("hello " + (r->form("name") ?? "") + " page " + (r->form("page") ?? ""));
 });
 router->handle("/boom", function(Request r, ResponseWriter w): void {
     throw new RuntimeException("kaboom");
@@ -44,8 +44,9 @@ function show(Router router, string method, string target, string body = ""): vo
     }
     string extra = "";
     foreach (["Allow", "Location", "X-Name"] as name) {
-        if (w->getHeader(name) != null) {
-            extra = extra + " " + name + "=" + w->getHeader(name);
+        ?string value = w->getHeader(name);
+        if (value != null) {
+            extra = extra + " " + name + "=" + value;
         }
     }
     println(method, target, "->", w->statusCode(), trim(bytes_to_string(w->bytes())) + extra);

@@ -11,7 +11,7 @@ println(grid[1][0] + grid[2][0]);
 grid[2] = [7, 8, 9, 10];
 println(grid[2][3]);
 
-// `new int[][n]` makes n rows that start out null; fill them in.
+// `new int[][n]` makes n rows that start out empty; fill them in.
 function identity(int size): int[][] {
     int[][] matrix = new int[][size];
     int i = 0;

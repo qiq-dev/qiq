@@ -12,15 +12,15 @@ class Base {
 }
 
 class Server extends Base {
-    public string host;
+    public late string host;
     public int port = 80;
     public bool tls = true;
     public double weight = 0.5;
     public string[] tags = ["web"];
-    public map[string, int] limits = {"cpu" => 2};
+    public ?(map[string, int]) limits = {"cpu" => 2};
     public Level level = Level::Low;
     public ?int retries = 3;
-    public Server backup = null;
+    public ?Server backup = null;
     public int calls = 0;
 
     function __construct() {
@@ -39,7 +39,7 @@ println(plain->kind, plain->version, plain->backup == null, plain->calls);
 Server given = json_decode("{\"host\": \"b\", \"port\": 8080, \"tls\": false, \"tags\": [], \"limits\": null, \"level\": \"high\", \"retries\": null, \"version\": 2, \"backup\": {\"host\": \"c\"}}");
 println(given->port, given->tls, given->tags, given->limits == null, given->level->name, given->retries,
     given->version);
-println(given->backup->host, given->backup->port, given->backup->tags);
+println(given->backup?->host, given->backup?->port ?? 0, given->backup?->tags);
 
 // Each object gets its own default arrays and maps.
 Server[] servers = json_decode("[{\"host\": \"x\"}, {\"host\": \"y\"}]");
@@ -47,7 +47,7 @@ array_push(servers[0]->tags, "changed");
 println(servers[0]->tags, servers[1]->tags);
 
 // A key given twice keeps the last value; the replaced ones are released.
-Server twice = json_decode("{\"tags\": [\"one\"], \"tags\": [\"two\"]}");
+Server twice = json_decode("{\"host\": \"t\", \"tags\": [\"one\"], \"tags\": [\"two\"]}");
 println(twice->tags);
 
 // Many decodes, replacing and keeping reference defaults, don't leak or
@@ -55,6 +55,6 @@ println(twice->tags);
 int total = 0;
 foreach (range(20000) as i) {
     Server s = json_decode("{\"host\": \"h\", \"tags\": [\"a\", \"b\"]}");
-    total += len(s->tags) + len(s->limits);
+    total += len(s->tags) + len(s->limits ?? {});
 }
 println(total);

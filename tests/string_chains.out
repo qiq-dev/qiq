@@ -13,16 +13,8 @@ start
   (noisy n)
 tags <b> and <u> and n
 [null]
-caught: string is null
-  (noisy first)
-caught: string is null
-  (noisy first)
-caught: string is null
-caught: string is null
-caught: string is null
 32 33 777777777777777777777777777777777
 93 a-9223372036854775808b1c2d3e4f5g6h7i8j9k10l11m12n13o14p15q16r17s18t19u20v9223372036854775807w
-caught: string is null
 0:0;1:1;2:4;3:9;4:16;
 725      right|left      |*******stars|ababa bababa
 [    é] [ü    ] [hé] [    ñ] [éééééx]

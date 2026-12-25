@@ -12,6 +12,14 @@ import base64_encode_bytes, random_bytes from "std/crypto";
 import exec, getpid from "std/os";
 import usleep from "std/time";
 
+// The message a test expects to arrive.
+function got(?WebSocketMessage message): WebSocketMessage {
+    if (message == null) {
+        throw new Exception("the connection closed before a message arrived");
+    }
+    return message;
+}
+
 // How the server's WebSockets closed, printed at the end (sorted: the
 // server's tasks finish in their own time).
 string[] closes = [];
@@ -22,7 +30,7 @@ Job server = launch(function(): void {
             return;
         }
         w->header("Set-Cookie", "seen=1");
-        WebSocket ws = websocket_accept(r, w, ["v2", "v1"], maxMessageSize: 100000);
+        ?WebSocket ws = websocket_accept(r, w, ["v2", "v1"], maxMessageSize: 100000);
         if (ws == null) {
             return;
         }
@@ -44,13 +52,13 @@ string base = "ws://127.0.0.1:18764";
 WebSocket client = WebSocket::connect(base + "/echo", protocols: ["v1", "v2"]);
 println("protocol:", client->protocol(), client->isOpen());
 client->send("héllo, 世界");
-WebSocketMessage text = client->receive();
+WebSocketMessage text = got(client->receive());
 println(text->isText(), text->text());
 client->sendBytes([0, 1, 2, 255]);
-WebSocketMessage binary = client->receive();
+WebSocketMessage binary = got(client->receive());
 println(binary->isText(), binary->bytes());
 client->send("");
-println("empty:", len(client->receive()->text()));
+println("empty:", len(got(client->receive())->text()));
 
 // Eight tasks send 25 messages each, of up to 90 KB, while this one reads
 // the echoes: sends wait their turn, so every message arrives whole and in
@@ -66,7 +74,7 @@ foreach (range(8) as t) {
 map[int, int] expected = {};
 bool intact = true;
 foreach (range(200) as n) {
-    string[] parts = explode(":", client->receive()->text());
+    string[] parts = explode(":", got(client->receive())->text());
     int t = to_int(parts[0]);
     int i = to_int(parts[1]);
     if (i != (expected[t] ?? 0) || len(parts[2]) != (i * 3571 + t * 977) % 90000) {
@@ -120,7 +128,7 @@ try {
 Socket raw = Socket::connect("127.0.0.1", 18764);
 raw->write("GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: "
     + base64_encode_bytes(random_bytes(16)) + "\r\nSec-WebSocket-Version: 13\r\n\r\n");
-string status = raw->readLine();
+?string status = raw->readLine();
 while (raw->readLine() != "") {
 }
 raw->writeBytes([129, 2, 104, 105]);

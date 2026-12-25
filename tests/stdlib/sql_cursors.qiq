@@ -15,9 +15,8 @@ Row[] some = c->fetch(3);
 println(len(some), some[0]->getInt("n"), some[2]->getInt("n"));
 int total = 0;
 int count = 0;
-Row row = c->next();
-while (row != null) { total += row->getInt("n"); count++; row = c->next(); }
-println(count, total, c->next() == null, len(c->fetch(5)));
+while (c->hasNext()) { Row row = c->next(); total += row->getInt("n"); count++; }
+println(count, total, !c->hasNext(), len(c->fetch(5)));
 c->close();
 // a big batch, and stopping early
 Cursor d = db->cursor("select n from nums order by n");
@@ -26,19 +25,19 @@ Cursor early = db->cursor("select n from nums order by n");
 println(early->next()->getInt("n"));
 early->close();
 early->close();
-println("after close:", early->next() == null);
-println("db usable:", db->queryOne("select count(*) as c from nums")->getInt("c"));
+println("after close:", !early->hasNext());
+println("db usable:", db->queryOne("select count(*) as c from nums")?->getInt("c") ?? 0);
 // a statement with no rows
 Cursor f = db->cursor("update nums set label = ? where n = ?", "x", 1);
-println("update cursor:", f->next() == null, db->queryOne("select label from nums where n = 1")->getString("label"));
+println("update cursor:", !f->hasNext(), db->queryOne("select label from nums where n = 1")?->getString("label"));
 try { db->cursor("select * from nums where n = ?"); } catch (DatabaseException ex) { println("error:", ex->getMessage()); }
 try { db->cursor("select * from nope"); } catch (DatabaseException ex) { println("error:", ex->getMessage()); }
 // another statement while a cursor is open
 Cursor g = db->cursor("select n from nums order by n");
 g->next();
-try { println("during:", db->queryOne("select 7 as seven")->getInt("seven")); } catch (DatabaseException ex) { println("during error:", ex->getMessage()); }
+try { println("during:", db->queryOne("select 7 as seven")?->getInt("seven") ?? 0); } catch (DatabaseException ex) { println("during error:", ex->getMessage()); }
 g->close();
-println("after:", db->queryOne("select 8 as eight")->getInt("eight"));
+println("after:", db->queryOne("select 8 as eight")?->getInt("eight") ?? 0);
 Cursor h = db->cursor("select n from nums");
 h->next();
 db->close();
@@ -48,7 +47,7 @@ try { h->next(); h->next(); println("h ok"); } catch (DatabaseException ex) { pr
 db = Database::open("sqlite::memory:");
 db->executeScript("pragma foreign_keys = on; create table teams (id integer primary key); create table users (id integer primary key, email text unique, name text not null, age int check (age >= 0), team int references teams(id));");
 db->execute("insert into users (email, name) values (?, ?)", "ada@example.com", "Ada");
-function attempt(Database db, string sql, string email, string name, int age, int team): void {
+function attempt(Database db, string sql, string email, ?string name, int age, int team): void {
     try {
         db->execute(sql, email, name, age, team);
     } catch (UniqueViolationException e) {
@@ -61,7 +60,7 @@ function attempt(Database db, string sql, string email, string name, int age, in
 }
 string insert = "insert into users (email, name, age, team) values (?, ?, ?, nullif(?, 0))";
 attempt(db, insert, "ada@example.com", "Ada2", 1, 0);
-string noname = null;
+?string noname = null;
 attempt(db, insert, "b@example.com", noname, 1, 0);
 attempt(db, insert, "c@example.com", "C", -1, 0);
 attempt(db, insert, "d@example.com", "D", 1, 99);
@@ -74,7 +73,7 @@ try { db->query("select 1 where 1 = ?"); } catch (DatabaseException e) { println
 class Event {
     function __construct(public int id, public string kind, public string note = "-") {}
 }
-class Tally { public string kind; public int n; }
+class Tally { public late string kind; public int n; }
 Database asDb = Database::open("sqlite::memory:");
 asDb->execute("create table events (id integer primary key, kind text, note text)");
 asDb->transaction(function(): void {
@@ -85,7 +84,7 @@ asDb->transaction(function(): void {
     }
 });
 Cursor eventRows = asDb->cursor("select * from events where kind = ? order by id", "click");
-Event event = eventRows->nextAs();
+?Event event = eventRows->nextAs();
 while (event != null) {
     println(event->id, event->kind, event->note);
     event = eventRows->nextAs();
@@ -99,5 +98,5 @@ while (len(batch) > 0) {
 Cursor tallies = asDb->cursor("select kind, count(*) as n from events group by kind order by kind");
 Tally[] counts = tallies->fetchAs(10);
 foreach (counts as tally) { println(tally->kind, tally->n); }
-function first(Cursor c): Event { return c->nextAs(); }
-println(first(asDb->cursor("select * from events where id = ?", 2))->kind);
+function first(Cursor c): ?Event { return c->nextAs(); }
+println(first(asDb->cursor("select * from events where id = ?", 2))?->kind);

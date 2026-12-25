@@ -13,7 +13,7 @@ enum Priority: int {
     case High = 2;
 }
 class Task {
-    public string name;
+    public late string name;
     public Level level = Level::Low;
     public Status status = Status::Active;
     public Priority priority = Priority::Low;

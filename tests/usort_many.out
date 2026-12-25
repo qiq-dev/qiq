@@ -57,5 +57,3 @@ error: stop at 1100
 error: stop at 1300
 200 0 4
 200 19900
-error: array is null
-error: called a null function

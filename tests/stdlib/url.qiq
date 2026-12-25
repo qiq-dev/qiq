@@ -35,7 +35,7 @@ try { api->withPort(70000); } catch (InvalidArgumentException e) { println("erro
 try { api->withHost("a/b"); } catch (InvalidArgumentException e) { println("error:", e->getMessage()); }
 try { api->withScheme("1http"); } catch (InvalidArgumentException e) { println("error:", e->getMessage()); }
 
-class Link { public string title; public Url href; }
+class Link { public late string title; public late Url href; }
 Link l = new Link();
 l->title = "docs";
 l->href = Url::parse("https://example.com/a b?x=1");

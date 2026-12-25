@@ -123,9 +123,3 @@ try {
 } catch (InvalidArgumentException e) {
     println(e->getMessage());
 }
-try {
-    string missing = null;
-    println(sha1(missing));
-} catch (RuntimeException e) {
-    println(e->getMessage());
-}

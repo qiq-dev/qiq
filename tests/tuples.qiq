@@ -38,7 +38,7 @@ println(a, b);
 println(first, x, y);
 
 // Null values, nesting, and the expected type.
-(?int, string) maybe = (null, null);
+(?int, ?string) maybe = (null, null);
 println(maybe[0] ?? -1, maybe[1] ?? "none");
 (string, ?int, (bool, char)) nested = ("n", null, (true, 'c'));
 println(nested, nested[2][1]);
@@ -46,7 +46,7 @@ println(nested, nested[2][1]);
 // Equality by value, printing, strings, and JSON.
 (int, string) same = (42, "ok");
 println(pair == same, pair != same, pair == (1, "ok"));
-(int, string) missing = null;
+?(int, string) missing = null;
 println(missing, missing == null, pair == missing);
 println(to_string(pair), f"got {pair}", json_encode([pair, same]));
 (int, string) decoded = json_decode("[5, \"five\"]");

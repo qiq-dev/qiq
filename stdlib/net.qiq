@@ -68,7 +68,7 @@ final class Socket {
 
     // The next line without "\n" or "\r\n", or null when the server has
     // closed the connection. Bytes that aren't valid UTF-8 become U+FFFD.
-    function readLine(): string {
+    function readLine(): ?string {
         return __socket_read_line(this->handle);
     }
 
@@ -98,10 +98,10 @@ final class Socket {
 // ---------------------------------------------------------------------------
 // URLs
 
-extern function __url_parse(string text): string[];
+extern function __url_parse(string text): ?string[];
 extern function __url_escape(string text, int part): string;
-extern function __url_unescape(?string raw, bool plus): ?string;
-extern function __url_remove_dots(?string path): ?string;
+extern function __url_unescape(string raw, bool plus): string;
+extern function __url_remove_dots(string path): string;
 
 // A URL, as RFC 3986 defines it: like Go's net/url URL, but immutable, as
 // DateTime is: the methods that change something give a new Url.
@@ -113,19 +113,19 @@ extern function __url_remove_dots(?string path): ?string;
 // rawPath() and rawQuery(); the ones it's given are escaped as each part
 // needs. Printing a Url, or to_string, gives it in full.
 final class Url {
-    private string schemeName;
-    private string userName;
-    private string userPassword;
+    private ?string schemeName;
+    private ?string userName;
+    private ?string userPassword;
     // null when the URL has no authority (no "//"): mailto:ada@example.com
-    private string hostName;
+    private ?string hostName;
     private int portNumber;
     private string pathRaw;
-    private string queryRaw;
-    private string fragmentText;
+    private ?string queryRaw;
+    private ?string fragmentText;
     private string text;
 
-    private function __construct(string scheme, string user, string password, string host, int port, string rawPath,
-        string rawQuery, string fragment) {
+    private function __construct(?string scheme, ?string user, ?string password, ?string host, int port, string rawPath,
+        ?string rawQuery, ?string fragment) {
         this->schemeName = scheme;
         this->userName = user;
         this->userPassword = password;
@@ -179,22 +179,23 @@ final class Url {
     // for one that can't be read: a bad %-escape, a port that isn't a
     // number from 0 to 65535, or a host with characters a host can't have.
     static function parse(string text): Url {
-        string[] parts = __url_parse(text);
+        ?string[] parts = __url_parse(text);
         int port = 0;
-        if (parts[4] != null) {
-            port = to_int(parts[4]);
+        ?string written = parts[4];
+        if (written != null) {
+            port = to_int(written);
         }
-        return new Url(parts[0], parts[1], parts[2], parts[3], port, parts[5], parts[6], parts[7]);
+        return new Url(parts[0], parts[1], parts[2], parts[3], port, parts[5] ?? "", parts[6], parts[7]);
     }
 
     // The scheme, in lower case ("https"), or null for a relative URL.
-    function scheme(): string { return this->schemeName; }
+    function scheme(): ?string { return this->schemeName; }
     // The user and password before the host, or null.
-    function user(): string { return this->userName; }
-    function password(): string { return this->userPassword; }
+    function user(): ?string { return this->userName; }
+    function password(): ?string { return this->userPassword; }
     // The host without brackets ("example.com", "::1"), or null without
     // one; "" for an empty one, as in file:///tmp/a.
-    function host(): string { return this->hostName; }
+    function host(): ?string { return this->hostName; }
     // The port, or 0 when the URL doesn't give one.
     function port(): int { return this->portNumber; }
     // The path, unescaped: "/a b/c" for /a%20b/c.
@@ -202,9 +203,9 @@ final class Url {
     // The path as the URL writes it, escaped.
     function rawPath(): string { return this->pathRaw; }
     // What follows "?", escaped, or null when there's no "?".
-    function rawQuery(): string { return this->queryRaw; }
+    function rawQuery(): ?string { return this->queryRaw; }
     // What follows "#", unescaped, or null when there's no "#".
-    function fragment(): string { return this->fragmentText; }
+    function fragment(): ?string { return this->fragmentText; }
 
     // Whether it has a scheme, so it stands on its own.
     function isAbsolute(): bool {
@@ -247,7 +248,7 @@ final class Url {
 
     // The first value of the query parameter `name`, unescaped ("+" is a
     // space), or null when there's none. "?flag" gives "" for flag.
-    function query(string name): string {
+    function query(string name): ?string {
         foreach (this->pairs() as pair) {
             if (Url::pairName(pair) == name) {
                 return Url::pairValue(pair);
@@ -283,7 +284,7 @@ final class Url {
     }
 
     private function withQueryPairs(string[] pairs): Url {
-        string raw = null;
+        ?string raw = null;
         if (len(pairs) > 0) {
             raw = implode("&", pairs);
         }
@@ -330,8 +331,8 @@ final class Url {
 
     // With the whole query replaced by `raw` (written as it goes after "?",
     // escaped), or no query for null.
-    function withRawQuery(string raw): Url {
-        string query = null;
+    function withRawQuery(?string raw): Url {
+        ?string query = null;
         if (raw != null) {
             query = __url_parse("?" + raw)[6];
         }
@@ -340,8 +341,8 @@ final class Url {
     }
 
     // With another scheme ("https"), or none for null.
-    function withScheme(string scheme): Url {
-        string name = null;
+    function withScheme(?string scheme): Url {
+        ?string name = null;
         if (scheme != null) {
             name = __url_parse(scheme + ":")[0];
             if (name == null || strtolower(scheme) != name) {
@@ -354,7 +355,7 @@ final class Url {
     }
 
     // With another user and password (not escaped), or none for null.
-    function withUser(string user, string password = null): Url {
+    function withUser(?string user, ?string password = null): Url {
         if (this->hostName == null && user != null) {
             throw new InvalidArgumentException("Url::withUser: a URL without a host can't have a user");
         }
@@ -364,7 +365,7 @@ final class Url {
 
     // With another host: a name, an IPv4 address, or an IPv6 one (without
     // brackets). null removes the host, with the user and port.
-    function withHost(string host): Url {
+    function withHost(?string host): Url {
         if (host == null) {
             return new Url(this->schemeName, null, null, null, 0, this->pathRaw, this->queryRaw, this->fragmentText);
         }
@@ -372,7 +373,7 @@ final class Url {
         if (str_contains(host, ":")) {
             written = "[" + host + "]";
         }
-        string[] parts = __url_parse("//" + written);
+        ?string[] parts = __url_parse("//" + written);
         if (parts[3] != host || parts[4] != null || parts[5] != "") {
             throw new InvalidArgumentException("Url::withHost: \"" + host + "\" isn't a host");
         }
@@ -396,7 +397,7 @@ final class Url {
     }
 
     // With another fragment (unescaped), or none for null.
-    function withFragment(string fragment): Url {
+    function withFragment(?string fragment): Url {
         return new Url(this->schemeName, this->userName, this->userPassword, this->hostName, this->portNumber,
             this->pathRaw, this->queryRaw, fragment);
     }
@@ -416,7 +417,7 @@ final class Url {
                 __url_remove_dots(r->pathRaw), r->queryRaw, r->fragmentText);
         }
         string path = this->pathRaw;
-        string query = r->queryRaw;
+        ?string query = r->queryRaw;
         if (r->pathRaw == "") {
             if (query == null) {
                 query = this->queryRaw;
@@ -449,7 +450,7 @@ final class Url {
 
     // Whether the two are written the same way.
     function equals(Url other): bool {
-        return other != null && this->text == other->text;
+        return this->text == other->text;
     }
 
     function __toString(): string {

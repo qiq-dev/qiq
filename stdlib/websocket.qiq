@@ -27,8 +27,8 @@
 // Functions whose names start with "__" are internal to the standard
 // library.
 
-import Exception, RuntimeException, InvalidArgumentException, NetworkException, InvalidUtf8Exception, HttpException
-    from "exceptions";
+import Exception, RuntimeException, InvalidArgumentException, NetworkException, InvalidUtf8Exception, HttpException,
+    OutOfRangeException from "exceptions";
 import Channel from "async";
 import Iterator from "iterators";
 import strtolower, strpos, substr, str_contains, explode, implode, trim, string_to_bytes, bytes_to_string, ctype_digit
@@ -42,10 +42,11 @@ import __deflate_open, __inflate_open, __deflate_write, __inflate_write, __zstre
 // A message received on a WebSocket: text or binary.
 final class WebSocketMessage {
     private bool binary;
-    private byte[] data;
-    private string content;
+    // One of them, or both: the other is made from it when it's asked for.
+    private ?(byte[]) data;
+    private ?string content;
 
-    function __construct(bool binary, byte[] data, string content) {
+    function __construct(bool binary, ?(byte[]) data, ?string content) {
         this->binary = binary;
         this->data = data;
         this->content = content;
@@ -60,18 +61,24 @@ final class WebSocketMessage {
     // message that isn't UTF-8 text, or for text with a 0 byte (U+0000),
     // which WebSocket allows but a qiq string can't hold: bytes() has it.
     function text(): string {
-        if (this->content == null) {
-            this->content = bytes_to_string(this->data);
+        ?string content = this->content;
+        if (content != null) {
+            return content;
         }
-        return this->content;
+        string made = bytes_to_string(this->data ?? []);
+        this->content = made;
+        return made;
     }
 
     // The message's bytes: a text message's as UTF-8.
     function bytes(): byte[] {
-        if (this->data == null) {
-            this->data = string_to_bytes(this->content);
+        ?(byte[]) data = this->data;
+        if (data != null) {
+            return data;
         }
-        return this->data;
+        byte[] made = string_to_bytes(this->content ?? "");
+        this->data = made;
+        return made;
     }
 }
 
@@ -104,13 +111,13 @@ final class WebSocket implements Iterator<WebSocketMessage> {
     private int code = 0;
     private string reason = "";
     // A message hasNext read for next to return.
-    private WebSocketMessage pending = null;
+    private ?WebSocketMessage pending = null;
     private int pingInterval;
     // permessage-deflate, when agreed: its settings, and the zlib streams
     // (made when first needed) that compress what this end sends and
     // decompress what it receives, each keeping its window between messages
     // unless the other end asked it not to.
-    private __WebSocketDeflate deflate;
+    private ? __WebSocketDeflate deflate;
     private int compressor = -1;
     private int decompressor = -1;
     // Called once, when the connection closes: for a server's WebSocket,
@@ -118,7 +125,7 @@ final class WebSocket implements Iterator<WebSocketMessage> {
     private function(): void whenClosed;
 
     private function __construct(int handle, bool server, string agreed, int maxMessageSize, int pingInterval,
-        __WebSocketDeflate deflate) {
+        ? __WebSocketDeflate deflate) {
         this->deflate = deflate;
         this->handle = handle;
         this->server = server;
@@ -130,7 +137,7 @@ final class WebSocket implements Iterator<WebSocketMessage> {
     }
 
     static function __open(int handle, bool server, string agreed, int maxMessageSize, int pingInterval,
-        __WebSocketDeflate deflate): WebSocket {
+        ? __WebSocketDeflate deflate) : WebSocket {
         return new WebSocket(handle, server, agreed, maxMessageSize, pingInterval, deflate);
     }
 
@@ -157,26 +164,29 @@ final class WebSocket implements Iterator<WebSocketMessage> {
     // status as its code) if the server answers without switching to
     // WebSocket, and InvalidArgumentException for a URL that isn't ws:// or
     // wss://.
-    static function connect(string url, map[string, string] headers = null, string[] protocols = null, int timeout = 30,
+    static function connect(string url, map[string, string] headers = {}, ?(string[]) protocols = null,
+        int timeout = 30,
         int maxMessageSize = 1048576, int pingInterval = 30, bool compression = false): WebSocket {
         Url parsed = Url::parse(url);
         string scheme = strtolower(parsed->scheme() ?? "");
         if (scheme != "ws" && scheme != "wss") {
             throw new InvalidArgumentException("WebSocket::connect: the URL must start with ws:// or wss://: " + url);
         }
-        if (parsed->host() == null || parsed->host() == "") {
+        string named = parsed->host() ?? "";
+        if (named == "") {
             throw new InvalidArgumentException("WebSocket::connect: the URL has no host: " + url);
         }
         __websocket_check_size("WebSocket::connect", maxMessageSize, pingInterval);
         bool tls = scheme == "wss";
         int port = parsed->port() > 0 ? parsed->port() : (tls ? 443 : 80);
-        string host = str_contains(parsed->host(), ":") ? "[" + parsed->host() + "]" : parsed->host();
+        string host = str_contains(named, ":") ? "[" + named + "]" : named;
         if (parsed->port() > 0 && parsed->port() != (tls ? 443 : 80)) {
             host = host + ":" + to_string(parsed->port());
         }
-        string target = (parsed->rawPath() ?? "") == "" ? "/" : parsed->rawPath();
-        if ((parsed->rawQuery() ?? "") != "") {
-            target = target + "?" + parsed->rawQuery();
+        string target = parsed->rawPath() == "" ? "/" : parsed->rawPath();
+        string query = parsed->rawQuery() ?? "";
+        if (query != "") {
+            target = target + "?" + query;
         }
         string key = base64_encode_bytes(random_bytes(16));
         map[string, string] fields = {
@@ -195,23 +205,21 @@ final class WebSocket implements Iterator<WebSocketMessage> {
         if (compression) {
             fields["Sec-WebSocket-Extensions"] = "permessage-deflate";
         }
-        if (headers != null) {
-            foreach (headers as name => value) {
-                if (str_contains(name, "\n") || str_contains(name, "\r") || str_contains(value, "\n")
-                    || str_contains(value, "\r")) {
-                    throw new InvalidArgumentException("WebSocket::connect: a header contains a line break");
-                }
-                fields[name] = value;
+        foreach (headers as name => value) {
+            if (str_contains(name, "\n") || str_contains(name, "\r") || str_contains(value, "\n")
+                || str_contains(value, "\r")) {
+                throw new InvalidArgumentException("WebSocket::connect: a header contains a line break");
             }
+            fields[name] = value;
         }
         string request = "GET " + target + " HTTP/1.1\r\n";
         foreach (fields as name => value) {
             request = request + name + ": " + value + "\r\n";
         }
-        int handle = __socket_connect(parsed->host(), port, tls, timeout);
+        int handle = __socket_connect(named, port, tls, timeout);
         try {
             __socket_write(handle, request + "\r\n");
-            string status = __socket_read_line(handle);
+            ?string status = __socket_read_line(handle);
             if (status == null) {
                 throw new NetworkException("WebSocket::connect: " + url
                     + " closed the connection during the handshake");
@@ -227,7 +235,7 @@ final class WebSocket implements Iterator<WebSocketMessage> {
                 throw new NetworkException("WebSocket::connect: " + url + " sent a malformed status line: " + status);
             }
             map[string, string] answer = {};
-            string line = __socket_read_line(handle);
+            ?string line = __socket_read_line(handle);
             while (line != null && line != "") {
                 int colon = strpos(line, ":");
                 if (colon > 0) {
@@ -249,7 +257,7 @@ final class WebSocket implements Iterator<WebSocketMessage> {
             if ((answer["sec-websocket-accept"] ?? "") != __websocket_accept_key(key)) {
                 throw new NetworkException("WebSocket::connect: " + url + " sent the wrong Sec-WebSocket-Accept");
             }
-            __WebSocketDeflate deflate = null;
+            ? __WebSocketDeflate deflate = null;
             if (map_key_exists("sec-websocket-extensions", answer)) {
                 deflate = compression ? __WebSocketDeflate::fromAnswer(answer["sec-websocket-extensions"]) : null;
                 if (deflate == null) {
@@ -318,7 +326,7 @@ final class WebSocket implements Iterator<WebSocketMessage> {
 
     // The next message, or null once the connection has closed (closeCode()
     // says why). Pings are answered and fragments joined while waiting.
-    function receive(): WebSocketMessage {
+    function receive(): ?WebSocketMessage {
         if (this->pending != null) {
             WebSocketMessage message = this->pending;
             this->pending = null;
@@ -328,7 +336,7 @@ final class WebSocket implements Iterator<WebSocketMessage> {
             return null;
         }
         this->reading = true;
-        WebSocketMessage message = null;
+        ?WebSocketMessage message = null;
         try {
             message = this->__read();
         } catch (NetworkException e) {
@@ -352,7 +360,7 @@ final class WebSocket implements Iterator<WebSocketMessage> {
             throw new InvalidArgumentException("WebSocket::close: " + to_string(code)
                 + " isn't a close code to send; use 1000, or 3000 to 4999");
         }
-        byte[] text = string_to_bytes(reason ?? "");
+        byte[] text = string_to_bytes(reason);
         if (len(text) > 123) {
             throw new InvalidArgumentException("WebSocket::close: the reason is " + to_string(len(text))
                 + " bytes; it can be at most 123");
@@ -363,7 +371,7 @@ final class WebSocket implements Iterator<WebSocketMessage> {
         this->__sendClose(code, text);
         if (this->code == 0) {
             this->code = code;
-            this->reason = reason ?? "";
+            this->reason = reason;
         }
         if (this->reading) {
             return;
@@ -386,17 +394,20 @@ final class WebSocket implements Iterator<WebSocketMessage> {
         return this->pending != null;
     }
 
+    // The next message. Throws OutOfRangeException once the connection is
+    // closed: check hasNext() first, as foreach does.
     function next(): WebSocketMessage {
-        WebSocketMessage message = this->pending;
+        this->hasNext();
+        ?WebSocketMessage message = this->pending;
+        if (message == null) {
+            throw new OutOfRangeException("WebSocket::next: the connection is closed; check hasNext() first");
+        }
         this->pending = null;
         return message;
     }
 
     // Writes one frame with `opcode`, in its turn.
     function __send(int opcode, byte[] payload): void {
-        if (payload == null) {
-            throw new RuntimeException("WebSocket: the data is null (declared without a value)");
-        }
         if (this->closed || this->closeSent) {
             throw new NetworkException("WebSocket: the connection is closed");
         }
@@ -409,13 +420,14 @@ final class WebSocket implements Iterator<WebSocketMessage> {
     function __write(int opcode, byte[] payload): void {
         this->turn->send(true);
         try {
-            bool compress = this->deflate != null && (opcode == 1 || opcode == 2) && len(payload) >= 64;
+            ? __WebSocketDeflate deflate = this->deflate;
+            bool compress = deflate != null && (opcode == 1 || opcode == 2) && len(payload) >= 64;
             byte[] data = payload;
-            if (compress) {
+            if (deflate != null && compress) {
                 if (this->compressor < 0) {
-                    this->compressor = __deflate_open(-1, -this->deflate->sendBits);
+                    this->compressor = __deflate_open(-1, -deflate->sendBits);
                 }
-                data = __deflate_write(this->compressor, payload, 2, this->deflate->sendReset);
+                data = __deflate_write(this->compressor, payload, 2, deflate->sendReset);
                 // A sync flush ends with 00 00 FF FF, which the receiver adds back.
                 int end = len(data);
                 if (end >= 4 && to_int(data[end - 4]) == 0 && to_int(data[end - 3]) == 0 && to_int(data[end - 2]) == 255
@@ -442,7 +454,7 @@ final class WebSocket implements Iterator<WebSocketMessage> {
 
     // Reads frames until a whole message, answering pings: the message, or
     // null when the connection has closed.
-    function __read(): WebSocketMessage {
+    function __read(): ?WebSocketMessage {
         int kind = -1;
         byte[] data = [];
         bool compressed = false;
@@ -539,7 +551,7 @@ final class WebSocket implements Iterator<WebSocketMessage> {
                         }
                         try {
                             data = __inflate_write(this->decompressor, data, this->maxMessageSize,
-                                this->deflate->receiveReset);
+                                this->deflate?->receiveReset ?? false);
                         } catch (InvalidArgumentException e) {
                             if (e->getMessage() == "too large") {
                                 return this->__fail(1009,
@@ -578,7 +590,7 @@ final class WebSocket implements Iterator<WebSocketMessage> {
 
     // The other end's close frame, with `payload`: answers it (unless this
     // end started closing) and closes the connection.
-    function __closed(byte[] payload): WebSocketMessage {
+    function __closed(byte[] payload): ?WebSocketMessage {
         int code = 1005;
         string reason = "";
         if (len(payload) == 1) {
@@ -621,7 +633,7 @@ final class WebSocket implements Iterator<WebSocketMessage> {
 
     // Closes the connection with `code` after the other end broke the
     // protocol, and returns null.
-    function __fail(int code, string reason): WebSocketMessage {
+    function __fail(int code, string reason): ?WebSocketMessage {
         if (!this->closeSent) {
             this->__sendClose(code, string_to_bytes(reason));
         }
@@ -680,8 +692,8 @@ final class WebSocket implements Iterator<WebSocketMessage> {
 // against http_serve's maxWebSockets instead: past that, the answer is 503
 // Service Unavailable (and null). See WebSocket for `pingInterval`. With
 // `compression`, agrees to permessage-deflate when the client offers it.
-function websocket_accept(Request r, ResponseWriter w, string[] protocols = null, int maxMessageSize = 1048576,
-    int pingInterval = 30, bool compression = false): WebSocket {
+function websocket_accept(Request r, ResponseWriter w, ?(string[]) protocols = null, int maxMessageSize = 1048576,
+    int pingInterval = 30, bool compression = false): ?WebSocket {
     if (w->__connection() < 0) {
         throw new RuntimeException("websocket_accept: this ResponseWriter isn't from http_serve");
     }
@@ -723,7 +735,7 @@ function websocket_accept(Request r, ResponseWriter w, string[] protocols = null
     if (agreed != "") {
         head = head + "Sec-WebSocket-Protocol: " + agreed + "\r\n";
     }
-    __WebSocketDeflate deflate = compression ? __WebSocketDeflate::fromOffers(r->header("Sec-WebSocket-Extensions")
+    ? __WebSocketDeflate deflate = compression ? __WebSocketDeflate::fromOffers(r->header("Sec-WebSocket-Extensions")
         ?? "")
         : null;
     if (deflate != null) {
@@ -736,7 +748,11 @@ function websocket_accept(Request r, ResponseWriter w, string[] protocols = null
             head = head + name + ": " + value + "\r\n";
         }
     }
-    __ServerWebSockets sockets = w->__sockets();
+    // Not null: __concurrent() was checked above.
+    ? __ServerWebSockets sockets = w->__sockets();
+    if (sockets == null) {
+        throw new RuntimeException("websocket_accept: http_serve must run requests as tasks");
+    }
     if (sockets->open >= sockets->limit) {
         w->error(503, "503 Service Unavailable: this server has as many WebSockets open as it can take");
         w->header("Retry-After", "5");
@@ -832,9 +848,9 @@ final class __WebSocketDeflate {
     // A server's choice: the first permessage-deflate offer it can accept,
     // or null for none. An offer asking for an 8-bit window is declined,
     // since zlib can't compress with one.
-    static function fromOffers(string header): __WebSocketDeflate {
+    static function fromOffers(string header): ? __WebSocketDeflate {
         foreach (explode(",", header) as offer) {
-            map[string, string] parameters = __websocket_extension(offer, "permessage-deflate");
+            ?(map[string, string]) parameters = __websocket_extension(offer, "permessage-deflate");
             if (parameters == null) {
                 continue;
             }
@@ -866,11 +882,11 @@ final class __WebSocketDeflate {
 
     // A client's reading of the server's answer to its offer of plain
     // permessage-deflate: null if it isn't a valid answer to that.
-    static function fromAnswer(string header): __WebSocketDeflate {
+    static function fromAnswer(string header): ? __WebSocketDeflate {
         if (str_contains(header, ",")) {
             return null;
         }
-        map[string, string] parameters = __websocket_extension(header, "permessage-deflate");
+        ?(map[string, string]) parameters = __websocket_extension(header, "permessage-deflate");
         if (parameters == null) {
             return null;
         }
@@ -894,7 +910,7 @@ final class __WebSocketDeflate {
 // The parameters of one extension in a Sec-WebSocket-Extensions header, by
 // name (a parameter without a value has ""), or null if it's another
 // extension or names a parameter twice.
-function __websocket_extension(string text, string extension): map[string, string] {
+function __websocket_extension(string text, string extension): ?(map[string, string]) {
     string[] parts = explode(";", text);
     if (strtolower(trim(parts[0])) != extension) {
         return null;

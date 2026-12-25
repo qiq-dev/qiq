@@ -92,12 +92,12 @@ class Request {
         return Url::parse(this->scheme + "://" + host + target);
     }
 
-    function header(string name): string {
+    function header(string name): ?string {
         return this->headers[strtolower(name)] ?? null;
     }
 
     // A query string field ("?page=2"), or null.
-    function query(string name): string {
+    function query(string name): ?string {
         if (!this->queryParsed) {
             this->queryParsed = true;
             this->queryFields = __http_parse_query(this->rawQuery);
@@ -107,7 +107,7 @@ class Request {
 
     // A field of a form posted as application/x-www-form-urlencoded, then
     // of the query string, or null.
-    function form(string name): string {
+    function form(string name): ?string {
         if (!this->formParsed) {
             this->formParsed = true;
             this->formFields = {};
@@ -125,7 +125,7 @@ class Request {
 
     // The value of a wildcard in the Router pattern that matched, such as
     // "id" in "/items/{id}", or null.
-    function pathValue(string name): string {
+    function pathValue(string name): ?string {
         return this->params[name] ?? null;
     }
 }
@@ -139,7 +139,7 @@ final class ResponseWriter {
     // A file whose first `fileLength` bytes are the body, or null: set by
     // http_file_server and sent straight from the file (__socket_send_file).
     // Reading or adding to the body loads it into `body` first.
-    private string file;
+    private ?string file;
     private int fileLength;
     // The connection the response goes to (-1 for one made by hand), whether
     // the server runs requests as tasks (http_serve's concurrency above 1),
@@ -152,7 +152,7 @@ final class ResponseWriter {
     // which then counts against `sockets` instead), and the worker's
     // WebSockets.
     private function(): void release;
-    private __ServerWebSockets sockets = null;
+    private ? __ServerWebSockets sockets = null;
     // Streaming (flush): the request's protocol and method, whether the
     // connection may stay open afterwards, and whether the head has been
     // sent, with the body in chunks (HTTP/1.1) or until the connection
@@ -195,7 +195,7 @@ final class ResponseWriter {
     }
 
     // A header set so far (the name in any case), or null.
-    function getHeader(string name): string {
+    function getHeader(string name): ?string {
         foreach (this->fields as existing => value) {
             if (strtolower(existing) == strtolower(name)) {
                 return value;
@@ -226,7 +226,7 @@ final class ResponseWriter {
 
     // Replies with `code` and its reason as plain text, like Go's http.Error:
     // w->error(404) sends "404 Not Found".
-    function error(int code, string message = null): void {
+    function error(int code, ?string message = null): void {
         this->status(code);
         this->file = null;
         this->body = string_to_bytes((message ?? to_string(code) + " " + __server_reason(code)) + "\n");
@@ -324,7 +324,7 @@ final class ResponseWriter {
         this->fileLength = length;
     }
 
-    function __file(): string {
+    function __file(): ?string {
         return this->file;
     }
 
@@ -334,7 +334,7 @@ final class ResponseWriter {
         this->body = body;
     }
 
-    function __attach(int connection, function(): void release, __ServerWebSockets sockets, string protocol,
+    function __attach(int connection, function(): void release, ? __ServerWebSockets sockets, string protocol,
         string method, bool keepAlive): void {
         this->protocol = protocol;
         this->method = method;
@@ -350,7 +350,7 @@ final class ResponseWriter {
         release();
     }
 
-    function __sockets(): __ServerWebSockets {
+    function __sockets(): ? __ServerWebSockets {
         return this->sockets;
     }
 
@@ -421,7 +421,7 @@ class __Route {
 // only a "/dir/" pattern without its final slash is redirected to it.
 final class Router {
     private __Route[] routes;
-    private function(Request, ResponseWriter): void fallback;
+    private ?function(Request, ResponseWriter): void fallback = null;
 
     function __construct() {
         this->routes = [];
@@ -470,11 +470,11 @@ final class Router {
     // Handles a request: finds the best route and calls its handler.
     function serve(Request r, ResponseWriter w): void {
         string[] path = explode("/", substr(r->rawPath, 1));
-        __Route best = null;
-        map[string, string] bestParams = null;
+        ? __Route best = null;
+        ?map[string, string] bestParams = null;
         string[] allowed;
         foreach (this->routes as route) {
-            map[string, string] params = __router_match(route->segments, path);
+            ?(map[string, string]) params = __router_match(route->segments, path);
             if (params == null) {
                 continue;
             }
@@ -513,7 +513,7 @@ final class Router {
             }
         }
         if (best != null) {
-            r->params = bestParams;
+            r->params = bestParams ?? {};
             function(Request, ResponseWriter): void handler = best->handler;
             handler(r, w);
             return;
@@ -603,7 +603,7 @@ function __router_more_specific(__Route a, __Route b): bool {
 
 // The wildcards' values if the pattern matches the path's segments (raw,
 // split at "/"), or null.
-function __router_match(string[] pattern, string[] path): map[string, string] {
+function __router_match(string[] pattern, string[] path): ?(map[string, string]) {
     map[string, string] params = {};
     int count = len(pattern);
     foreach (pattern as i => segment) {
@@ -892,7 +892,7 @@ function http_gzip(function(Request, ResponseWriter): void handler, int minLengt
             // Sent already (a WebSocket, or a response streamed with flush).
             return;
         }
-        string vary = w->getHeader("Vary");
+        ?string vary = w->getHeader("Vary");
         if (vary == null) {
             w->header("Vary", "Accept-Encoding");
         } else if (!str_contains(strtolower(vary), "accept-encoding")) {
@@ -1174,7 +1174,7 @@ function __server_open(string address): int {
 // them. The proxy appends the address it saw to X-Forwarded-For, so the last
 // entry is the one to trust; earlier ones come from the client.
 function __server_apply_proxy(Request r): void {
-    string forwarded = r->header("X-Forwarded-For") ?? r->header("X-Real-IP");
+    ?string forwarded = r->header("X-Forwarded-For") ?? r->header("X-Real-IP");
     if (forwarded != null) {
         string[] addresses = explode(",", forwarded);
         string last = trim(addresses[len(addresses) - 1]);
@@ -1182,7 +1182,7 @@ function __server_apply_proxy(Request r): void {
             r->remoteAddress = last;
         }
     }
-    string proto = r->header("X-Forwarded-Proto");
+    ?string proto = r->header("X-Forwarded-Proto");
     if (proto != null) {
         string[] schemes = explode(",", proto);
         string last = strtolower(trim(schemes[len(schemes) - 1]));
@@ -1199,9 +1199,9 @@ function __server_apply_proxy(Request r): void {
 // that took it over. With concurrency, `release` gives the request's slot
 // back and `sockets` are the worker's WebSockets (otherwise null).
 function __server_serve_one(int connection, function(Request, ResponseWriter): void handler, bool trustProxy,
-    function(): void release, __ServerWebSockets sockets): int {
+    function(): void release, ? __ServerWebSockets sockets) : int {
     try {
-        string line = __socket_read_line(connection);
+        ?string line = __socket_read_line(connection);
         if (line == null) {
             return __ServerNext::CLOSE;
         }
@@ -1209,9 +1209,9 @@ function __server_serve_one(int connection, function(Request, ResponseWriter): v
         if (line == "" && served > 1) {
             // A stray CRLF after a body: allowed before a request.
             line = __socket_read_line(connection);
-            if (line == null) {
-                return __ServerNext::CLOSE;
-            }
+        }
+        if (line == null) {
+            return __ServerNext::CLOSE;
         }
         int next = __server_request(connection, line, __socket_peer(connection), handler, trustProxy, served == 1000,
             release, sockets);
@@ -1230,7 +1230,7 @@ function __server_serve_one(int connection, function(Request, ResponseWriter): v
 // connection's `last` request the response says "Connection: close", so the
 // client doesn't send another request on a connection about to close.
 function __server_request(int connection, string line, string peer, function(Request, ResponseWriter): void handler,
-    bool trustProxy, bool last, function(): void release, __ServerWebSockets sockets): int {
+    bool trustProxy, bool last, function(): void release, ? __ServerWebSockets sockets) : int {
     string[] words = explode(" ", line);
     if (len(words) != 3 || (words[2] != "HTTP/1.1" && words[2] != "HTTP/1.0") || words[0] == "") {
         __server_reply_error(connection, 400, "HTTP/1.1");
@@ -1242,7 +1242,7 @@ function __server_request(int connection, string line, string peer, function(Req
 
     map[string, string] headers = {};
     int count = 0;
-    string header = __socket_read_line(connection);
+    ?string header = __socket_read_line(connection);
     while (header != null && header != "") {
         count = count + 1;
         int colon = strpos(header, ":");
@@ -1252,7 +1252,7 @@ function __server_request(int connection, string line, string peer, function(Req
         }
         string name = strtolower(substr(header, 0, colon));
         string value = trim(substr(header, colon + 1), " \t");
-        string earlier = headers[name] ?? null;
+        ?string earlier = headers[name] ?? null;
         if (earlier != null) {
             value = earlier + ", " + value;
         }
@@ -1295,7 +1295,7 @@ function __server_request(int connection, string line, string peer, function(Req
     // The body.
     byte[] body = [];
     string encoding = strtolower(headers["transfer-encoding"] ?? "");
-    string length = headers["content-length"] ?? null;
+    ?string length = headers["content-length"] ?? null;
     if (encoding != "" || length != null) {
         if (strtolower(headers["expect"] ?? "") == "100-continue" && protocol == "HTTP/1.1") {
             __socket_write(connection, "HTTP/1.1 100 Continue\r\n\r\n");
@@ -1307,10 +1307,11 @@ function __server_request(int connection, string line, string peer, function(Req
             return __ServerNext::CLOSE;
         }
         while (true) {
-            string sizeLine = __socket_read_line(connection);
-            if (sizeLine == null) {
+            ?string read = __socket_read_line(connection);
+            if (read == null) {
                 return __ServerNext::CLOSE;
             }
+            string sizeLine = read;
             int extension = strpos(sizeLine, ";");
             if (extension >= 0) {
                 sizeLine = substr(sizeLine, 0, extension);
@@ -1332,7 +1333,7 @@ function __server_request(int connection, string line, string peer, function(Req
             array_splice(body, len(body), 0, __socket_read_exactly(connection, size));
             __socket_read_line(connection);
         }
-        string trailer = __socket_read_line(connection);
+        ?string trailer = __socket_read_line(connection);
         while (trailer != null && trailer != "") {
             trailer = __socket_read_line(connection);
         }
@@ -1354,7 +1355,7 @@ function __server_request(int connection, string line, string peer, function(Req
         body = __socket_read_exactly(connection, size);
     }
 
-    Request request = null;
+    ?Request request = null;
     try {
         request = new Request(method, target, rawQuery, protocol, headers, body, peer);
         if (trustProxy) {
@@ -1363,6 +1364,10 @@ function __server_request(int connection, string line, string peer, function(Req
     } catch (InvalidUtf8Exception e) {
         // The error reply says "Connection: close".
         __server_reply_error(connection, 400, protocol);
+        return __ServerNext::CLOSE;
+    }
+    // Set: the try block either set it or returned.
+    if (request == null) {
         return __ServerNext::CLOSE;
     }
     ResponseWriter writer = new ResponseWriter();
@@ -1466,7 +1471,7 @@ function __server_head(string protocol, ResponseWriter writer, bool keepAlive, i
 
 function __server_send(int connection, string protocol, string method, ResponseWriter writer, bool keepAlive): void {
     // A file body is sent from the file; anything else from `body`.
-    string file = writer->__file();
+    ?string file = writer->__file();
     byte[] body = [];
     int length = writer->__fileLength();
     if (file == null) {

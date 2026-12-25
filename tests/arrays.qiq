@@ -13,8 +13,8 @@ int length = 5;
 int[] zeroes = new int[length];
 double[] dynamicWeights = new double[1];
 bool[] dynamicFlags = new bool[1];
-string[] dynamicWords = new string[1];
-char[] dynamicLetters = new char[1];
+?string[] dynamicWords = new ?string[1];
+?char[] dynamicLetters = new ?char[1];
 
 values[1] = values[0] + 8;
 weights[0] = 3.75;

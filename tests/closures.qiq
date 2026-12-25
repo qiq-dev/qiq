@@ -35,8 +35,8 @@ function makeAdder(int n): function(int): int {
 }
 println(makeAdder(2)(3));
 
-// Recursion through a captured variable.
-function(int): int factorial = null;
+// Recursion through a captured variable, which starts with a stand-in.
+function(int): int factorial = fn(int n) => 0;
 factorial = function(int n): int {
     if (n <= 1) {
         return 1;
@@ -103,4 +103,4 @@ function log(string s): void {
 }
 function(string): void say = fn(string s) => log(s);
 say("hi");
-println(null == say, (fn(int x) => x + 1)(41));
+println((fn(int x) => x + 1)(41));

@@ -30,7 +30,7 @@ extern function getpid(): int;
 // ---------------------------------------------------------------------------
 // Running other programs (stdlib/runtime/process.c)
 
-extern function __process_run(string[] command, string input, string cwd, string[] envNames, string[] envValues,
+extern function __process_run(string[] command, ?string input, ?string cwd, string[] envNames, string[] envValues,
     int timeout): int;
 extern function __process_output(int stream): string;
 
@@ -83,14 +83,10 @@ class ProcessResult {
 // seconds, 0 for none) kills it if it runs longer. A command that exits
 // with an error status returns normally; check exitCode, or call check().
 // Throws ProcessException if the command can't be run or times out.
-function exec(string[] command, string input = null, string cwd = null, map[string, string] env = null,
+function exec(string[] command, ?string input = null, ?string cwd = null, map[string, string] env = {},
     int timeout = 0): ProcessResult {
-    string[] names;
-    string[] values;
-    if (env != null) {
-        names = map_keys(env);
-        values = map_values(env);
-    }
+    string[] names = map_keys(env);
+    string[] values = map_values(env);
     int exitCode = __process_run(command, input, cwd, names, values, timeout);
     return new ProcessResult(exitCode, __process_output(1), __process_output(2));
 }
@@ -98,7 +94,7 @@ function exec(string[] command, string input = null, string cwd = null, map[stri
 // Runs `command` with the system shell (/bin/sh -c), for pipes, redirects,
 // wildcards, and &&. Takes the same settings as exec. Never put untrusted
 // text in the command: use exec and pass it as an argument instead.
-function shell(string command, string input = null, string cwd = null, map[string, string] env = null,
+function shell(string command, ?string input = null, ?string cwd = null, map[string, string] env = {},
     int timeout = 0): ProcessResult {
     return exec(["/bin/sh", "-c", command], input, cwd, env, timeout);
 }

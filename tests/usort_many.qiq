@@ -197,20 +197,6 @@ function check(): void {
         orderSum += item->order;
     }
     println(len(jumbled), orderSum);
-
-    // A null array or a null comparison.
-    int[] missing = null;
-    try {
-        println(usort(missing, fn(a, b) => a - b));
-    } catch (Exception e) {
-        println("error:", e->getMessage());
-    }
-    function(int, int): int nothing = null;
-    try {
-        println(usort([2, 1], nothing));
-    } catch (Exception e) {
-        println("error:", e->getMessage());
-    }
 }
 
 check();

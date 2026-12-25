@@ -5,28 +5,36 @@ import Database, Row, Cursor from "std/sql";
 import getenv, exit from "std/os";
 import microtime from "std/time";
 
-string url = getenv("QIQ_TEST_POSTGRES");
+// The row a query must give.
+function one(?Row row): Row {
+    if (row == null) {
+        throw new Exception("the query gave no row");
+    }
+    return row;
+}
+
+?string url = getenv("QIQ_TEST_POSTGRES");
 if (url == null) {
     println("skipped: set QIQ_TEST_POSTGRES to a postgres:// URL of a database the test may create tables in");
     exit(0);
 }
 
-Database db = Database::open(url);
+Database db = Database::open(url ?? "");
 db->executeScript("drop table if exists users; create table users (id serial primary key, name text not null, email text unique, age integer, score double precision, active boolean, avatar bytea, balance numeric(10, 2));");
 byte[] avatar = [1, 2, 255];
 int changed = db->execute("insert into users (name, email, age, score, active, avatar, balance) values (?, ?, ?, ?, ?, ?, ?)",
     "Ada", "ada@example.com", 36, 9.5, true, avatar, "1234.50");
 println("inserted", changed, db->lastInsertId());
-string missing = null;
+?string missing = null;
 db->execute("insert into users (name, email, age, score, active) values (?, ?, ?, ?, ?)", "Lin", missing,
     41, 7.25, false);
 db->execute("insert into users (name, age) values (?, ?)", "Bob", null);
 foreach (db->query("select * from users where age > ? or age is null order by id", 30) as row) {
-    println(row->getInt("id"), row->getString("name"), row->getString("email") ?? "-", row->getIntOr("age", -1),
+    println(row->getInt("id"), row->getString("name"), row->getStringOrNull("email") ?? "-", row->getIntOr("age", -1),
         row->getDoubleOr("score", 0.0), row->getBoolOr("active", false), row->isNull("avatar"));
 }
-Row ada = db->queryOne("select avatar, balance, count(*) over () as n, sum(age) over () as total, avg(age) over () as mean from users where name = ?",
-    "Ada");
+Row ada = one(db->queryOne("select avatar, balance, count(*) over () as n, sum(age) over () as total, avg(age) over () as mean from users where name = ?",
+    "Ada"));
 println(ada->getBytes("avatar"), ada->getString("balance"), ada->getDouble("balance"), ada->getInt("n"),
     ada->getInt("total"), ada->getDouble("mean"));
 println(ada->toMap());
@@ -34,8 +42,8 @@ println(db->queryOne("select * from users where name = ?", "Nobody") == null);
 println(db->execute("update users set age = age + 1 where age is not null"));
 println(db->execute("select 1"));
 println(db->queryOne("select 'it''s ? not a placeholder' as a, $$also ? here$$ as b, ? as c -- and ? here",
-    "yes")->toMap());
-println(db->queryOne("select '{\"a\": 1}'::jsonb ?? 'a' as has")->getBool("has"));
+    "yes")?->toMap());
+println(db->queryOne("select '{\"a\": 1}'::jsonb ?? 'a' as has")?->getBool("has") ?? false);
 
 try { db->execute("insert into users (name, email) values (?, ?)", "Ada2", "ada@example.com"); } catch (DatabaseException e) { println("error:", e->getMessage()); }
 try { db->query("select * from users where id = ?"); } catch (DatabaseException e) { println("error:", e->getMessage()); }
@@ -52,7 +60,7 @@ try {
         throw new RuntimeException("boom");
     });
 } catch (RuntimeException e) { println("rolled back:", e->getMessage(), db->inTransaction()); }
-println(db->queryOne("select count(*) as n from users where name like 'Tx%'")->getInt("n"));
+println(db->queryOne("select count(*) as n from users where name like 'Tx%'")?->getInt("n") ?? 0);
 db->begin();
 try { db->execute("insert into users (id, name) values (1, 'dup')"); } catch (DatabaseException e) { println("in tx error:", e->getMessage()); }
 println("failed tx:", db->inTransaction());
@@ -65,7 +73,7 @@ println(users[0]->name, users[1]->age);
 db->close();
 
 // Cursors and error codes.
-Database more = Database::open(url);
+Database more = Database::open(url ?? "");
 more->executeScript("drop table if exists nums; create table nums (n int)");
 more->transaction(function(): void {
     foreach (range(600) as i) { more->execute("insert into nums values (?)", i); }
@@ -81,7 +89,7 @@ try { more->execute("insert into uniq values (?)", 1); } catch (UniqueViolationE
 try { more->query("select * from no_such_table"); } catch (DatabaseException e) { println("state:", e->getSqlState()); }
 
 // Nested transactions: transaction() inside another uses a savepoint.
-Database nest = Database::open(url);
+Database nest = Database::open(url ?? "");
 nest->executeScript("drop table if exists items; create table items (name varchar(20) primary key)");
 function nestedNames(Database nest): string {
     string out = "";
@@ -118,36 +126,36 @@ nest->commit();
 println(nestedNames(nest));
 
 // The statement cache: more statements than it holds, a table changing under one, DEALLOCATE.
-Database cached = Database::open(url);
+Database cached = Database::open(url ?? "");
 cached->executeScript("drop table if exists t; create table t (a int, b text); insert into t values (1, 'x')");
 // More statements than the cache holds, twice round.
 int total = 0;
-foreach (range(2) as round) { foreach (range(20) as i) { total += cached->queryOne("select ? + " + to_string(i) + " as n", 1)->getInt("n"); } }
-println("cycled:", total, cached->queryOne("select count(*) as n from pg_prepared_statements")->getInt("n"));
-println(cached->queryOne("select * from t")->toMap());
+foreach (range(2) as round) { foreach (range(20) as i) { total += cached->queryOne("select ? + " + to_string(i) + " as n", 1)?->getInt("n") ?? 0; } }
+println("cycled:", total, cached->queryOne("select count(*) as n from pg_prepared_statements")?->getInt("n") ?? 0);
+println(cached->queryOne("select * from t")?->toMap());
 // The table changes under a cached select *: prepared again.
 cached->execute("alter table t add column c int default 7");
-println(cached->queryOne("select * from t")->toMap());
+println(cached->queryOne("select * from t")?->toMap());
 // The server drops every prepared statement.
 cached->executeScript("deallocate all");
-println("after deallocate:", cached->queryOne("select * from t where a = ?", 1)->getString("b"));
+println("after deallocate:", cached->queryOne("select * from t where a = ?", 1)?->getString("b"));
 // A byte array where a string was: a separate statement.
 cached->execute("create temporary table blobs (v bytea)");
 byte[] data = [0, 255];
 cached->execute("insert into blobs values (?)", data);
-string none = null;
+?string none = null;
 cached->execute("insert into blobs values (?)", none);
-println("blobs:", cached->queryOne("select count(*) as n from blobs")->getInt("n"),
-    cached->queryOne("select v from blobs where v is not null")->getBytes("v"));
+println("blobs:", cached->queryOne("select count(*) as n from blobs")?->getInt("n") ?? 0,
+    cached->queryOne("select v from blobs where v is not null")?->getBytes("v"));
 // In a transaction, a stale statement fails once, then works after rollback.
 cached->begin();
 cached->execute("alter table t add column d int default 8");
 try { cached->queryOne("select * from t"); println("in tx: ok"); } catch (DatabaseException e) { println("in tx:", e->getSqlState(), e->getMessage()); }
 cached->rollback();
-println(cached->queryOne("select * from t")->toMap());
+println(cached->queryOne("select * from t")?->toMap());
 
 // Closing a cursor early stops its statement on the server.
-Database server = Database::open(url);
+Database server = Database::open(url ?? "");
 server->executeScript("drop table if exists k; create table k (n int)");
 server->transaction(function(): void { foreach (range(1000) as i) { server->execute("insert into k values (?)", i); } });
 double started = microtime();
@@ -155,4 +163,4 @@ Cursor billion = server->cursor("select a.n as x, b.n as y, c.n as z from k a, k
 billion->next();
 billion->close();
 println("closed a billion-row query quickly:", microtime() - started < 5.0,
-    server->queryOne("select count(*) as c from k")->getInt("c"));
+    server->queryOne("select count(*) as c from k")?->getInt("c") ?? 0);

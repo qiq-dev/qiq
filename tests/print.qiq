@@ -6,7 +6,7 @@ println([[1, 2], [3]]);
 println([1.5, -2.0]);
 println([true, false]);
 println(['x', 'é']);
-println(new string[2]);
+println(new ?string[2]);
 println({"ada" => 36});
 println({"tags" => ["x", "y"]});
 int[] none = [];

@@ -43,9 +43,9 @@ try { DateTime::parse("22-11-2026", "d/m/Y"); } catch (InvalidArgumentException 
 
 // JSON.
 class Booking {
-    public string guest;
-    public DateTime arrives;
-    public Duration stay;
+    public late string guest;
+    public late DateTime arrives;
+    public late Duration stay;
     public DateTime[] reminders;
 }
 Booking booking = new Booking();

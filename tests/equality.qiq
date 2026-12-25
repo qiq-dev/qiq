@@ -22,8 +22,8 @@ double[] withNan = [nan];
 println(withNan == withNan, [1.0] == [1.0]);  // the same array; NaN never equals NaN otherwise
 
 // Strings can be null inside arrays: null equals only null.
-string[] holes = new string[2];
-string[] alsoHoles = new string[2];
+?string[] holes = new ?string[2];
+?string[] alsoHoles = new ?string[2];
 println(holes == alsoHoles, holes == ["", ""]);
 
 // Maps: the same keys with equal values; insertion order doesn't matter.

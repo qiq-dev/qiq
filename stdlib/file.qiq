@@ -177,7 +177,7 @@ final class File implements Iterator<string> {
 
     // The next line without its line ending ("\n" or "\r\n"), or null at the
     // end of the file. Throws InvalidUtf8Exception if the line isn't UTF-8.
-    function readLine(): string {
+    function readLine(): ?string {
         return __file_read_line(this->handle);
     }
 
@@ -200,9 +200,9 @@ final class File implements Iterator<string> {
         return !this->eof();
     }
 
-    // The next line, as readLine() reads it.
+    // The next line, as readLine() reads it ("" if there's none after all).
     function next(): string {
-        return this->readLine();
+        return this->readLine() ?? "";
     }
 
     // Whether there is nothing left to read.

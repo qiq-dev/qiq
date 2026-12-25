@@ -27,9 +27,9 @@ println(f"{count * 2 + 1} {len(name)} {name == "Ada"} {count > 2 && ratio < 3.0}
 Item item = new Item("Tea", new Money(1250));
 map[string, int] stock = {"tea" => 7, "cake" => 0};
 println(f"{item->label()} | {item->price} | made {Item::made} | {stock["tea"]} in stock | {strtoupper(item->name)}");
-Item nothing = null;
-string missing = null;
-Money free = null;
+?Item nothing = null;
+?string missing = null;
+?Money free = null;
 println(f"[{missing}] [{nothing?->name}] [{free}] [{null}]");
 // print on its own writes a null string as null too (it used to crash).
 println(missing);

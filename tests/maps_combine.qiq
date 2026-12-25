@@ -31,7 +31,3 @@ println(codes[404]);
 // Empty maps.
 map[string, int] empty = {};
 println(map_merge(empty, empty), map_diff_keys(empty, defaults), map_intersect(defaults, empty), map_flip(empty));
-
-// A null value can't be a key.
-map[int, string] holes = {1 => null};
-try { println(map_flip(holes)); } catch (RuntimeException e) { println("error:", e->getMessage()); }

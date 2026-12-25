@@ -17,5 +17,3 @@ println(DateTime::now()->zone(), date("T", 0));
 foreach (["", "A=B"] as name) {
     try { setenv(name, "x"); } catch (InvalidArgumentException e) { println("error:", e->getMessage()); }
 }
-string none = null;
-try { setenv("QIQ_Y", none); } catch (RuntimeException e) { println("error:", e->getMessage()); }

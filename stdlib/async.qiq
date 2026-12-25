@@ -58,12 +58,12 @@ class WorkerException extends RuntimeException {}
 // the exception they ended with, if any.
 abstract class __Completion {
     protected bool finished = false;
-    protected Exception error = null;
+    protected ?Exception error = null;
     // Whether an await or join has seen the outcome.
     protected bool observed = false;
     // The fibers waiting for it to end: made when the first one waits, as
     // most tasks end before anything waits for them.
-    private int[] waiters = null;
+    private ?(int[]) waiters = null;
     // The fiber running it, once it has started (0 before, and after it ends).
     private int fiber = 0;
     private bool cancelRequested = false;
@@ -101,10 +101,9 @@ abstract class __Completion {
     // Waits for it to end; rethrows its exception, if it threw one.
     protected function wait(): void {
         while (!this->finished) {
-            if (this->waiters == null) {
-                this->waiters = [];
-            }
-            array_push(this->waiters, __fiber_current());
+            int[] waiters = this->waiters ?? [];
+            this->waiters = waiters;
+            array_push(waiters, __fiber_current());
             __fiber_park();
         }
         if (this->error != null) {
@@ -131,7 +130,7 @@ abstract class __Completion {
     protected function end(): void {
         this->finished = true;
         this->fiber = 0;
-        int[] waiting = this->waiters;
+        ?(int[]) waiting = this->waiters;
         if (waiting == null) {
             return;
         }
@@ -145,10 +144,10 @@ abstract class __Completion {
 // A function running as a task, which returns a T: spawn's and lazy's
 // result.
 final class Task<T> extends __Completion {
-    private T result;
+    private late T result;
     // For a lazy task that hasn't started: what starts it.
     private bool deferred = false;
-    private function(): void starter;
+    private late function(): void starter;
 
     // Waits for the task to end and returns its result. If the task threw,
     // this throws the same exception. A lazy task starts here, the first

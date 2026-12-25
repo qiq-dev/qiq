@@ -17,7 +17,8 @@ launch(function(): void {
 });
 
 Database db = Database::open("sqlite::memory:");
-Task<int> slow = spawn(fn() => db->queryOne("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1000000) SELECT count(*) AS c FROM n")->getInt("c"));
+Task<int> slow = spawn(fn() => db->queryOne("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1000000) SELECT count(*) AS c FROM n")?->getInt("c")
+    ?? 0);
 println("rows counted:", slow->await(), "another task ran meanwhile:", ticks > 0);
 
 db->execute("CREATE TABLE t (k INTEGER, v TEXT)");
@@ -30,7 +31,7 @@ Task<string>[] lookups = [];
 i = 0;
 while (i < 20) {
     int k = i * 2;
-    array_push(lookups, spawn(fn() => db->queryOne("SELECT v FROM t WHERE k = ?", k)->getString("v")));
+    array_push(lookups, spawn(fn() => db->queryOne("SELECT v FROM t WHERE k = ?", k)?->getStringOrNull("v") ?? ""));
     i++;
 }
 bool right = true;
@@ -49,7 +50,7 @@ try {
 } catch (DatabaseException e) {
     println("failed:", e->getMessage());
 }
-println("the database still works:", db->queryOne("SELECT count(*) AS c FROM t")->getInt("c"));
+println("the database still works:", db->queryOne("SELECT count(*) AS c FROM t")?->getInt("c") ?? 0);
 
 Task<int> written = spawn(fn() => file_put_contents("async_blocking.txt", "written by a task"));
 Task<int> bytes = spawn(fn() => file_put_bytes("async_blocking.bin", [1, 2, 3]));

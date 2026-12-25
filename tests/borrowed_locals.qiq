@@ -4,7 +4,7 @@
 class Body {
     public double x;
     public double v = 0.0;
-    public Body next;
+    public ?Body next;
 
     function __construct(double x) {
         this->x = x;
@@ -76,8 +76,11 @@ function shifted(Body[] bodies): double {
 
 // Owned: the link the local came from is cut.
 function unlinked(Body head): double {
-    Body second = head->next;
+    ?Body second = head->next;
     head->next = null;
+    if (second == null) {
+        return 0.0;
+    }
     return second->x;
 }
 
@@ -106,14 +109,3 @@ head->next = new Body(7.0);
 println(unlinked(head));
 
 println(popped(makeBodies(4)));
-
-// A null element: reading through the borrowed local throws.
-Body[] holes = [new Body(1.0), null];
-try {
-    foreach (holes as b) {
-        b->v += b->x;
-    }
-} catch (Exception error) {
-    println(error->getMessage());
-}
-println(holes[0]->v);

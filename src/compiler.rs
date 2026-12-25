@@ -1132,13 +1132,6 @@ fn array_type_of(array_types: &mut Vec<ValueType>, element: ValueType) -> ValueT
     ValueType::Array(id as u32)
 }
 
-thread_local! {
-    /// Turns on non-null types: a string, char, array, map, object, tuple, or
-    /// function type can't be null, and only its `?` form can. Off by
-    /// default, and for the standard library, while they move to `?` types;
-    /// QIQ_NON_NULL=1 turns it on too.
-    static NON_NULL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
 
 /// `inner` or null: `?inner`. A type that can already be null stays as
 /// it is, a scalar becomes its nullable form (`?int`), and anything else is
@@ -1397,6 +1390,9 @@ struct Property {
     default_at: (usize, usize),
     /// `readonly`: set only by its class's constructor.
     readonly: bool,
+    /// `late`: has no value until something sets it, after the constructor
+    /// if need be; reading it before then throws (see the Member read).
+    late: bool,
 }
 
 /// A constructor parameter declared with a visibility or `readonly`
@@ -2619,10 +2615,12 @@ impl Parser {
             let mut is_final_method = false;
             let mut is_static_method = false;
             let mut is_readonly = false;
+            let mut is_late = false;
             let mut explicit_visibility = None;
             loop {
                 let repeated = match &self.current().kind {
                     TokenKind::Identifier(word) if word == "readonly" => std::mem::replace(&mut is_readonly, true),
+                    TokenKind::Identifier(word) if word == "late" => std::mem::replace(&mut is_late, true),
                     TokenKind::Abstract => std::mem::replace(&mut is_abstract_method, true),
                     TokenKind::Final => std::mem::replace(&mut is_final_method, true),
                     TokenKind::Static => std::mem::replace(&mut is_static_method, true),
@@ -2643,6 +2641,9 @@ impl Parser {
             }
             if is_readonly && (matches!(self.current().kind, TokenKind::Function) || matches!(&self.current().kind, TokenKind::Identifier(word) if word == "const")) {
                 return Err(self.error("readonly can only modify a property"));
+            }
+            if is_late && ((matches!(self.current().kind, TokenKind::Function) && !self.at_function_type()) || matches!(&self.current().kind, TokenKind::Identifier(word) if word == "const")) {
+                return Err(self.error("late can only modify a property"));
             }
             if matches!(&self.current().kind, TokenKind::Identifier(word) if word == "const") {
                 if is_static_method || is_abstract_method || is_final_method {
@@ -2729,6 +2730,7 @@ impl Parser {
                         default: None,
                         default_at: (parameter.line, parameter.column),
                         readonly: parameter.readonly,
+                        late: false,
                     });
                     method.body.insert(
                         index,
@@ -2771,6 +2773,9 @@ impl Parser {
                 if is_readonly && is_static_method {
                     return Err(self.error("a static property can't be readonly"));
                 }
+                if is_late && is_static_method {
+                    return Err(self.error("a static property can't be late: give it a default, or declare it with a ? type"));
+                }
                 if is_static_method {
                     let default = if matches!(self.current().kind, TokenKind::Equals) {
                         self.advance();
@@ -2794,6 +2799,9 @@ impl Parser {
                     if is_readonly {
                         return Err(self.error("a readonly property can't have a default: set it in the constructor"));
                     }
+                    if is_late {
+                        return Err(self.error("a late property can't have a default: late means it gets its value later"));
+                    }
                     self.advance();
                     Some(self.parse_expression()?)
                 } else {
@@ -2807,6 +2815,7 @@ impl Parser {
                     default,
                     default_at,
                     readonly: is_readonly,
+                    late: is_late,
                 });
             }
         }
@@ -2923,6 +2932,7 @@ impl Parser {
             default: None,
             default_at: (0, 0),
             readonly: true,
+            late: false,
         };
         properties.push(property("name", ValueType::String));
         if let Some(backing) = backing {
@@ -2972,7 +2982,8 @@ impl Parser {
         let parameter = || vec![Parameter { value_type: backing, name: "value".to_string(), default: None, variadic: false }];
         let mut try_from = lookup();
         try_from.push(statement(StatementKind::Return(Some(Expr::Null))));
-        methods.push(method(self, "tryFrom", parameter(), enum_type, try_from));
+        let maybe_enum = or_null_type_of(&mut self.array_types, enum_type);
+        methods.push(method(self, "tryFrom", parameter(), maybe_enum, try_from));
         // `"x" is not a valid backing value for enum Status`, as PHP says.
         let shown = if backing == ValueType::String {
             Expr::Binary(
@@ -5392,9 +5403,6 @@ struct Emitter {
     /// Enclosing `finally` blocks, innermost last.
     finally_stack: Vec<FinallyContext>,
     module_is_stdlib: Vec<bool>,
-    /// Whether types other than `?` ones can't be null (see NON_NULL): only
-    /// for code outside the standard library until it uses `?` itself.
-    non_null: bool,
     /// Abstract methods called through dynamic dispatch, as (declaring type, method name).
     /// Each one gets a dispatch table indexed by class id.
     dispatch_tables: Vec<(u32, String)>,
@@ -5620,7 +5628,6 @@ impl Emitter {
             handlers: Vec::new(),
             finally_stack: Vec::new(),
             module_is_stdlib: modules.iter().map(|module| module.is_stdlib).collect(),
-            non_null: NON_NULL.with(|flag| flag.get()) || std::env::var_os("QIQ_NON_NULL").is_some_and(|value| value != "0"),
             dispatch_tables: Vec::new(),
             instanceof_tables: Vec::new(),
             adapter_tables: Vec::new(),
@@ -5643,7 +5650,7 @@ impl Emitter {
             let value_type = scalar.value_type();
             let class_id = self.add_synthetic_class(
                 &format!("?{}", self.type_name(value_type)),
-                vec![Property { name: "value".to_string(), value_type, visibility: Visibility::Private, default: None, default_at: (0, 0), readonly: true }],
+                vec![Property { name: "value".to_string(), value_type, visibility: Visibility::Private, default: None, default_at: (0, 0), readonly: true, late: false }],
             );
             self.box_classes.push(class_id);
         }
@@ -5728,6 +5735,22 @@ impl Emitter {
         // Taken now: emitting the functions below reuses `entry_allocas`.
         let main_allocas = std::mem::take(&mut self.entry_allocas);
 
+        // For the standard library's own test: every function and class of
+        // the modules imported (but generic ones, checked as they're used) is
+        // compiled, so all of it is checked.
+        if COMPILE_WHOLE_STDLIB.with(|flag| flag.get()) {
+            for function in &program.functions {
+                if is_stdlib(function) && !function.is_extern && !self.called_functions.contains(&function.symbol) {
+                    self.called_functions.push(function.symbol.clone());
+                }
+            }
+            for class_id in 0..self.classes.len() as u32 {
+                let class = &self.classes[class_id as usize];
+                if self.module_is_stdlib[class.module as usize] && class.type_params.is_empty() && class.instance_of.is_none() && !class.name.starts_with('{') {
+                    self.use_class(class_id);
+                }
+            }
+        }
         // Emit the standard library functions the program calls, including ones
         // they call in turn. Extern functions only need a declaration.
         let mut extern_declarations = String::new();
@@ -6226,11 +6249,21 @@ impl Emitter {
                             self.null_hint(value.value_type)
                         ));
                     }
+                    // `?User u = new User();` makes u a User for the statements
+                    // after it, as `u = new User();` would (see Assign below).
+                    let narrowed = matches!(declared_type, ValueType::OrNull(_))
+                        && value.value_type != ValueType::Null
+                        && self.is_assignable(self.without_null(*declared_type), value.value_type)
+                        && !assigns_within(&statements[statement_index + 1..], name);
                     let value = Value {
                         value_type: *declared_type,
                         ..value
                     };
-                    let bound = if borrow { self.bind_borrowed(name, value, &mut body) } else { self.bind_name(name, value, &mut body) };
+                    let mut bound = if borrow { self.bind_borrowed(name, value, &mut body) } else { self.bind_name(name, value, &mut body) };
+                    if narrowed && !self.boxed.contains(name) && bound.slot.as_deref().is_none_or(|slot| !slot.starts_with("cell")) {
+                        variables.insert(declared_as(name), Value { value_type: *declared_type, operand: "null".to_string(), slot: None });
+                        bound.value_type = self.without_null(*declared_type);
+                    }
                     variables.insert(name.clone(), bound);
                 }
                 StatementKind::Assign(name, value_expression) => {
@@ -6247,7 +6280,16 @@ impl Emitter {
                     };
                     // A `?User` local narrowed to a User takes what a ?User
                     // does; after this, it's a User only if given one.
-                    let declared = variables.get(&declared_as(name)).map(|declared| declared.value_type);
+                    // So does a `?User` local not narrowed yet: `user = new User();`
+                    // makes it a User for the statements after it, unless one
+                    // in a block or loop among them assigns it (it'd be a
+                    // ?User again only there).
+                    let declared = variables.get(&declared_as(name)).map(|declared| declared.value_type).or(
+                        (matches!(target.value_type, ValueType::OrNull(_))
+                            && !self.boxed.contains(name)
+                            && !assigns_within(&statements[statement_index + 1..], name))
+                        .then_some(target.value_type),
+                    );
                     if let Some(declared) = declared {
                         target.value_type = declared;
                     }
@@ -6290,6 +6332,9 @@ impl Emitter {
                         let narrowed = value.value_type != ValueType::Null && self.is_assignable(inner, value.value_type);
                         let value_type = if narrowed { inner } else { target.value_type };
                         variables.insert(name.clone(), Value { value_type, slot: Some(slot.clone()), operand: target.operand.clone() });
+                        if narrowed && !variables.contains_key(&declared_as(name)) {
+                            variables.insert(declared_as(name), Value { value_type: target.value_type, operand: "null".to_string(), slot: None });
+                        }
                     }
                     if is_reference(target.value_type) {
                         let operand = self.take(&value, &mut body);
@@ -6527,10 +6572,11 @@ impl Emitter {
                         }
                         // An object with __toString prints as its text, or as
                         // "null" when it's null: `object?->__toString() ?? "null"`.
-                        let value = match value.value_type {
+                        let value = match self.without_null(value.value_type) {
                             ValueType::Class(class_id) if self.find_method(class_id, "__toString").is_ok() => {
                                 let mut scope = variables.clone();
-                                scope.insert("#printed".to_string(), Value { slot: None, ..value.clone() });
+                                let value_type = self.or_null(ValueType::Class(class_id));
+                                scope.insert("#printed".to_string(), Value { slot: None, value_type, ..value.clone() });
                                 let call = Expr::Nullsafe(
                                     Box::new(Expr::Variable("#printed".to_string())),
                                     "#printed.object".to_string(),
@@ -6969,6 +7015,9 @@ impl Emitter {
                 }
                 StatementKind::Switch { subject, cases, default } => {
                     let subject = self.emit_expression(subject, &variables, &mut body)?;
+                    // A `?Status` is switched on as a Status (its null goes
+                    // to the default, or throws without one).
+                    let subject = Value { value_type: self.without_null(subject.value_type), ..subject };
                     // A switch on an enum: its cases are the enum's.
                     let enum_subject = match subject.value_type {
                         ValueType::Class(class_id) if self.classes[class_id as usize].enumeration.is_some() => Some(class_id),
@@ -7516,11 +7565,14 @@ impl Emitter {
         if null_test {
             self.null_for_unbounded(left.value_type, "be compared with null")?;
             self.null_for_unbounded(right.value_type, "be compared with null")?;
+            if !matches!(operator, CompareOp::Equal | CompareOp::NotEqual) {
+                return Err("null supports only == and != comparisons".to_string());
+            }
             let tested = if left.value_type == ValueType::Null { right.value_type } else { left.value_type };
-            if self.non_null_rules() && self.cannot_be_null(tested) {
+            if self.cannot_be_null(tested) {
                 let name = self.type_name(tested);
                 let article = if name.starts_with(['a', 'e', 'i', 'o', 'u', 'A', 'E', 'I', 'O']) { "an" } else { "a" };
-                return Err(format!("{article} {name} can't be null, so comparing it with null is always {}; if it may be null, declare it ?{name}", if matches!(operator, CompareOp::Equal) { "false" } else { "true" }));
+                return Err(format!("{article} {name} can't be null, so comparing it with null is always {}; if it may be null, declare it {}", if matches!(operator, CompareOp::Equal) { "false" } else { "true" }, maybe_name(&name)));
             }
             let predicate = match operator {
                 CompareOp::Equal => "eq",
@@ -7727,10 +7779,15 @@ impl Emitter {
     ) -> Result<Value, String> {
         let Expr::Nullsafe(object_expression, placeholder, rest) = expression else { unreachable!() };
         let object = self.emit_expression(object_expression, variables, body)?;
-        if self.non_null_rules() && self.cannot_be_null(object.value_type) && matches!(object.value_type, ValueType::Class(_)) {
+        if self.cannot_be_null(object.value_type) && matches!(object.value_type, ValueType::Class(_)) {
+            if let Some(label) = self.narrowed_label(object_expression, variables) {
+                return Err(format!("{label}, so use -> rather than ?->"));
+            }
+        }
+        if self.cannot_be_null(object.value_type) && matches!(object.value_type, ValueType::Class(_)) {
             let name = self.type_name(object.value_type);
             let article = if name.starts_with(['a', 'e', 'i', 'o', 'u', 'A', 'E', 'I', 'O']) { "an" } else { "a" };
-            return Err(format!("{article} {name} can't be null, so use -> rather than ?->; if it may be null, declare it ?{name}"));
+            return Err(format!("{article} {name} can't be null, so use -> rather than ?->; if it may be null, declare it {}", maybe_name(&name)));
         }
         let object = Value { value_type: self.without_null(object.value_type), ..object };
         if !matches!(object.value_type, ValueType::Class(_)) {
@@ -7753,6 +7810,12 @@ impl Emitter {
         let value = match (default, &**rest) {
             (Some(_), Expr::Nullsafe(..)) => self.emit_nullsafe(rest, default, &scope, body)?,
             _ => self.emit_expression(rest, &scope, body)?,
+        };
+        // `user?->age`, an int: a ?int, null when the object is.
+        let value = if default.is_none() && value.value_type.is_scalar() && !matches!(value.value_type, ValueType::String | ValueType::Char) {
+            self.emit_box(&value, body)
+        } else {
+            value
         };
         let value_type = value.value_type;
         // A void method's call has the type null.
@@ -9016,6 +9079,7 @@ impl Emitter {
             }
             ValueType::Array(_) => self.element_of(value_type).is_some_and(|element| self.mentions_stand_in(element)),
             ValueType::Map(type_id) => self.mentions_stand_in(self.map_types[type_id as usize].value_type),
+            ValueType::OrNull(_) => self.mentions_stand_in(self.without_null(value_type)),
             _ => false,
         }
     }
@@ -9271,6 +9335,10 @@ impl Emitter {
                     Some(_) => {}
                     None => bindings.types.push((param, actual)),
                 }
+            }
+            // `?T` takes a T or a ?T: T is the type without null.
+            (ValueType::OrNull(_), actual) if !matches!(actual, ValueType::Null | ValueType::Void) => {
+                self.unify(self.without_null(pattern), self.without_null(actual), bindings, callee)?;
             }
             (ValueType::Array(_), ValueType::Array(_)) => {
                 let (pattern, actual) = (self.element_of(pattern).expect("array"), self.element_of(actual).expect("array"));
@@ -9694,7 +9762,7 @@ impl Emitter {
         }
         let class_id = self.add_synthetic_class(
             "{cell}",
-            vec![Property { name: "value".to_string(), value_type, visibility: Visibility::Private, default: None, default_at: (0, 0), readonly: false }],
+            vec![Property { name: "value".to_string(), value_type, visibility: Visibility::Private, default: None, default_at: (0, 0), readonly: false, late: false }],
         );
         self.cell_classes.push((value_type, class_id));
         class_id
@@ -10019,7 +10087,7 @@ impl Emitter {
             (ValueType::OrNull(_), _) => self.is_assignable(self.without_null(expected), self.without_null(actual)),
             // A `?User` can't go where a User must be, unless null is allowed
             // everywhere (see non_null_rules).
-            (_, ValueType::OrNull(_)) => !self.non_null_rules() && self.is_assignable(expected, self.without_null(actual)),
+            (_, ValueType::OrNull(_)) => false,
             _ => false,
         }
     }
@@ -10036,14 +10104,7 @@ impl Emitter {
 
     /// Whether null can go where a value of this type is expected.
     fn takes_null(&self, value_type: ValueType) -> bool {
-        self.takes_null_in(self.current_module, value_type)
-    }
-
-    /// Whether null can go where a value of this type is expected, in code
-    /// from `module`.
-    fn takes_null_in(&self, module: usize, value_type: ValueType) -> bool {
-        let rules = self.non_null && !self.module_is_stdlib.get(module).copied().unwrap_or(true);
-        is_reference(value_type) && !(rules && self.cannot_be_null(value_type))
+        is_reference(value_type) && !self.cannot_be_null(value_type)
     }
 
     /// Whether a value of this type is a reference that the non-null rules
@@ -10060,10 +10121,23 @@ impl Emitter {
         format!("{article} {name} can't be null; write {written} to allow it")
     }
 
-    /// Whether the code being emitted follows the non-null rules: a type
-    /// can't be null unless it's written with `?`.
-    fn non_null_rules(&self) -> bool {
-        self.non_null && !self.module_is_stdlib.get(self.current_module).copied().unwrap_or(true)
+    /// For a `?` local, or a property of one, that a check or an assignment
+    /// has narrowed to a type that can't be null: the start of an error
+    /// saying so.
+    fn narrowed_label(&self, expression: &Expr, variables: &HashMap<String, Value>) -> Option<String> {
+        let (written, declared) = match expression {
+            Expr::Variable(name) => (format!("'{name}'"), variables.get(&declared_as(name))?.value_type),
+            Expr::Member(object, property) => {
+                let Expr::Variable(owner) = &**object else { return None };
+                variables.get(&narrowed_property(owner, property))?;
+                let class = variables.get(owner).map(|owner| self.without_null(owner.value_type))?;
+                let ValueType::Class(class_id) = class else { return None };
+                let (_, property_type, ..) = self.find_property(class_id, property).ok()?;
+                (format!("'{owner}->{property}'"), property_type)
+            }
+            _ => return None,
+        };
+        Some(format!("{written} is a {}, but here it's been checked or set not to be null", self.type_name(declared)))
     }
 
     /// The type a `?User` (an OrNull type) adds null to; any other type as it is.
@@ -10095,17 +10169,12 @@ impl Emitter {
     }
 
     /// `value` for an operation that needs it not to be null, such as `->`
-    /// or `[i]`: a `?User` is an error when the non-null rules apply, and
-    /// otherwise used as a User (which is null-checked when it runs, as
-    /// every reference was before `?` types).
+    /// or `[i]`: a `?User` is an error.
     fn require_non_null(&self, value: Value, doing: &str) -> Result<Value, String> {
-        if !matches!(value.value_type, ValueType::OrNull(_)) {
-            return Ok(value);
-        }
-        if self.non_null_rules() {
+        if matches!(value.value_type, ValueType::OrNull(_)) {
             return Err(self.may_be_null(value.value_type, doing));
         }
-        Ok(Value { value_type: self.without_null(value.value_type), ..value })
+        Ok(value)
     }
 
     fn find_method(
@@ -10275,7 +10344,7 @@ impl Emitter {
             Expr::Boolean(_) => scalar(self, ValueType::Bool),
             Expr::Text(_) => scalar(self, ValueType::String),
             Expr::Character(_) => scalar(self, ValueType::Char),
-            Expr::Null if self.takes_null_in(self.classes[owner as usize].module as usize, expected) => Ok(()),
+            Expr::Null if self.takes_null(expected) => Ok(()),
             Expr::Null if is_reference(expected) => Err(format!("{at}{}", self.null_not_allowed(expected))),
             Expr::Null => mismatch(self, ValueType::Null),
             Expr::StaticProperty(target, constant_name) if self.enum_case(Self::static_target_class(*target), constant_name).is_some() => {
@@ -10292,7 +10361,8 @@ impl Emitter {
                 let (_, found) = self.constant_value(constant_owner, &constant, 0)?;
                 scalar(self, found)
             }
-            Expr::ArrayLiteral(elements) => match self.element_of(expected) {
+            // A `?(int[])` property's default can be an array, and so on.
+            Expr::ArrayLiteral(elements) => match self.element_of(self.without_null(expected)) {
                 Some(element) => {
                     for item in elements {
                         self.check_constant_value(item, element, owner, at, name)?;
@@ -10301,7 +10371,7 @@ impl Emitter {
                 }
                 None => Err(format!("{at}the default for '{name}' must be {}, found an array", self.type_name(expected))),
             },
-            Expr::MapLiteral(entries) => match expected {
+            Expr::MapLiteral(entries) => match self.without_null(expected) {
                 ValueType::Map(type_id) => {
                     let map = self.map_types[type_id as usize];
                     for (key, value) in entries {
@@ -10312,7 +10382,7 @@ impl Emitter {
                 }
                 _ => Err(format!("{at}the default for '{name}' must be {}, found a map", self.type_name(expected))),
             },
-            Expr::Tuple(elements) => match self.tuple_elements(expected) {
+            Expr::Tuple(elements) => match self.tuple_elements(self.without_null(expected)) {
                 Some(types) if types.len() == elements.len() => {
                     for (item, element) in elements.iter().zip(types) {
                         self.check_constant_value(item, element, owner, at, name)?;
@@ -10335,10 +10405,6 @@ impl Emitter {
     /// a ? type. Static properties, with no constructor, need a default.
     fn initialize_fields(&mut self) -> Result<(), String> {
         for class_id in 0..self.classes.len() {
-            let module = self.classes[class_id].module as usize;
-            if !self.non_null || self.module_is_stdlib.get(module).copied().unwrap_or(true) {
-                continue;
-            }
             let class = &mut self.classes[class_id];
             if class.is_interface || class.enumeration.is_some() || class.name.starts_with('{') {
                 continue;
@@ -10371,9 +10437,6 @@ impl Emitter {
             .chain(templates.into_iter().map(|(_, class)| class))
             .collect();
         for class in &classes {
-            if !self.non_null || self.module_is_stdlib.get(class.module as usize).copied().unwrap_or(true) {
-                continue;
-            }
             if class.is_interface || class.enumeration.is_some() || class.name.starts_with('{') {
                 continue;
             }
@@ -10393,6 +10456,23 @@ impl Emitter {
         };
         let constructor = class.methods.iter().find(|method| method.name == "__construct");
         for property in &class.properties {
+            if property.late {
+                let (line, column) = property.default_at;
+                let name = self.type_name(property.value_type);
+                if property.readonly {
+                    return Err(self.in_module(class.module, format!("{line}:{column}: property '{}' can't be both readonly and late: readonly is set by the constructor", property.name)));
+                }
+                if !needs_value(property.value_type) {
+                    let starts = match property.value_type {
+                        ValueType::Array(_) | ValueType::Map(_) => "starts empty",
+                        ValueType::OrNull(_) | ValueType::Nullable(_) => "starts as null",
+                        _ => "starts as zero, false, or the like",
+                    };
+                    let article = if name.starts_with(['a', 'e', 'i', 'o', 'u', 'A', 'E', 'I', 'O']) { "an" } else { "a" };
+                    return Err(self.in_module(class.module, format!("{line}:{column}: property '{}' doesn't need late: {article} {name} {starts}", property.name)));
+                }
+                continue;
+            }
             if property.default.is_some() || !needs_value(property.value_type) {
                 continue;
             }
@@ -10404,8 +10484,9 @@ impl Emitter {
             let (line, column) = property.default_at;
             let place = if constructor.is_some() { "set it in the constructor (on every way through it)" } else { "add a constructor that sets it" };
             let message = format!(
-                "{line}:{column}: property '{}' has no value until it's set, and {article} {name} can't be null: {place}, give it a default, or declare it ?{name}",
-                property.name
+                "{line}:{column}: property '{}' has no value until it's set, and {article} {name} can't be null: {place}, give it a default, or declare it {}",
+                property.name,
+                maybe_name(&name)
             );
             return Err(self.in_module(class.module, message));
         }
@@ -10414,8 +10495,8 @@ impl Emitter {
                 let name = self.type_name(property.value_type);
                 let article = if name.starts_with(['a', 'e', 'i', 'o', 'u', 'A', 'E', 'I', 'O']) { "an" } else { "a" };
                 let message = format!(
-                    "{}:{}: static property '{}' needs a default, since {article} {name} can't be null; or declare it ?{name}",
-                    class.line, class.column, property.name
+                    "{}:{}: static property '{}' needs a default, since {article} {name} can't be null; or declare it {}",
+                    class.line, class.column, property.name, maybe_name(&name)
                 );
                 return Err(self.in_module(class.module, message));
             }
@@ -10495,8 +10576,7 @@ impl Emitter {
         for (property, slot) in self.class_fields(class_id) {
             let Some(default) = &property.default else { continue };
             let (line, column) = property.default_at;
-            // Checked under the rules of its class's module (see
-            // validate_constants_and_defaults).
+            // Checked already (see validate_constants_and_defaults).
             let value = self
                 .emit_default(default, property.value_type, &HashMap::new(), &mut body)
                 .map_err(|error| at(line, column, error))?;
@@ -11204,13 +11284,16 @@ impl Emitter {
 
     /// An f-string part's value as the text the f-string shows.
     fn interpolated_text(&mut self, value: Value, variables: &HashMap<String, Value>, body: &mut String) -> Result<Value, String> {
+        // A `?Money` shows as a Money does, or "null".
+        let value = Value { value_type: self.without_null(value.value_type), ..value };
         match value.value_type {
             ValueType::Null => self.emit_expression(&Expr::Text("null".to_string()), variables, body),
             // A tuple: as print writes it, `(1, "a")`.
             ValueType::Class(_) if self.tuple_elements(value.value_type).is_some() => self.emit_described(&value, body),
             ValueType::Class(class_id) if self.find_method(class_id, "__toString").is_ok() => {
                 let mut scope = variables.clone();
-                scope.insert("#interpolated".to_string(), Value { slot: None, ..value.clone() });
+                let value_type = self.or_null(value.value_type);
+                scope.insert("#interpolated".to_string(), Value { slot: None, value_type, ..value.clone() });
                 let call = Expr::Nullsafe(
                     Box::new(Expr::Variable("#interpolated".to_string())),
                     "#interpolated.object".to_string(),
@@ -11621,9 +11704,10 @@ impl Emitter {
         // The method that gives the Row or Row[], and how it's used.
         let (plain, many, example) = match method_name {
             "queryAs" => ("query", true, "User[] users = db->queryAs(sql, ...);"),
-            "queryOneAs" => ("queryOne", false, "User user = db->queryOneAs(sql, ...);"),
+            "queryOneAs" => ("queryOne", false, "?User user = db->queryOneAs(sql, ...);"),
             "fetchAs" => ("fetch", true, "User[] users = cursor->fetchAs(100);"),
-            _ => ("next", false, "User user = cursor->nextAs();"),
+            // null after the last row, where next() throws.
+            _ => ("__nextOrNull", false, "?User user = cursor->nextAs();"),
         };
         let class_id = match (many, expected) {
             (true, Some(value_type)) => match self.element_of(value_type) {
@@ -11645,7 +11729,8 @@ impl Emitter {
                 ),
             });
         };
-        let value_type = if many { self.array_of(ValueType::Class(class_id)) } else { ValueType::Class(class_id) };
+        // One row is null when there's none.
+        let value_type = if many { self.array_of(ValueType::Class(class_id)) } else { self.or_null(ValueType::Class(class_id)) };
         if self.stand_ins.contains(&class_id) {
             // Generic code, checked with a stand-in for T: the query is
             // checked here, and reading rows into T in each copy.
@@ -11687,10 +11772,8 @@ impl Emitter {
         }
         let row_class = self.stdlib_class("Row").ok_or("internal error: std/sql's Row class isn't loaded")?;
         let class_name = self.classes[class_id as usize].name.clone();
-        // Under the non-null rules of the class's module, a NULL column for
-        // a string, byte[], or DateTime that can't be null throws.
-        let module = self.classes[class_id as usize].module as usize;
-        let strict = self.non_null && !self.module_is_stdlib.get(module).copied().unwrap_or(true);
+        // A NULL column for a string, byte[], or DateTime that can't be null
+        // throws.
         let row = || Box::new(Expr::Variable("#row".to_string()));
         let text = |name: &str| Expr::Text(name.to_string());
         let statement = |kind: StatementKind| Statement { kind, line: 0, column: 0 };
@@ -11706,9 +11789,11 @@ impl Emitter {
                 ValueType::Nullable(Scalar::Int) => ("getIntOrNull", None),
                 ValueType::Nullable(Scalar::Double) => ("getDoubleOrNull", None),
                 ValueType::Nullable(Scalar::Bool) => ("getBoolOrNull", None),
-                ValueType::String => ("getString", None),
-                ValueType::Class(class_id) if this.stdlib_class("DateTime") == Some(class_id) => ("getDateTime", None),
-                other if this.element_of(other) == Some(ValueType::Byte) => ("getBytes", None),
+                // The OrNull getters: a column that can't be NULL here is
+                // read with the one that throws instead (see required_read).
+                ValueType::String => ("getStringOrNull", None),
+                ValueType::Class(class_id) if this.stdlib_class("DateTime") == Some(class_id) => ("getDateTimeOrNull", None),
+                other if this.element_of(other) == Some(ValueType::Byte) => ("getBytesOrNull", None),
                 other => {
                     return Err(format!(
                         "{method_name} can't read {what} of {class_name}, a {}, from a column: columns give an int, double, bool (or their ? forms), string, byte[], or DateTime",
@@ -11739,6 +11824,26 @@ impl Emitter {
                 }
             }
         };
+        // A column that `what` can't take NULL from: a string, byte[], or
+        // DateTime is read with the Row method that throws for NULL (and so
+        // gives a value that can't be null); an int and the like throws by
+        // itself, after __requireValue's clearer message.
+        let required_read = |name: &str, what: &str, plain: &str, required: bool, steps: &mut Vec<Statement>| -> Expr {
+            let strict_getter = match plain {
+                "getStringOrNull" => Some("__stringValue"),
+                "getBytesOrNull" => Some("__bytesValue"),
+                "getDateTimeOrNull" => Some("__dateTimeValue"),
+                _ => None,
+            };
+            match (required, strict_getter) {
+                (true, Some(getter)) => Expr::MethodCall(row(), getter.to_string(), vec![text(name), text(what)]),
+                (true, None) => {
+                    steps.push(statement(StatementKind::Expression(Expr::MethodCall(row(), "__requireValue".to_string(), vec![text(name), text(what)]))));
+                    Expr::MethodCall(row(), plain.to_string(), vec![text(name)])
+                }
+                (false, _) => Expr::MethodCall(row(), plain.to_string(), vec![text(name)]),
+            }
+        };
         let object = ValueType::Class(class_id);
         let mut steps = Vec::new();
         if let Ok((parameters, ..)) = self.find_method(class_id, "__construct") {
@@ -11746,11 +11851,9 @@ impl Emitter {
             for (index, parameter) in parameters.iter().enumerate() {
                 let what = format!("the constructor's parameter '{}'", parameter.name);
                 let how = getter(self, parameter.value_type, &what)?;
-                if parameter.default.is_none() && strict && self.cannot_be_null(parameter.value_type) {
-                    steps.push(statement(StatementKind::Expression(Expr::MethodCall(row(), "__requireValue".to_string(), vec![text(&parameter.name), text(&what)]))));
-                }
+                let required = parameter.default.is_none() && self.cannot_be_null(parameter.value_type);
                 match &parameter.default {
-                    None => arguments.push(Expr::MethodCall(row(), how.0.to_string(), vec![text(&parameter.name)])),
+                    None => arguments.push(required_read(&parameter.name, &what, how.0, required, &mut steps)),
                     Some(default) => {
                         let local = format!("#argument{index}");
                         steps.push(statement(StatementKind::Declare(parameter.value_type, local.clone(), default.clone())));
@@ -11769,15 +11872,12 @@ impl Emitter {
                 let what = format!("the property '{}'", property.name);
                 let how = getter(self, property.value_type, &what)?;
                 let target = Expr::Member(Box::new(Expr::Variable("#object".to_string())), property.name.clone());
-                if property.default.is_none() && strict && self.cannot_be_null(property.value_type) {
-                    steps.push(statement(StatementKind::Expression(Expr::MethodCall(row(), "__requireValue".to_string(), vec![text(&property.name), text(&what)]))));
-                }
+                let required = property.default.is_none() && self.cannot_be_null(property.value_type);
                 match &property.default {
-                    None => steps.push(statement(StatementKind::AssignMember(
-                        Expr::Variable("#object".to_string()),
-                        property.name.clone(),
-                        Expr::MethodCall(row(), how.0.to_string(), vec![text(&property.name)]),
-                    ))),
+                    None => {
+                        let value = required_read(&property.name, &what, how.0, required, &mut steps);
+                        steps.push(statement(StatementKind::AssignMember(Expr::Variable("#object".to_string()), property.name.clone(), value)));
+                    }
                     Some(default) => steps.extend(read(&property.name, Some(default), how, target)),
                 }
             }
@@ -11814,7 +11914,9 @@ impl Emitter {
             })];
             statements.extend(steps);
             statements.push(statement(StatementKind::Return(Some(Expr::Variable("#object".to_string())))));
-            (Parameter { value_type: row_type, name: "#row".to_string(), default: None, variadic: false }, object, statements)
+            let row_or_null = self.or_null(row_type);
+            let object_or_null = self.or_null(object);
+            (Parameter { value_type: row_or_null, name: "#row".to_string(), default: None, variadic: false }, object_or_null, statements)
         };
         let symbol = format!(
             "qiq.{}.{}",
@@ -12092,7 +12194,7 @@ impl Emitter {
             let mut value = self.emit_expression(expression, variables, body)?;
             // A DateTime goes as text (DateTime::__sqlText).
             let mut datetime = false;
-            if let ValueType::Class(class_id) = value.value_type {
+            if let ValueType::Class(class_id) = self.without_null(value.value_type) {
                 if self.stdlib_class("DateTime") == Some(class_id) {
                     let mut scope = variables.clone();
                     scope.insert("#bind.datetime".to_string(), Value { slot: None, ..value.clone() });
@@ -12112,7 +12214,9 @@ impl Emitter {
                 payloads.push(self.encode_payload(&value, body)?);
                 continue;
             }
-            let code = match value.value_type {
+            // A ? string, char or byte[] goes as the type inside: sql.c
+            // takes a null pointer as NULL.
+            let code = match self.without_null(value.value_type) {
                 ValueType::String if datetime => 'T',
                 ValueType::Int => 'i',
                 ValueType::Double => 'd',
@@ -12255,10 +12359,15 @@ impl Emitter {
             _ => {
                 let value = self.emit_expression(left, variables, body)?;
                 self.null_for_unbounded(value.value_type, "have a ?? fallback")?;
-                if self.non_null_rules() && self.cannot_be_null(value.value_type) {
+                if self.cannot_be_null(value.value_type) {
+                    if let Some(label) = self.narrowed_label(left, variables) {
+                        return Err(format!("{label}, so the right side of '??' is never used"));
+                    }
+                }
+                if self.cannot_be_null(value.value_type) {
                     let name = self.type_name(value.value_type);
                     let article = if name.starts_with(['a', 'e', 'i', 'o', 'u', 'A', 'E', 'I', 'O']) { "an" } else { "a" };
-                    return Err(format!("{article} {name} can't be null, so the right side of '??' is never used; if it may be null, declare it ?{name}"));
+                    return Err(format!("{article} {name} can't be null, so the right side of '??' is never used; if it may be null, declare it {}", maybe_name(&name)));
                 }
                 if !is_reference(value.value_type) {
                     return Err(format!(
@@ -12329,7 +12438,22 @@ impl Emitter {
                     fallback
                 }
             }
-            None => self.emit_expecting(right, Some(value_type), variables, body)?,
+            // `m[key] ?? null`, or a fallback that may be null: the
+            // result may be null.
+            None if matches!(right, Expr::Null) && self.cannot_be_null(value_type) => {
+                value_type = self.or_null(value_type);
+                Value { value_type, operand: "null".to_string(), slot: None }
+            }
+            None => {
+                let fallback = self.emit_expecting(right, Some(value_type), variables, body)?;
+                if self.cannot_be_null(value_type) && !self.is_assignable(value_type, fallback.value_type) {
+                    let maybe = self.or_null(value_type);
+                    if self.is_assignable(maybe, fallback.value_type) {
+                        value_type = maybe;
+                    }
+                }
+                fallback
+            }
         };
         if !self.is_assignable(value_type, fallback.value_type) {
             let wanted = match value_type.non_null() {
@@ -12375,6 +12499,10 @@ impl Emitter {
         body: &mut String,
     ) -> Result<Value, String> {
         let subject = self.emit_expression(subject_expression, variables, body)?;
+        // A `?Status` or `?string` is matched as the type inside, with its
+        // null going to a `null` arm.
+        let may_be_null = matches!(subject.value_type, ValueType::OrNull(_));
+        let subject = Value { value_type: self.without_null(subject.value_type), ..subject };
         // What the message for an unmatched value describes: the subject as
         // given, before any unboxing below.
         let given = subject.clone();
@@ -12400,9 +12528,9 @@ impl Emitter {
             if nulls > 1 || null_arm.is_some() {
                 return Err("duplicate match value null".to_string());
             }
-            if !nullable_scalar && !is_reference(subject.value_type) {
+            if !nullable_scalar && (!is_reference(subject.value_type) || (!may_be_null)) {
                 let type_name = self.type_name(subject.value_type);
-                let article = if type_name.starts_with(['a', 'e', 'i', 'o', 'u']) { "an" } else { "a" };
+                let article = if type_name.starts_with(['a', 'e', 'i', 'o', 'u', 'A', 'E', 'I', 'O']) { "an" } else { "a" };
                 return Err(format!("a match value can't be null here: {article} {type_name} can't be null"));
             }
             null_arm = Some(index);
@@ -12522,7 +12650,7 @@ impl Emitter {
                 }
                 // A null arm makes the match's type a ? type, unless where
                 // it's used says what its type is.
-                if matches!(expression, Expr::Null) && expected.is_none() && self.non_null_rules() {
+                if matches!(expression, Expr::Null) && expected.is_none() {
                     if let Some(first) = result_type.filter(|first| self.cannot_be_null(*first)) {
                         result_type = Some(self.or_null(first));
                     }
@@ -12644,7 +12772,7 @@ impl Emitter {
             body.push_str(&format!("{label}:\n"));
             let mut hint = expected.or(branches.first().map(|branch| branch.0).filter(|first| *first != ValueType::Null));
             // `ok ? user : null` is a ?User when nothing else says its type.
-            if expected.is_none() && matches!(expression, Expr::Null) && self.non_null_rules() {
+            if expected.is_none() && matches!(expression, Expr::Null) {
                 hint = hint.map(|first| if self.cannot_be_null(first) { self.or_null(first) } else { first });
             }
             self.open_scope();
@@ -12664,9 +12792,9 @@ impl Emitter {
         let value_type = if first == second {
             first
         } else if first == ValueType::Null && is_reference(second) {
-            if self.non_null_rules() { self.or_null(second) } else { second }
+            self.or_null(second)
         } else if second == ValueType::Null && is_reference(first) {
-            if self.non_null_rules() { self.or_null(first) } else { first }
+            self.or_null(first)
         } else if self.is_assignable(first, second) {
             first
         } else if self.is_assignable(second, first) {
@@ -13023,14 +13151,14 @@ impl Emitter {
         };
 
         // The closure object's class: the function pointer, then the captures.
-        let mut properties = vec![Property { name: "function".to_string(), value_type: ValueType::Int, visibility: Visibility::Private, default: None, default_at: (0, 0), readonly: false }];
+        let mut properties = vec![Property { name: "function".to_string(), value_type: ValueType::Int, visibility: Visibility::Private, default: None, default_at: (0, 0), readonly: false, late: false }];
         for (capture, _) in &captures {
             let field_type = if capture.name == "this" || capture.by_value {
                 capture.value_type
             } else {
                 ValueType::Class(self.cell_class(capture.value_type))
             };
-            properties.push(Property { name: capture.name.clone(), value_type: field_type, visibility: Visibility::Private, default: None, default_at: (0, 0), readonly: false });
+            properties.push(Property { name: capture.name.clone(), value_type: field_type, visibility: Visibility::Private, default: None, default_at: (0, 0), readonly: false, late: false });
         }
         let field_count = OBJECT_HEADER_FIELDS + properties.len();
         let class_id = self.add_synthetic_class("Closure", properties);
@@ -13240,7 +13368,7 @@ impl Emitter {
                 ));
                 let class_id = self.add_synthetic_class(
                     "Closure",
-                    vec![Property { name: "function".to_string(), value_type: ValueType::Int, visibility: Visibility::Private, default: None, default_at: (0, 0), readonly: false }],
+                    vec![Property { name: "function".to_string(), value_type: ValueType::Int, visibility: Visibility::Private, default: None, default_at: (0, 0), readonly: false, late: false }],
                 );
                 self.function_references.push((symbol.clone(), class_id));
                 class_id
@@ -13554,8 +13682,10 @@ impl Emitter {
                 "array_find returns null when nothing matches, which {article} {type_name} can't be; use array_find_index, which returns the index or -1"
             ));
         }
-        let start = self.emit_expecting(&Expr::Null, Some(element_type), variables, body)?;
-        let result = self.bind_variable(Value { value_type: element_type, ..start }, body);
+        // A ?User for User[]: null when nothing matches.
+        let result_type = self.or_null(element_type);
+        let start = self.emit_expecting(&Expr::Null, Some(result_type), variables, body)?;
+        let result = self.bind_variable(Value { value_type: result_type, ..start }, body);
         let mut scope = variables.clone();
         scope.insert("#fn.collection".to_string(), Value { slot: None, ..collection });
         scope.insert("#fn.callback".to_string(), Value { slot: None, ..callback });
@@ -13947,7 +14077,7 @@ impl Emitter {
         let callee = format!("function '{called}'");
         let resolved = Self::resolve_arguments(&parameters, arguments, &callee)?;
         let operands = self.emit_arguments(&parameters, &resolved, true, &callee, &format!("argument type mismatch calling '{called}'"), variables, body)?;
-        let descriptor = self.json_descriptor(target, self.non_null_rules());
+        let descriptor = self.json_descriptor(target, true);
         let descriptor = self.string_literal(descriptor.as_bytes());
         let payload = self.new_register();
         body.push_str(&format!("  {payload} = call i64 @qiq_csv_decode({}, ptr {descriptor})\n", operands.join(", ")));
@@ -14020,7 +14150,7 @@ impl Emitter {
         if text.value_type != ValueType::String {
             return Err(format!("json_decode expects a string, found {}", self.type_name(text.value_type)));
         }
-        let descriptor = self.json_descriptor(target, self.non_null_rules());
+        let descriptor = self.json_descriptor(target, true);
         let descriptor = self.string_literal(descriptor.as_bytes());
         let payload = self.new_register();
         body.push_str(&format!(
@@ -14038,6 +14168,7 @@ impl Emitter {
         match value_type {
             ValueType::Void | ValueType::Null => Err("json_decode can't decode into null".to_string()),
             ValueType::Function(_) => Err(format!("json_decode can't create a {}: JSON has no functions", self.type_name(value_type))),
+            ValueType::OrNull(_) => self.check_json_target(self.without_null(value_type), visited),
             ValueType::Array(_) => self.check_json_target(self.element_of(value_type).expect("array type"), visited),
             ValueType::Map(type_id) => self.check_json_target(self.map_types[type_id as usize].value_type, visited),
             ValueType::Class(class_id) => {
@@ -14082,6 +14213,7 @@ impl Emitter {
     fn check_json_source(&self, value_type: ValueType, visited: &mut Vec<u32>) -> Result<(), String> {
         match value_type {
             ValueType::Function(_) => Err(format!("json_encode can't write a {}: JSON has no functions", self.type_name(value_type))),
+            ValueType::OrNull(_) => self.check_json_source(self.without_null(value_type), visited),
             ValueType::Array(_) => self.check_json_source(self.element_of(value_type).expect("array type"), visited),
             ValueType::Map(type_id) => self.check_json_source(self.map_types[type_id as usize].value_type, visited),
             ValueType::Class(class_id) => {
@@ -14130,17 +14262,6 @@ impl Emitter {
             }
             other => self.type_descriptor(other),
         }
-    }
-
-    /// The class that declares each of class_fields(class_id), in its order.
-    fn field_owners(&self, class_id: u32) -> Vec<u32> {
-        let class = &self.classes[class_id as usize];
-        let mut owners = match class.parent_class {
-            Some(parent) => self.field_owners(parent),
-            None => Vec::new(),
-        };
-        owners.extend(std::iter::repeat_n(class_id, class.properties.len()));
-        owners
     }
 
     /// An object's properties with their slots, in layout order (inherited
@@ -14346,6 +14467,17 @@ impl Emitter {
         variables: &HashMap<String, Value>,
         body: &mut String,
     ) -> Result<Value, String> {
+        // Where a `?User`, `?(int[])`, ... goes, a value other than null (or
+        // one that may give null) is typed as the type inside: `[]` is an
+        // empty int[], and a generic call's T is inferred from it.
+        let expected = match expected {
+            // json_decode decodes into the type itself, which takes a null.
+            Some(ValueType::OrNull(_)) if matches!(expression, Expr::Call(name, _) if name == "json_decode") => expected,
+            Some(ValueType::OrNull(_)) if !matches!(expression, Expr::Null | Expr::Ternary(..) | Expr::Match { .. } | Expr::Coalesce(..) | Expr::Nullsafe(..)) => {
+                expected.map(|value_type| self.without_null(value_type))
+            }
+            _ => expected,
+        };
         // A scalar where its nullable form is expected goes in a box.
         if let Some(ValueType::Nullable(scalar)) = expected {
             match expression {
@@ -14426,7 +14558,7 @@ impl Emitter {
             // value, argument, or return value.
             // Under the non-null rules only a ? type, or a nullable scalar,
             // takes null.
-            Expr::Null if expected.is_some_and(|expected| self.non_null_rules() && self.cannot_be_null(expected)) => {
+            Expr::Null if expected.is_some_and(|expected| self.cannot_be_null(expected)) => {
                 Err(self.null_not_allowed(expected.expect("checked above")))
             }
             Expr::Null if expected.is_some_and(|expected| self.null_for_unbounded(expected, "be null").is_err()) => {
@@ -14514,9 +14646,23 @@ impl Emitter {
             );
         }
         let mut values = Vec::new();
+        let inferred = element_type.is_none();
         for element in elements {
-            let value = self.emit_expecting(element, element_type, variables, body)?;
-            let required = *element_type.get_or_insert(value.value_type);
+            let expecting = if inferred && matches!(element, Expr::Null) { None } else { element_type };
+            let value = self.emit_expecting(element, expecting, variables, body)?;
+            let mut required = *element_type.get_or_insert(value.value_type);
+            // Inferred, `["a", null]` and `[null, "a"]` are ?string[] (a
+            // pointer either way, so the elements so far stay as they are).
+            if inferred {
+                let widened = match (required, value.value_type) {
+                    (ValueType::Null, other) | (other, ValueType::Null) if is_reference(other) && other != ValueType::Null => Some(self.or_null(other)),
+                    _ => None,
+                };
+                if let Some(widened) = widened {
+                    required = widened;
+                    element_type = Some(widened);
+                }
+            }
             if !self.is_assignable(required, value.value_type) {
                 let hint = if value.value_type == ValueType::Null && Scalar::of(required).is_some() {
                     format!("; for an array that can hold null, declare it as ?{}[]", self.type_name(required))
@@ -15380,12 +15526,8 @@ impl Emitter {
                 };
             }
             let special = text.starts_with('!');
-            let owners = self.field_owners(class_id);
-            for ((property, slot), owner) in fields.iter().zip(owners).filter(|((property, _), _)| property.visibility == Visibility::Public && !special) {
-                // Under the rules of the module that declares the property.
-                let module = self.classes[owner as usize].module as usize;
-                let marked = self.non_null && !self.module_is_stdlib.get(module).copied().unwrap_or(true);
-                text.push_str(&format!("{}:{slot}:{};", property.name, self.json_descriptor(property.value_type, marked)));
+            for (property, slot) in fields.iter().filter(|(property, _)| property.visibility == Visibility::Public && !special) {
+                text.push_str(&format!("{}:{slot}:{};", property.name, self.json_descriptor(property.value_type, true)));
             }
             ir.push_str(&format!(
                 "@.class.json{class_id} = private unnamed_addr constant [{} x i8] c\"{}\\00\", align 1\n",
@@ -15883,13 +16025,7 @@ impl Emitter {
         variables: &HashMap<String, Value>,
         body: &mut String,
     ) -> Result<Value, String> {
-        let value = self.emit_expression_with_null(expression, variables, body)?;
-        // Without the non-null rules every reference can be null, so a
-        // `?User` is used as a User (null-checked where it's used, as before).
-        if matches!(value.value_type, ValueType::OrNull(_)) && !self.non_null_rules() {
-            return Ok(Value { value_type: self.without_null(value.value_type), ..value });
-        }
-        Ok(value)
+        self.emit_expression_with_null(expression, variables, body)
     }
 
     /// emit_expression, leaving a `?User` value's type as it is.
@@ -16083,6 +16219,12 @@ impl Emitter {
                 let tag = self.field_tag(class_id, property_index);
                 body.push_str(&format!("  {encoded} = load i64, ptr {address}, align 8, {tag}\n"));
                 let value = self.decode_payload(property_type, &encoded, body)?;
+                // A late property: set by now, or this throws.
+                let late = self.classes[owner_class as usize].properties.iter().any(|property| property.name == *property_name && property.late);
+                if late && self.cannot_be_null(property_type) {
+                    let message = format!("property '{property_name}' is late and was read before it was set");
+                    self.emit_null_check(&value, &Expr::Null, &message, body);
+                }
                 // Checked not to be null (see narrow): its scalar, read now.
                 if let Expr::Variable(owner) = &**object_expression {
                     // A `?User` property: a User, checked again as it's read.
@@ -16304,6 +16446,9 @@ impl Emitter {
                     }
                 }
                 let object = self.emit_expression(object_expression, variables, body)?;
+                if matches!(object.value_type, ValueType::OrNull(_)) && matches!(self.without_null(object.value_type), ValueType::Class(_)) {
+                    return Err(self.may_be_null(object.value_type, "used with ::class"));
+                }
                 if !matches!(object.value_type, ValueType::Class(_)) {
                     return Err(format!("::class needs an object or a class name, found {}", self.type_name(object.value_type)));
                 }
@@ -16816,8 +16961,10 @@ impl Emitter {
                 }
                 // An extern (written in C) declared to return a type that
                 // can't be null: checked, so a mistake in the runtime throws
-                // here rather than surfacing as a null somewhere else.
-                if self.non_null_rules() && symbol.starts_with("qiq_stdlib_") && self.cannot_be_null(return_type) {
+                // here rather than surfacing as a null somewhere else. Not in
+                // the standard library, whose calls were checked against them.
+                if !self.module_is_stdlib.get(self.current_module).copied().unwrap_or(false)
+                    && symbol.starts_with("qiq_stdlib_") && self.cannot_be_null(return_type) {
                     let id = self.next_label;
                     self.next_label += 1;
                     let is_null = self.new_register();
@@ -17024,11 +17171,14 @@ impl Emitter {
                 }
                 // Its elements start as null (or empty, for arrays of
                 // scalars, zero), so they must be of a type that allows it;
-                // except in code the compiler writes, which fills them.
+                // except in code the compiler writes, which fills them, and in
+                // the standard library's containers (a Deque's ring), which
+                // never read a slot before setting it.
                 let filled_by_compiler = matches!(&**size_expression, Expr::Call(function, arguments)
-                    if function == "len" && matches!(arguments.as_slice(), [Expr::Variable(name)] if name.starts_with('#')));
-                let collections = self.non_null_rules() && matches!(element_type, ValueType::Array(_) | ValueType::Map(_));
-                if self.non_null_rules() && self.cannot_be_null(*element_type) && !filled_by_compiler && !collections {
+                    if function == "len" && matches!(arguments.as_slice(), [Expr::Variable(name)] if name.starts_with('#')))
+                    || self.module_is_stdlib.get(self.current_module).copied().unwrap_or(false);
+                let collections = matches!(element_type, ValueType::Array(_) | ValueType::Map(_));
+                if self.cannot_be_null(*element_type) && !filled_by_compiler && !collections {
                     let name = self.type_name(*element_type);
                     let written = if self.element_of(*element_type).is_some() { format!("({name})") } else { name.clone() };
                     return Err(format!(
@@ -17132,6 +17282,7 @@ impl Emitter {
                 "a '...' argument can only fill the variadic parameter of a function, method, or constructor declared with one".to_string(),
             ),
             Expr::Compare(operator, left, right) => {
+                let (left_expression, right_expression) = (&**left, &**right);
                 // An int literal on one side takes the other side's type when
                 // that is a byte, so `data[0] == 137` compares bytes.
                 let (left, right) = if matches!(**left, Expr::Number(_)) && !matches!(**right, Expr::Number(_)) {
@@ -17156,6 +17307,17 @@ impl Emitter {
                     let right = self.emit_borrowed(right, expected, variables, body)?;
                     (left, right)
                 };
+                // A `?` local or property that a check or an assignment has
+                // made a value that can't be null.
+                let tested = match (left_expression, right_expression) {
+                    _ if !matches!(operator, CompareOp::Equal | CompareOp::NotEqual) => None,
+                    (other, Expr::Null) | (Expr::Null, other) => Some(other),
+                    _ => None,
+                };
+                if let Some(label) = tested.and_then(|other| self.narrowed_label(other, variables)) {
+                    let always = if matches!(operator, CompareOp::Equal) { "false" } else { "true" };
+                    return Err(format!("{label}, so comparing it with null is always {always}"));
+                }
                 self.emit_comparison(left, *operator, right, body)
             }
             Expr::Coalesce(left, right) => self.emit_coalesce(left, right, variables, body),
@@ -18289,6 +18451,11 @@ fn is_pure(expression: &Expr) -> bool {
         Expr::Member(object, _) => is_pure(object),
         _ => false,
     }
+}
+
+// `?User` for "User", `?(int[])` for "int[]": the ? form of a type, as it's written.
+fn maybe_name(name: &str) -> String {
+    if name.ends_with(']') { format!("?({name})") } else { format!("?{name}") }
 }
 
 fn is_reference(value_type: ValueType) -> bool {
@@ -19641,6 +19808,12 @@ impl<'a> Loader<'a> {
 /// in error messages. It cannot collide with a real relative path.
 const STDLIB_ROOT: &str = "<stdlib>";
 
+thread_local! {
+    /// Set by a test: compile all of the standard library modules imported,
+    /// not only what the program uses.
+    static COMPILE_WHOLE_STDLIB: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// Standard library modules, embedded in the compiler: file name, import
 /// path, and source. Modules without an import path are the prelude, whose
 /// names are available in every file; the others are imported, as in
@@ -20005,6 +20178,42 @@ pub fn compile_source(source: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::{compile_source, compile_with_reader, lex, TokenKind};
+
+    #[test]
+    fn the_whole_standard_library_compiles() {
+        // A name from each module, to import it.
+        let imports = [
+            ("std/file", "File"),
+            ("std/time", "Duration"),
+            ("std/memory", "gc_collect_cycles"),
+            ("std/os", "ProcessResult"),
+            ("std/net", "Socket"),
+            ("std/net/http", "Response"),
+            ("std/net/http/server", "Request"),
+            ("std/crypto", "encrypt_text"),
+            ("std/sql", "Row"),
+            ("std/regex", "RegexMatch"),
+            ("std/math", "abs"),
+            ("std/testing", "Test"),
+            ("std/csv", "csv_parse"),
+            ("std/collections", "EmptyCollectionException"),
+            ("std/async", "ChannelClosedException"),
+            ("std/compress", "gzencode"),
+            ("std/net/websocket", "WebSocketMessage"),
+        ];
+        for (_, path, _) in super::STDLIB_MODULES {
+            if let Some(path) = path {
+                assert!(imports.iter().any(|(imported, _)| imported == path), "add {path} to this test");
+            }
+        }
+        let source: String = imports.iter().map(|(path, name)| format!("import {name} from \"{path}\";\n")).collect::<String>() + "println(\"ok\");";
+        super::COMPILE_WHOLE_STDLIB.with(|flag| flag.set(true));
+        let result = compile_source(&source);
+        super::COMPILE_WHOLE_STDLIB.with(|flag| flag.set(false));
+        if let Err(error) = result {
+            panic!("{error}");
+        }
+    }
     use std::collections::HashMap;
     use std::path::Path;
 
@@ -20131,7 +20340,7 @@ mod tests {
     #[test]
     fn compiles_regex_functions() {
         let source = "import preg_match, preg_match_all, preg_replace, preg_replace_callback, preg_split, preg_quote, preg_test, RegexMatch from \"std/regex\";\n\
-            RegexMatch m = preg_match(`/(\\d+)/`, \"a1\");\n\
+            ?RegexMatch m = preg_match(`/(\\d+)/`, \"a1\");\n\
             if (m != null) { print(m->text, m->group(1), m->start, m->groups); }\n\
             print(len(preg_match_all(`/a/i`, \"Aa\")), preg_test(`/a/`, \"a\"), preg_quote(\"a.b\"));\n\
             print(preg_replace(`/a/`, \"$0$0\", \"a\"), preg_split(`/,/`, \"a,b\", skipEmpty: true));\n\
@@ -20218,7 +20427,7 @@ mod tests {
         assert!(error("class P { public string[] tags; } P[] p = csv_decode(\"tags\");").contains("csv_decode can't read P's property 'tags', a string[]"));
         assert!(error("class B { public int n; } class C extends B { public map[string, int] m; } C[] c = [];\nprint(csv_encode(c));").contains("csv_encode can't write C's property 'm'"));
         assert!(error("abstract class R { public int n; } R[] r = csv_decode(\"n\");").contains("csv_decode can't create R, which is abstract"));
-        let ir = compile_source("import csv_decode, csv_encode from \"std/csv\";\nclass Q { public int n; public string s; }\nQ[] q = csv_decode(\"n,s\", \";\");\nprint(csv_encode(q, lineEnding: \"\\r\\n\"));").unwrap();
+        let ir = compile_source("import csv_decode, csv_encode from \"std/csv\";\nclass Q { public int n; public string s = \"\"; }\nQ[] q = csv_decode(\"n,s\", \";\");\nprint(csv_encode(q, lineEnding: \"\\r\\n\"));").unwrap();
         assert!(ir.contains("@qiq_csv_decode(") && ir.contains("@qiq_csv_encode("));
     }
 
@@ -20667,7 +20876,7 @@ mod tests {
     fn supports_nested_map_values_and_array_values() {
         let source = "map[string, int] inner = {\"n\" => 3}; map[string, map[string, int]] outer = {\"inner\" => inner}; int[] items = [4]; map[int, int[]] arrays = {1 => items}; int result = outer[\"inner\"][\"n\"] + arrays[1][0];";
         let ir = compile_source(source).unwrap();
-        assert!(ir.matches("call ptr @qiq_map_new").count() == 3);
+        assert!(main_ir(&ir).matches("call ptr @qiq_map_new").count() == 3);
         assert!(ir.contains("call i64 @qiq_map_get"));
     }
 
@@ -20757,7 +20966,7 @@ mod tests {
 
     #[test]
     fn enforces_private_and_protected_access_defaults() {
-        let private_property = "class Secret { string value; } Secret secret = new Secret(); print(secret->value);";
+        let private_property = "class Secret { string value = \"\"; } Secret secret = new Secret(); print(secret->value);";
         assert!(compile_source(private_property)
             .unwrap_err()
             .contains("cannot access non-public member 'value'"));
@@ -20767,7 +20976,7 @@ mod tests {
             .unwrap_err()
             .contains("cannot access non-public member 'reveal'"));
 
-        let class_access = "class Secret { protected string value; function read(): string { return this->value; } }";
+        let class_access = "class Secret { protected string value = \"\"; function read(): string { return this->value; } }";
         assert!(compile_source(class_access).is_ok());
     }
 
@@ -20829,7 +21038,7 @@ mod tests {
             "class Child extends Base { function f(): int { return this->x + 1; } } class Base { public int x = 1; } print(new Child()->f());",
             "class C implements I { function m(): void {} } interface I { function m(); } I i = new C(); i->m();",
             "interface I extends J {} interface J {} class C implements I {} J j = new C();",
-            "class S extends Box<int> {} class Box<T> { public T value; } print(new S()->value);",
+            "class S extends Box<int> {} class Box<T> { function __construct(public T value) {} } print(new S(1)->value);",
             "class B extends A { function __construct() { parent::__construct(2); } } abstract class A { function __construct(public int n) {} } print(new B()->n);",
         ];
         for source in sources {
@@ -20953,7 +21162,7 @@ mod tests {
     #[test]
     fn types_can_name_classes_declared_later() {
         let sources = [
-            "class A { B b = null; function make(): B { return new B(this); } } class B { function __construct(public A a) {} } print(new A()->make()->a);",
+            "class A { ?B b = null; function make(): B { return new B(this); } } class B { function __construct(public A a) {} } print(new A()->make()->a);",
             "class A { function box(): Box<int> { return new Box<int>(1); } } class Box<T> { function __construct(public T value) {} } print(new A()->box()->value);",
             "function check(Shape s): bool { return s instanceof Square; } interface Shape {} class Square implements Shape {} print(check(new Square()));",
             "class A { function run(): void { try { throw new Late(\"x\"); } catch (Late e) { print(e->getMessage()); } } } class Late extends Exception {}",
@@ -21271,7 +21480,7 @@ mod tests {
         // The new string is handed over (no retain), and the old one released.
         assert!(!main.contains("@qiq_retain"), "{main}");
         assert_eq!(main.matches("call void @qiq_release(").count(), 2, "{main}");
-        let property = compile_source("class Box { public string label; } Box b = new Box(); string s = \"x\"; b->label = s;").unwrap();
+        let property = compile_source("class Box { public string label = \"\"; } Box b = new Box(); string s = \"x\"; b->label = s;").unwrap();
         // A variable's value is retained when stored elsewhere.
         assert!(main_ir(&property).contains("call void @qiq_retain(ptr %v"), "{property}");
     }
@@ -21284,7 +21493,7 @@ mod tests {
             let rest = &ir[start..];
             rest[..rest.find("\n}").unwrap()].to_string()
         };
-        let classes = "class P { public double x; public P next; function __construct(double x) { this->x = x; } }
+        let classes = "class P { public double x; public P next; function __construct(double x) { this->x = x; this->next = this; } }
             class Holder { public P[] items = []; public double[][] grid = []; }";
         // The element, property, or array a read is made of is only needed
         // for that read: neither retained nor released.
@@ -21349,29 +21558,29 @@ mod tests {
                 })
                 .collect::<Vec<_>>()
         };
-        let tree = "class T { public T left; public T right; function __construct(T left, T right) { this->left = left; this->right = right; } }";
+        let tree = "class T { public ?T left; public ?T right; function __construct(?T left, ?T right) { this->left = left; this->right = right; } }";
         assert_eq!(marks(&format!("{tree} T t = new T(new T(null, null), null);"), &["T"]), ["11"]);
         // Promoted parameters, and writes of null later, are fine too.
-        assert_eq!(marks("class L { function __construct(public L next) {} } L l = new L(new L(null)); l->next = null;", &["L"]), ["1"]);
+        assert_eq!(marks("class L { function __construct(public ?L next) {} } L l = new L(new L(null)); l->next = null;", &["L"]), ["1"]);
         // Set later, by a method, through a constructor that lets `this` out,
         // or with ->__construct again: followed, as before.
         assert_eq!(marks(&format!("{tree} T t = new T(null, null); t->left = t;"), &["T"]), ["22"]);
         assert_eq!(marks(&format!("{tree} T t = new T(null, null); t->left = new T(null, null);"), &["T"]), ["22"]);
-        assert_eq!(marks("class S { public S self; function set(): void { this->self = this; } } S s = new S();", &["S"]), ["2"]);
-        assert_eq!(marks("class S { public S other; function __construct(S[] all, S o) { all[] = this; this->other = o; } } S s = new S([], null);", &["S"]), ["2"]);
-        assert_eq!(marks("class S { public S other; function __construct(S o) { this->other = o; this->hello(); } function hello(): void {} } S s = new S(null);", &["S"]), ["2"]);
-        assert_eq!(marks("class S { public S other; public function(): void f; function __construct(S o) { this->other = o; this->f = function(): void { println(this->other == null); }; } } S s = new S(null);", &["S"]), ["22"]);
+        assert_eq!(marks("class S { public ?S self = null; function set(): void { this->self = this; } } S s = new S();", &["S"]), ["2"]);
+        assert_eq!(marks("class S { public ?S other; function __construct(S[] all, ?S o) { all[] = this; this->other = o; } } S s = new S([], null);", &["S"]), ["2"]);
+        assert_eq!(marks("class S { public ?S other; function __construct(?S o) { this->other = o; this->hello(); } function hello(): void {} } S s = new S(null);", &["S"]), ["2"]);
+        assert_eq!(marks("class S { public ?S other; public function(): void f; function __construct(?S o) { this->other = o; this->f = function(): void { println(this->other == null); }; } } S s = new S(null);", &["S"]), ["22"]);
         assert_eq!(marks(&format!("{tree} T t = new T(null, null); t->__construct(t, t);"), &["T"]), ["22"]);
         // Frozen, but able to reach itself through an array or a class
         // whose field changes: followed.
         assert_eq!(marks("class B { public B[] kids; function __construct(B[] kids) { this->kids = kids; } } B b = new B([]);", &["B"]), ["2"]);
         assert_eq!(
-            marks("class O { public P pet; function __construct(P pet) { this->pet = pet; } } class P { public O owner; } P p = new P(); O o = new O(p); p->owner = o;", &["O", "P"]),
+            marks("class O { public P pet; function __construct(P pet) { this->pet = pet; } } class P { public ?O owner; } P p = new P(); O o = new O(p); p->owner = o;", &["O", "P"]),
             ["2", "2"]
         );
         // A write of `this->name` in one class doesn't unfreeze another's.
         assert_eq!(
-            marks(&format!("{tree} class U {{ public U left; function set(U u): void {{ this->left = u; }} }} T t = new T(null, null); U u = new U();"), &["T", "U"]),
+            marks(&format!("{tree} class U {{ public ?U left; function set(U u): void {{ this->left = u; }} }} T t = new T(null, null); U u = new U();"), &["T", "U"]),
             ["11", "2"]
         );
     }
@@ -21382,7 +21591,7 @@ mod tests {
         let retains = |body: &str| {
             let source = format!(
                 "import sqrt from \"std/math\";
-                class B {{ public double x = 1.0; public B other; public string label = \"b\"; function get(): double {{ return this->x; }} function touch(): double {{ this->label = \"t\"; return this->x; }} }}
+                class B {{ public double x = 1.0; public late B other; public string label = \"b\"; function get(): double {{ return this->x; }} function touch(): double {{ this->label = \"t\"; return this->x; }} }}
                 function f(B[] bs, map[string, B] named): double {{ double total = 0.0; {body} return total; }}
                 double d = f([new B()], {{}});"
             );
@@ -21402,7 +21611,7 @@ mod tests {
         // the local itself kept or changed: owned, as before.
         assert_eq!(retains("B b = bs[0]; total = b->touch();"), 1);
         assert_eq!(retains("B b = bs[0]; bs[0] = new B(); total = b->x;"), 1);
-        assert_eq!(retains("B b = bs[0]; b->other = null; total = b->x;"), 1);
+        assert_eq!(retains("B b = bs[0]; b->other = new B(); total = b->x;"), 1);
         // (A parameter that's assigned is copied into a variable first.)
         assert_eq!(retains("B b = bs[0]; bs = []; total = b->x;"), 2);
         assert_eq!(retains("B b = bs[0]; print(b->label); total = b->x;"), 2);
@@ -21439,7 +21648,7 @@ mod tests {
     #[test]
     fn constructors_that_only_store_are_done_in_place() {
         let main = |source: &str| main_ir(&compile_source(source).unwrap_or_else(|error| panic!("{error}"))).to_string();
-        let node = "class N { function __construct(public N left, public N right) {} } function leaf(): N { return new N(null, null); }";
+        let node = "class N { function __construct(public ?N left, public ?N right) {} } function leaf(): N { return new N(null, null); }";
         // Temporaries are taken over: no retain, and no constructor call.
         let made = main(&format!("{node} N n = new N(leaf(), leaf());"));
         assert!(!made.contains("@qiq_N___construct") && !made.contains("@qiq_retain"), "{made}");
@@ -21449,7 +21658,7 @@ mod tests {
         // Anything else in the constructor, or a field of another type than
         // its parameter: called.
         for source in [
-            "class N { public N left; function __construct(N left) { this->left = left; print(1); } } N n = new N(null);",
+            "class N { public ?N left; function __construct(?N left) { this->left = left; print(1); } } N n = new N(null);",
             "class N { public ?int size; function __construct(int size) { this->size = size; } } N n = new N(3);",
             "class N { public int a; public int b; function __construct(int a) { this->a = a; this->b = a; } } N n = new N(3);",
         ] {
@@ -21462,10 +21671,10 @@ mod tests {
         // How many retains `f` has, passing h->item to `callee`.
         let retains = |callee: &str| {
             let source = format!(
-                "class I {{ public int w = 1; }} class H {{ public I item; }}
+                "class I {{ public int w = 1; }} class H {{ public I item; function __construct(I item) {{ this->item = item; }} }}
                 {callee}
                 function f(H h): int {{ return g(h->item, h->item->w); }}
-                int n = f(new H());"
+                int n = f(new H(new I()));"
             );
             let ir = compile_source(&source).unwrap_or_else(|error| panic!("{error}\n{source}"));
             let start = ir.find("define i64 @f(").unwrap();
@@ -21476,7 +21685,7 @@ mod tests {
         assert_eq!(retains("function g(I i, int n): int { I same = i; int t = 0; while (n > 0) { t += same->w; n--; } return t; }"), 0);
         assert_eq!(retains("function g(I i, int n): int { if (n == 0) { return i->w; } return g(i, n - 1); }"), 0);
         // Storing a reference, or calling something that might: retained.
-        assert_eq!(retains("class B { public I i; } function g(I i, int n): int { B b = new B(); b->i = i; return n; }"), 1);
+        assert_eq!(retains("class B { public ?I i = null; } function g(I i, int n): int { B b = new B(); b->i = i; return n; }"), 1);
         assert_eq!(retains("function g(I i, int n): int { print(i->w); return n; }"), 1);
         assert_eq!(retains("function h(I i): void { print(i->w); } function g(I i, int n): int { h(i); return n; }"), 1);
         assert_eq!(retains("function g(I i, int n): int { throw new Exception(\"x\"); }"), 1);
@@ -21689,7 +21898,7 @@ mod tests {
 
     #[test]
     fn objects_record_which_fields_hold_references() {
-        let ir = compile_source("class Node { public int id; public string name; public Node next; public bool done; } class Child extends Node { public int[] items; }").unwrap();
+        let ir = compile_source("class Node { public int id; public string name = \"\"; public ?Node next = null; public bool done; } class Child extends Node { public int[] items; }").unwrap();
         // '2' marks fields that can be part of a cycle (objects), '1' other
         // references (strings, arrays of numbers).
         let node = ir.lines().position(|line| line.contains("c\"0120\\00\"")).is_some();
@@ -21700,7 +21909,7 @@ mod tests {
 
     #[test]
     fn arrays_and_maps_record_whether_they_can_be_in_cycles() {
-        let ir = compile_source("class Node { public Node next; } int[] a = [1]; string[] b = [\"x\"]; Node[] c = [new Node()]; Node[][] d = [[new Node()]]; map[string, Node] e = {}; map[string, string[]] f = {}; c[0]->next = c[0];").unwrap();
+        let ir = compile_source("class Node { public ?Node next = null; } int[] a = [1]; string[] b = [\"x\"]; Node[] c = [new Node()]; Node[][] d = [[new Node()]]; map[string, Node] e = {}; map[string, string[]] f = {}; c[0]->next = c[0];").unwrap();
         assert!(ir.contains("@qiq_array_new(i64 1, i64 8, i32 0)"), "{ir}");
         assert!(ir.contains("@qiq_array_new(i64 1, i64 8, i32 1)"), "{ir}");
         assert_eq!(ir.matches("@qiq_array_new(i64 1, i64 8, i32 5)").count(), 3, "{ir}");
@@ -21708,10 +21917,10 @@ mod tests {
     }
 
     #[test]
-    fn null_can_be_stored_wherever_a_reference_is_expected() {
-        let source = "class Node { public Node next; public string name; function __construct(Node next = null) { this->next = next; } } \
-            Node n = null; n = new Node(); n->next = null; string s = null; int[] xs = null; map[string, Node] m = {\"a\" => null}; \
-            Node[] ns = [null]; ns[0] = null; m[\"b\"] = null; function f(string t): string { return null; } string r = f(null); Node k = new Node(null);";
+    fn null_can_be_stored_wherever_a_question_mark_type_is_expected() {
+        let source = "class Node { public ?Node next; public ?string name; function __construct(?Node next = null) { this->next = next; } } \
+            ?Node n = null; n = new Node(); n->next = null; ?string s = null; ?(int[]) xs = null; map[string, ?Node] m = {\"a\" => null}; \
+            ?Node[] ns = [null]; ns[0] = null; m[\"b\"] = null; function f(?string t): ?string { return null; } ?string r = f(null); Node k = new Node(null);";
         let ir = compile_source(source).unwrap();
         assert!(ir.contains("store ptr null, ptr"), "{ir}");
         for (source, error) in [
@@ -21782,7 +21991,7 @@ mod tests {
         // json_decode reads defaults from @qiq_class_defaults, so whatever it
         // lists stays in the program: only classes the program can create,
         // not every standard library class with defaults.
-        let ir = compile_source("class Point { public int x = 1; public Inner inner; } class Inner { public int[] tags = []; } \
+        let ir = compile_source("class Point { public int x = 1; public ?Inner inner = null; } class Inner { public int[] tags = []; } \
             class Unused { public int n = 5; } Point p = json_decode(\"{}\"); println(p->x);").unwrap();
         let table = ir.lines().find(|line| line.starts_with("@qiq_class_defaults = ")).expect("the defaults table");
         assert!(table.contains("@qiq_defaults.Point") && table.contains("@qiq_defaults.Inner"), "{table}");
@@ -21791,17 +22000,18 @@ mod tests {
 
     #[test]
     fn json_decode_takes_its_type_from_the_context() {
-        let ir = compile_source("class User { public string name; public int[] ids; private string secret; } \
+        let ir = compile_source("class User { public late string name; public int[] ids; private string secret = \"\"; } \
             User u = json_decode(\"{}\"); map[string, User[]] m = json_decode(\"{}\"); \
             function f(int[] xs): void {} f(json_decode(\"[1]\")); string s = json_encode(u, true);").unwrap();
         // Public fields only, with their slots and descriptors.
-        assert!(ir.contains("c\"3|name:0:s;ids:1:ai;\\00\""), "{ir}");
+        assert!(ir.contains("c\"3|name:0:Vs;ids:1:Vai;\\00\""), "{ir}");
         assert!(ir.contains("@qiq_class_json = unnamed_addr constant ["), "{ir}");
         let main = main_ir(&ir);
         assert!(main.contains("call i64 @qiq_json_decode(ptr getelementptr"), "{main}");
         assert!(main.contains("call ptr @qiq_json_encode(ptr getelementptr") && main.contains("i1 zeroext true)"), "{main}");
-        // Descriptors name the class to build: map[string, User[]] is "msao<id>;".
-        assert!(ir.contains("i8] c\"msao"), "{ir}");
+        // Descriptors name the class to build: map[string, User[]] is
+        // "msao<id>;", with a V before each type that can't be null.
+        assert!(ir.contains("i8] c\"VmsVaVo"), "{ir}");
     }
 
     #[test]
@@ -21818,7 +22028,7 @@ mod tests {
             assert!(message.contains(error), "{source}: {message}");
         }
         // Classes that refer to themselves are fine; private fields of abstract types aren't decoded.
-        assert!(compile_source("abstract class A {} class Node { public Node next; private A hidden; } Node n = json_decode(\"{}\");").is_ok());
+        assert!(compile_source("abstract class A {} class Node { public ?Node next = null; private ?A hidden = null; } Node n = json_decode(\"{}\");").is_ok());
     }
 
     #[test]
@@ -21853,7 +22063,7 @@ mod tests {
 
     #[test]
     fn coalesce_reads_without_throwing_and_evaluates_the_default_lazily() {
-        let main = main_ir(&compile_source("map[string, int] m = {}; int a = m[\"k\"] ?? 5; int[] xs = [1]; int b = xs[3] ?? 0; string s = null; string t = s ?? \"d\";").unwrap()).to_string();
+        let main = main_ir(&compile_source("map[string, int] m = {}; int a = m[\"k\"] ?? 5; int[] xs = [1]; int b = xs[3] ?? 0; ?string s = null; string t = s ?? \"d\";").unwrap()).to_string();
         assert!(main.contains("call zeroext i1 @qiq_map_find(ptr"), "{main}");
         assert!(!main.contains("@qiq_map_get") && !main.contains("@qiq_array_check_index"), "{main}");
         assert!(main.contains("coalesce.missing0:\n  store i64 5"), "{main}");
@@ -21875,7 +22085,7 @@ mod tests {
         assert!(main.contains("ternary.end0:"), "{main}");
         // null, [], and {} take the other branch's type, or the type expected.
         for source in [
-            "int n = 1; string s = n > 0 ? null : \"b\";",
+            "int n = 1; ?string s = n > 0 ? null : \"b\";",
             "int n = 1; print(n > 0 ? null : \"b\");",
             "int n = 1; int[] xs = n > 0 ? [] : [];",
             "int n = 1; print(n > 0 ? [] : [n]);",
@@ -21885,7 +22095,7 @@ mod tests {
             // Right-associative, below ?? and ||.
             "int n = 1; string s = n == 0 ? \"zero\" : n == 1 ? \"one\" : \"many\";",
             "int n = 1; bool b = n > 0 || n < 0 ? false : true;",
-            "string s = null; int n = 1; string t = n > 0 ? s ?? \"x\" : \"y\";",
+            "?string s = null; int n = 1; string t = n > 0 ? s ?? \"x\" : \"y\";",
         ] {
             assert!(compile_source(source).is_ok(), "{source}: {:?}", compile_source(source).err());
         }
@@ -22167,7 +22377,7 @@ mod tests {
         // JSON writes it as text, with the formatter linked in only then.
         assert!(ir.contains("c\"!T") && ir.contains("@qiq_json_datetime_format = constant ptr @qiq_stdlib___datetime_format"), "{ir}");
         assert!(compile_source("print(json_encode([1]));").unwrap().contains("@qiq_json_datetime_format = constant ptr null"));
-        let message = compile_source("import DateTime from \"std/time\"; class B { public DateTime at; } B b = json_decode(\"{}\");").unwrap_err();
+        let message = compile_source("import DateTime from \"std/time\"; class B { public late DateTime at; } B b = json_decode(\"{}\");").unwrap_err();
         assert!(message.contains("json_decode can't create a DateTime yet"), "{message}");
         // A Url is written as its text.
         let url = compile_source("import Url from \"std/net\"; print(json_encode([Url::parse(\"/a\")]));").unwrap();
@@ -22179,14 +22389,14 @@ mod tests {
     #[test]
     fn query_as_reads_rows_into_the_expected_class() {
         let ir = compile_source("import Database from \"std/sql\"; class U { function __construct(public int id, public string name = \"\") {} } \
-            Database db = Database::open(\"sqlite::memory:\"); U[] all = db->queryAs(\"select * from u where id > ?\", 1); U one = db->queryOneAs(\"select * from u\"); \
+            Database db = Database::open(\"sqlite::memory:\"); U[] all = db->queryAs(\"select * from u where id > ?\", 1); ?U one = db->queryOneAs(\"select * from u\"); \
             function f(Database db): U[] { return db->queryAs(\"select 1\"); }").unwrap();
         // One reader per class and shape, shared by both array calls.
         assert_eq!(ir.matches("define ptr @qiq.rows_to.").count(), 1, "{ir}");
         assert_eq!(ir.matches("define ptr @qiq.row_to.").count(), 1, "{ir}");
         // A cursor's nextAs and fetchAs use the same readers.
         let cursor = compile_source("import Database, Cursor from \"std/sql\"; class U { function __construct(public int id) {} } \
-            Database db = Database::open(\"sqlite::memory:\"); Cursor c = db->cursor(\"select 1 as id\"); U one = c->nextAs(); U[] some = c->fetchAs(2); U again = db->queryOneAs(\"select 1 as id\");").unwrap();
+            Database db = Database::open(\"sqlite::memory:\"); Cursor c = db->cursor(\"select 1 as id\"); ?U one = c->nextAs(); U[] some = c->fetchAs(2); ?U again = db->queryOneAs(\"select 1 as id\");").unwrap();
         assert_eq!(cursor.matches("define ptr @qiq.row_to.").count(), 1, "{cursor}");
         assert_eq!(cursor.matches("define ptr @qiq.rows_to.").count(), 1, "{cursor}");
         assert!(main_ir(&ir).contains("call void @qiq_bind_values(ptr"), "{ir}");
@@ -22194,9 +22404,9 @@ mod tests {
             ("foreach (db->queryAs(\"select 1\") as u) {}", "queryAs needs to know the class to read rows into"),
             ("int[] n = db->queryAs(\"select 1\");", "queryAs reads rows into an array of objects, such as User[], not int[]"),
             ("class A { function __construct(string[] tags) {} } A[] a = db->queryAs(\"select 1\");", "queryAs can't read the constructor's parameter 'tags' of A, a string[], from a column"),
-            ("abstract class B {} B b = db->queryOneAs(\"select 1\");", "queryOneAs can't create B, which is abstract"),
+            ("abstract class B {} ?B b = db->queryOneAs(\"select 1\");", "queryOneAs can't create B, which is abstract"),
             ("Cursor c = db->cursor(\"select 1\"); foreach (c->fetchAs(5) as x) {}", "fetchAs needs to know the class to read rows into"),
-            ("Cursor c = db->cursor(\"select 1\"); int n = c->nextAs();", "nextAs reads rows into an object, not int"),
+            ("Cursor c = db->cursor(\"select 1\"); ?int n = c->nextAs();", "nextAs reads rows into an object, not int"),
         ] {
             let source = format!("import Database, Cursor from \"std/sql\"; Database db = Database::open(\"x\"); {source}");
             let message = compile_source(&source).unwrap_err();
@@ -22212,11 +22422,11 @@ mod tests {
             class A { public int id = 0; } class B { public string name = \"\"; } \
             class Repository<T: object> { function __construct(private Database db) {} \
                 function all(): T[] { return this->db->queryAs(\"select 1\"); } \
-                function one(): T { return this->db->queryOneAs(\"select 1\"); } } \
+                function one(): ?T { return this->db->queryOneAs(\"select 1\"); } } \
             function decode<T>(string text): map[string, T[]] { return json_decode(text); } \
             function rows<T>(string text): T[] { return csv_decode(text); } \
             Database db = Database::open(\"sqlite::memory:\"); \
-            A[] a = new Repository<A>(db)->all(); B b = new Repository<B>(db)->one(); \
+            A[] a = new Repository<A>(db)->all(); ?B b = new Repository<B>(db)->one(); \
             map[string, A[]] m = decode<A>(\"{}\"); B[] r = rows<B>(\"name\");").unwrap();
         assert!(ir.contains("define ptr @qiq.rows_to."), "{ir}");
         assert!(ir.contains("define ptr @qiq.row_to."), "{ir}");
@@ -22292,7 +22502,7 @@ mod tests {
         // tracked for cycles, nor is one holding such objects; one that can
         // reach itself through a field set after it was made, or that is
         // extended, is.
-        let ir = compile_source("class Leaf { public string s; public int[] n; } class Holder { public Leaf leaf; public Leaf[] leaves; } class Node { public Node next; } class Base { public string s; } class Sub extends Base {} Holder h = new Holder(); Node n = new Node(); n->next = n; Base b = new Sub();").unwrap();
+        let ir = compile_source("class Leaf { public string s = \"\"; public int[] n; } class Holder { public ?Leaf leaf = null; public Leaf[] leaves; } class Node { public ?Node next = null; } class Base { public string s = \"\"; } class Sub extends Base {} Holder h = new Holder(); Node n = new Node(); n->next = n; Base b = new Sub();").unwrap();
         // The field mask of a class: '2' for a field that can be part of a
         // cycle, '1' for another reference, '0' for the rest.
         let mask = |name: &str| -> String {
@@ -22315,9 +22525,9 @@ mod tests {
         let ir = compile_source("class P { function __construct(public readonly int x, private string name = \"p\") { print(this->x); } } P p = new P(3); print(p->x);").unwrap();
         assert!(ir.contains("define void @qiq_P___construct("), "{ir}");
         // A null receiver throws instead of crashing; ?-> branches around the chain.
-        let ir = compile_source("class A { public string s = \"a\"; } A a = null; print(a?->s ?? \"none\");").unwrap();
+        let ir = compile_source("class A { public string s = \"a\"; } ?A a = null; print(a?->s ?? \"none\");").unwrap();
         assert!(main_ir(&ir).contains("nullsafe.null"), "{ir}");
-        let ir = compile_source("class A { public int n; } A a = null; print(a->n);").unwrap();
+        let ir = compile_source("class A { public int n; } function f(A a): int { return a->n; }").unwrap();
         assert!(main_ir(&ir).contains("cannot read property 'n' of null") || ir.contains("cannot read property 'n' of null"), "{ir}");
         // __toString is called by +.
         let ir = compile_source("class M { function __toString(): string { return \"m\"; } } print(\"x\" + new M());").unwrap();
@@ -22328,9 +22538,9 @@ mod tests {
             ("class P { public readonly int x = 1; }", "a readonly property can't have a default"),
             ("class P { public static readonly int x; }", "a static property can't be readonly"),
             ("class P { function f(public int x): void {} }", "only a constructor's parameters can be properties too"),
-            ("class A { public int n; } A a = null; int n = a?->n;", "add a default with ??"),
-            ("class A { public int n; } A a = null; int n = a?->n ?? \"x\";", "'??' after '?->' needs a default of type int, found string"),
-            ("class A { public int n; } A a = null; a?->n = 1;", "can't assign through '?->'"),
+            ("class A { public int n; } ?A a = null; int n = a?->n;", "cannot initialize int variable 'n' with ?int"),
+            ("class A { public int n; } ?A a = null; int n = a?->n ?? \"x\";", "'??' after '?->' needs a default of type int, found string"),
+            ("class A { public int n; } ?A a = null; a?->n = 1;", "can't assign through '?->'"),
             ("class A { function __toString(): int { return 1; } }", "__toString must be declared `public function __toString(): string`"),
             ("class A {} string s = to_string(new A());", "needs the class to declare `public function __toString(): string`"),
         ] {
@@ -22417,7 +22627,9 @@ mod tests {
         let ir = compile_source("map[string, int[]] m = {}; bool maps = m == {};").unwrap();
         assert!(ir.contains("c\"msai\\00\""), "{ir}");
         // Comparing with null is still a pointer test.
-        let null_test = main_ir(&compile_source("int[] a = [1]; bool none = a == null;").unwrap()).to_string();
+        let null_test = compile_source("function none(?(int[]) a): bool { return a == null; } print(none(null));").unwrap();
+        let null_test = &null_test[null_test.find("define i1 @none(").expect("none")..];
+        let null_test = &null_test[..null_test.find("\n}").unwrap()];
         assert!(!null_test.contains("@qiq_values_equal") && null_test.contains("icmp eq ptr"), "{null_test}");
         for (source, error) in [
             ("int[] a = [1]; int[] b = [2]; bool c = a < b;", "int[] values support only == and != comparisons"),
@@ -22434,8 +22646,8 @@ mod tests {
 
     #[test]
     fn nullable_values_compare_with_null() {
-        for element in ["string", "char", "int[]", "map[string, int]", "Exception"] {
-            let source = format!("{element}[] values = new {element}[1]; print(values[0] == null, null != values[0]);");
+        for element in ["?string", "?char", "?(int[])", "?(map[string, int])", "?Exception"] {
+            let source = format!("{element}[] values = [null]; print(values[0] == null, null != values[0]);");
             let ir = compile_source(&source).unwrap();
             assert!(ir.contains("icmp eq ptr %v") && ir.contains("icmp ne ptr null, %v"), "{source}\n{ir}");
         }
@@ -22777,18 +22989,11 @@ mod tests {
         }
     }
 
-    /// compile_source with the non-null rules on (see NON_NULL).
-    fn compile_non_null(source: &str) -> Result<String, String> {
-        super::NON_NULL.with(|flag| flag.set(true));
-        let result = compile_source(source);
-        super::NON_NULL.with(|flag| flag.set(false));
-        result
-    }
 
     #[test]
     fn question_mark_reference_types() {
-        // Written in every mode; without the non-null rules a ?User is used
-        // as a User, so nothing else changes.
+        // ? forms of every reference type; a ?U given a U, and not changed
+        // after, is used as a U.
         for source in [
             "class U {} ?U u = null; ?U[] us = [null, new U()]; ?(int[]) a = null; ?map[string, int] m = null;",
             "?string s = null; ?char c = null; ?function(int): int f = null; ?(int, string) t = null; print(s == null);",
@@ -22804,7 +23009,7 @@ mod tests {
     fn non_null_rules() {
         let class = "class U { public function __construct(public string name) {} public function hi(): string { return this->name; } } ";
         for source in [
-            "?U u = null; u = new U(\"a\"); print(u == null);",
+            "?U u = null; u = new U(\"a\"); print(u->hi());",
             "function f(bool ok): ?U { return ok ? new U(\"a\") : null; } print(f(true) == null);",
             "function f(int n): ?U { return match (n) { 1 => new U(\"a\"), default => null }; } print(f(1) == null);",
             "?U u = null; print(u?->name ?? \"none\"); string n = u?->name ?? \"x\"; ?string m = u?->name; print(n, m);",
@@ -22812,7 +23017,15 @@ mod tests {
             "function show(?U u): string { if (u == null) { return \"nobody\"; } return u->name; } print(show(null));",
             "function show(?U u): string { return u != null ? u->hi() : \"nobody\"; } print(show(null));",
             "function show(?U u): bool { return u != null && len(u->name) > 0; } print(show(null));",
-            "?(int[]) a = null; print(a[0] ?? 7); ?string s = \"ab\"; if (s != null) { print(len(s), s + \"!\"); }",
+            "?(int[]) a = null; print(a[0] ?? 7); function p(?string s): void { if (s != null) { print(len(s), s + \"!\"); } } p(\"ab\");",
+            // A ? local given a value that isn't null, and not changed after, is that value's type.
+            "?string s = \"ab\"; print(len(s)); ?U u = null; u = new U(\"a\"); print(u->name);",
+            // ?-> on a scalar gives its ? form; a literal with null gives a ? element type.
+            "class N { public int v = 1; } ?N n = null; ?int x = n?->v; print(x ?? 0); ?string[] xs = [\"a\", null]; ys = [null, \"b\"]; ?string y = ys[0]; print(len(xs), y ?? \"-\");",
+            // A match on a ? value can have a null arm.
+            "enum E: string { case A = \"a\"; } ?E e = E::tryFrom(\"a\"); print(match (e) { E::A => 1, null => 0 });",
+            // A late property is set after the constructor.
+            "class L { public late string s; public function set(): void { this->s = \"x\"; } } L l = new L(); l->set(); print(l->s);",
             "function g(?string x = null): void {} g();",
             // Narrowing up to an assignment, in loops, for properties, and with instanceof.
             "class N { public ?N next = null; public int value = 0; } function total(?N head): int { int sum = 0; ?N node = head; while (node != null) { sum += node->value; node = node->next; } return sum; } print(total(null));",
@@ -22826,11 +23039,11 @@ mod tests {
             "class Box<T> { public T value; public function __construct(T value) { this->value = value; } } print((new Box<string>(\"s\"))->value);",
             // Arrays: of ? types, of arrays and maps (each element empty), and array_repeat.
             "?U[] us = new ?U[3]; int[][] grid = new int[][3]; map[string, int][] counts = new map[string, int][2]; string[] blanks = array_repeat(\"\", 3); print(len(us), len(grid), len(counts), blanks);",
-            // The standard library keeps its own rules until it uses ? types.
+            // The standard library follows the same rules.
             "print(array_map([1, 2], fn(int x) => x + 1));",
         ] {
             let source = format!("{class}{source}");
-            compile_non_null(&source).unwrap_or_else(|error| panic!("{source}: {error}"));
+            compile_source(&source).unwrap_or_else(|error| panic!("{source}: {error}"));
         }
         for (source, message) in [
             ("U u = null;", "a U can't be null; write ?U to allow it"),
@@ -22863,9 +23076,13 @@ mod tests {
             ("class A { public static string s; }", "static property 's' needs a default, since a string can't be null; or declare it ?string"),
             ("U[] us = new U[3];", "new U[...] would start with nulls, and a U can't be null: start with [] and append, use array_repeat(value, count), or make an array that allows null with new ?U[...]"),
             ("string[] s = new string[2];", "new string[...] would start with nulls"),
+            ("?string s = \"a\"; print(s != null);", "'s' is a ?string, but here it's been checked or set not to be null, so comparing it with null is always true"),
+            ("function f(?U u): string { if (u != null) { return u?->name ?? \"\"; } return \"\"; }", "'u' is a ?U, but here it's been checked or set not to be null, so use -> rather than ?->"),
+            ("string s = \"a\"; print(match (s) { null => 1, default => 2 });", "null"),
+            ("class L { public readonly late string s; }", "late"),
         ] {
             let source = format!("{class}{source}");
-            let error = compile_non_null(&source).unwrap_err();
+            let error = compile_source(&source).unwrap_err();
             assert!(error.contains(message), "{source}: expected '{message}', got '{error}'");
         }
     }
@@ -22873,17 +23090,14 @@ mod tests {
     #[test]
     fn non_null_rules_reach_decoding_and_externs() {
         // json_decode's descriptors mark the types that can't be null ("V"),
-        // in the target and in each class's properties, under the rules.
+        // in the target and in each class's properties.
         let source = "class P { public string name = \"\"; public ?string nick = null; public string[] tags = []; } P p = json_decode(\"{}\"); print(trim(p->name));";
-        let strict = compile_non_null(source).unwrap();
-        assert!(strict.contains("name:0:Vs;nick:1:s;tags:2:VaVs;"), "{strict}");
-        assert!(strict.contains("c\"Vo"), "{strict}");
+        let ir = compile_source(source).unwrap();
+        assert!(ir.contains("name:0:Vs;nick:1:s;tags:2:VaVs;"), "{ir}");
+        assert!(ir.contains("c\"Vo"), "{ir}");
         // A call of an extern declared non-null is checked.
-        assert!(strict.contains("returned null, though its type says it can't"), "{strict}");
-        let lenient = compile_source(source).unwrap();
-        assert!(lenient.contains("name:0:s;nick:1:s;tags:2:as;"), "{lenient}");
-        assert!(!lenient.contains("returned null, though its type says it can't"));
-        let error = compile_non_null("import getenv from \"std/os\"; string home = getenv(\"HOME\");").unwrap_err();
+        assert!(ir.contains("returned null, though its type says it can't"), "{ir}");
+        let error = compile_source("import getenv from \"std/os\"; string home = getenv(\"HOME\");").unwrap_err();
         assert!(error.contains("cannot initialize string variable 'home' with ?string"), "{error}");
     }
 
@@ -23050,16 +23264,16 @@ mod tests {
     fn json_rejects_function_values() {
         let cases = [
             ("function(int): int f = fn(int x) => x; print(json_encode(f));", "json_encode can't write a function(int): int: JSON has no functions"),
-            ("class H { public function(): int f; } print(json_encode([new H()]));", "json_encode can't write a function(): int"),
+            ("class H { public ?function(): int f = null; } print(json_encode([new H()]));", "json_encode can't write a function(): int"),
             ("function(): int f = json_decode(\"{}\");", "json_decode can't create a function(): int: JSON has no functions"),
-            ("class H { public function(): int f; } H h = json_decode(\"{}\");", "json_decode can't create a function(): int"),
+            ("class H { public ?function(): int f = null; } H h = json_decode(\"{}\");", "json_decode can't create a function(): int"),
         ];
         for (code, message) in cases {
             let error = compile_source(code).err().unwrap_or_else(|| panic!("{code}: compiled"));
             assert!(error.contains(message), "{code}: expected '{message}', got '{error}'");
         }
         // A private one isn't written or read, so it's fine.
-        assert!(compile_source("class B { public int n = 1; private function(): int f = null; } print(json_encode(new B()));").is_ok());
+        assert!(compile_source("class B { public int n = 1; private ?function(): int f = null; } print(json_encode(new B()));").is_ok());
     }
 
     #[test]
@@ -23193,7 +23407,7 @@ mod tests {
     fn explicit_type_arguments() {
         let declared = "function emptyList<T>(): T[] { return []; } function first<T>(T[] items, T fallback): T { return fallback; } function plain(int x): int { return x; } class C { function m(int x): int { return x; } static function s(): int { return 1; } function g<U>(U x): U { return x; } static function make<U>(): U[] { return []; } } ";
         // Where inference can't decide, the call says; `<` stays less-than elsewhere.
-        let source = "int[] a = emptyList<int>(); print(len(emptyList<string>()), first<int>([], 7)); C c = new C(); print(c->g<double>(1.5), len(C::make<char>())); int i = 1; int n = 2; print(i < n, i < n && n > i); emptyList<map[string, int[]]>(); C none = null; print(none?->g<int>(1) ?? 0);";
+        let source = "int[] a = emptyList<int>(); print(len(emptyList<string>()), first<int>([], 7)); C c = new C(); print(c->g<double>(1.5), len(C::make<char>())); int i = 1; int n = 2; print(i < n, i < n && n > i); emptyList<map[string, int[]]>(); ?C none = null; print(none?->g<int>(1) ?? 0);";
         assert!(compile_source(&format!("{declared}{source}")).is_ok(), "{:?}", compile_source(&format!("{declared}{source}")).err());
         let cases = [
             ("print(first<int, string>([1], 1));", "function 'first' takes 1 type argument (T), but 2 were given"),
@@ -23216,9 +23430,9 @@ mod tests {
 
     #[test]
     fn object_bounds_and_property_narrowing() {
-        // T: object allows null, and takes only objects.
-        assert!(compile_source("class C<T: object> { public T value = null; function has(): bool { return this->value != null; } } class U {} C<U> c = new C(); print(c->has());").is_ok());
-        let error = compile_source("class C<T: object> {} C<int> c = null;").unwrap_err();
+        // T: object takes only objects, and ?T allows null.
+        assert!(compile_source("class C<T: object> { public ?T value = null; function has(): bool { return this->value != null; } } class U {} C<U> c = new C(); print(c->has());").is_ok());
+        let error = compile_source("class C<T: object> {} ?C<int> c = null;").unwrap_err();
         assert!(error.contains("C's type parameter T must be an object, but int isn't one"), "{error}");
         // A checked property is its scalar where the check holds.
         assert!(compile_source("class P { public ?int age = null; function next(): int { if (this->age == null) { return 0; } return this->age + 1; } } P p = new P(); if (p->age != null && p->age > 1) { print(p->age * 2); }").is_ok());
@@ -23227,9 +23441,9 @@ mod tests {
     }
 
     #[test]
-    fn bounded_type_parameters_can_be_null() {
-        // A T with a bound is always an object.
-        let source = "interface I {} class C implements I {} function g<T: I>(T x): T { return x == null ? null : x; } function h<T>(map[string, T] m): T { return m[\"k\"] ?? m[\"j\"]; } print(g(new C()) != null);";
+    fn type_parameters_can_be_made_nullable() {
+        // ?T allows null for any T, with a bound or without.
+        let source = "interface I {} class C implements I {} function g<T: I>(?T x): ?T { return x == null ? null : x; } function h<T>(T[] xs): ?T { if (len(xs) == 0) { return null; } return xs[0]; } print(g(new C()) != null, h([1]) ?? 0, h<string>([]) ?? \"-\");";
         assert!(compile_source(source).is_ok());
     }
 
@@ -23692,9 +23906,10 @@ mod tests {
         let cases = [
             ("int[] xs = [1]; string[] ys = [\"a\"]; xs = ys;", "cannot assign string[] to int[] variable 'xs'"),
             ("int[] xs = [1]; xs = 5;", "cannot assign int to int[] variable 'xs'"),
+            // Only a ?(int[]) can be null.
+            ("int[] xs = [1]; xs = null;", "an int[] can't be null; write ?(int[]) to allow it"),
         ];
-        // null is a valid array value.
-        assert!(compile_source("int[] xs = [1]; xs = null;").is_ok());
+        assert!(compile_source("?(int[]) xs = [1]; xs = null;").is_ok());
         for (source, message) in cases {
             let error = compile_source(source).unwrap_err();
             assert!(error.contains(message), "{source}: expected '{message}', got '{error}'");
@@ -23773,7 +23988,7 @@ mod tests {
 
     #[test]
     fn arrays_can_hold_arrays_maps_and_objects() {
-        let ir = compile_source("int[][] grid = [[1, 2], [3]]; int[] row = grid[1]; print(row[0]); grid[0] = [9]; int[][] empty = new int[][2]; map[string, int][] maps = [{\"a\" => 1}]; class Page {} Page[] pages = new Page[3]; pages[0] = new Page(); string[][][] cube = [[[\"x\"]]];").unwrap();
+        let ir = compile_source("int[][] grid = [[1, 2], [3]]; int[] row = grid[1]; print(row[0]); grid[0] = [9]; int[][] empty = new int[][2]; map[string, int][] maps = [{\"a\" => 1}]; class Page {} ?Page[] pages = new ?Page[3]; pages[0] = new Page(); string[][][] cube = [[[\"x\"]]];").unwrap();
         // Arrays of pointers (arrays, maps, objects) use 8-byte elements.
         assert!(ir.contains("call ptr @qiq_array_new(i64 2, i64 8, i32 "), "{ir}");
         assert!(ir.contains("call ptr @qiq_array_new(i64 3, i64 8, i32 "), "{ir}");

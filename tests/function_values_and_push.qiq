@@ -38,19 +38,6 @@ string[] words = ["pear", "fig", "banana", "kiwi"];
 words = usort(words, fn(string a, string b) => len(a) - len(b));
 println(implode(",", words));
 
-// A null function value throws when called.
-function(int): int missing = null;
-try {
-    println(missing(1));
-} catch (RuntimeException e) {
-    println("caught:", e->getMessage());
-}
-try {
-    apply(values, missing);
-} catch (RuntimeException e) {
-    println("caught:", e->getMessage());
-}
-
 // Pushing: growing from empty, past the first few capacities, for 8-byte
 // and 1-byte elements.
 int[] numbers = [];
@@ -76,11 +63,3 @@ while (i < 1000) {
     i++;
 }
 println(len(numbers), sum, len(bytes), byteSum, len(flags), trues);
-
-// Pushing to a null array throws.
-int[] nothing = null;
-try {
-    nothing[] = 1;
-} catch (RuntimeException e) {
-    println("caught:", e->getMessage());
-}

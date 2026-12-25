@@ -37,7 +37,7 @@ println(in_array(8, numbers), in_array(9, numbers), array_search(0, numbers), ar
 println(in_array("fig", ["pear", "fig"]), in_array([1, 2], [[3], [1, 2]]), in_array(2.5, [1.0, 2.5]),
     in_array('x', ['y']));
 Person ada = people[0];
-string missing = null;
+?string missing = null;
 println(in_array(ada, people), in_array(new Person("Ada", 36), people), in_array(missing, ["a", null]),
     array_search(true, [false, true]));
 

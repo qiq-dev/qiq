@@ -24,9 +24,9 @@ map[string, int] counts = array_reduce(["a", "b", "a"],
 println(counts);
 
 // Finding: the first match only.
-Product cheap = array_find(products, fn(p) => p->price < 5.0);
-Product none = array_find(products, fn(p) => p->price > 100.0);
-println(cheap->name, none == null, array_find(["x", "yy", "zz"], fn(s) => len(s) == 2));
+?Product cheap = array_find(products, fn(p) => p->price < 5.0);
+?Product none = array_find(products, fn(p) => p->price > 100.0);
+println(cheap?->name, none == null, array_find(["x", "yy", "zz"], fn(s) => len(s) == 2));
 println(array_find_index(numbers, fn(n) => n < 0), array_find_index(numbers, fn(n) => n > 100));
 println(array_any(numbers, fn(n) => n == 0), array_all(numbers, fn(n) => n > -10), array_all(numbers, fn(n) => n > 0));
 int[] empty = [];

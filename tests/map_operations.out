@@ -17,8 +17,6 @@ caught: NaN cannot be used as a map key
 strings 667 2 -1 1
 -1
 2 668
-caught: null string used as map key
-2
 3 2 1 3
 short keys true 12
 -1 4 10

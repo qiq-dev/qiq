@@ -8,7 +8,7 @@ class Point {
 }
 class Plain {}
 
-string missing = null;
+?string missing = null;
 Point origin = new Point(0, 0);
 
 // No values: println writes an empty line, print nothing at all.

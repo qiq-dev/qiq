@@ -13,7 +13,7 @@ function test_equal(Test t): void {
     t->equal(to_string(new Money(1999)), "$19.99");
     t->equal([1, 2], [1, 2]);
     t->equal({"a" => [true]}, {"a" => [true]});
-    string missing = null;
+    ?string missing = null;
     t->equal(missing, null);
     Money one = new Money(1);
     Money same = one;
@@ -79,7 +79,7 @@ function test_uncaught(Test t): void {
 // Test classes: a new instance per test, with setUp before and tearDown
 // after (even when the test fails), inherited from a base class here.
 abstract class WalletTestBase {
-    protected Money balance;
+    protected late Money balance;
     public static int setUps = 0;
 
     function setUp(): void {

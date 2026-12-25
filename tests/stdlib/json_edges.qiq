@@ -10,7 +10,7 @@ class Point {
 }
 
 class Labeled extends Point {
-    public char mark;
+    public ?char mark;
     public byte level;
 }
 

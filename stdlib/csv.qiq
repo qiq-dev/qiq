@@ -16,6 +16,7 @@
 
 import File, file_get_contents, file_put_contents from "file";
 import Iterator from "iterators";
+import OutOfRangeException from "exceptions";
 
 extern function __csv_parse(string text, string delimiter): string[][];
 extern function __csv_parse_maps(string text, string delimiter): map[string, string][];
@@ -86,7 +87,7 @@ final class CsvReader implements Iterator<string[]> {
     private int handle;
     // A record hasNext() read ahead, and the line it starts on.
     private bool peeked = false;
-    private string[] pending = null;
+    private ?(string[]) pending = null;
     private int pendingLine = 0;
     // The line the record next() last returned starts on.
     private int lastLine = 0;
@@ -111,12 +112,16 @@ final class CsvReader implements Iterator<string[]> {
         return this->pending != null;
     }
 
-    // The next record's fields, or null at the end of the file.
+    // The next record's fields. Throws OutOfRangeException at the end of
+    // the file: check hasNext() first, as foreach does.
     function next(): string[] {
         this->hasNext();
+        ?(string[]) record = this->pending;
+        if (record == null) {
+            throw new OutOfRangeException("CsvReader::next: there are no records left; check hasNext() first");
+        }
         this->peeked = false;
         this->lastLine = this->pendingLine;
-        string[] record = this->pending;
         this->pending = null;
         return record;
     }

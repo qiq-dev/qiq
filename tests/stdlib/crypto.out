@@ -93,4 +93,3 @@ bcrypt_hash: the cost must be 4 to 31, found 3
 bcrypt_hash: the cost must be 4 to 31, found 32
 bcrypt_hash: bcrypt only uses the first 72 bytes of a password, and this one is longer
 hash: unknown algorithm "sha3"; use md5, sha1, sha224, sha256, sha384, or sha512
-sha1: the text is null

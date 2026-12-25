@@ -20,7 +20,7 @@ int smallest = -9223372036854775807 - 1;
 int largest = 9223372036854775807;
 ?int maybe = 5;
 ?int none = null;
-string nothing = null;
+?string nothing = null;
 char letter = 'é';
 println(f"ints {0} {-1} {42} {smallest} {largest} {maybe} {none}");
 println(f"others {2.5} {1.0 / 3.0} {true} {false} {letter} {to_byte(7)} {nothing} {null} {(1, "a")}");
@@ -35,39 +35,8 @@ Tag tag = new Tag("b");
 println("start");
 println("<" + tag + ">" + "|" + new Tag("i"));
 println(f"tags {tag} and {new Tag("u")} and {noisy("n")}");
-Tag noTag = null;
+?Tag noTag = null;
 println(f"[{noTag}]");
-
-// A null string makes + throw, after the parts before it ran and before
-// any part after it.
-function join(string a, string b): string {
-    return "<" + a + b + ">";
-}
-try {
-    println(join("x", nothing));
-} catch (RuntimeException e) {
-    println("caught:", e->getMessage());
-}
-try {
-    println("a" + noisy("first") + nothing + noisy("second") + "z");
-} catch (RuntimeException e) {
-    println("caught:", e->getMessage());
-}
-try {
-    println("a" + noisy("first") + nothing);
-} catch (RuntimeException e) {
-    println("caught:", e->getMessage());
-}
-try {
-    println(nothing + "a" + "b");
-} catch (RuntimeException e) {
-    println("caught:", e->getMessage());
-}
-try {
-    println("a" + nothing + 'c');
-} catch (RuntimeException e) {
-    println("caught:", e->getMessage());
-}
 
 // Long chains: up to 32 parts are joined from a list on the stack, more
 // two at a time.
@@ -77,13 +46,6 @@ string thirtyThree = f"{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}
 println(len(thirtyTwo), len(thirtyThree), thirtyThree);
 string many = f"a{smallest}b{1}c{2}d{3}e{4}f{5}g{6}h{7}i{8}j{9}k{10}l{11}m{12}n{13}o{14}p{15}q{16}r{17}s{18}t{19}u{20}v{largest}w";
 println(len(many), many);
-try {
-    println("a" + "b" + "c" + "d" + "e" + "f" + "g" + "h" + "i" + "j" + "k" + "l" + "m" + "n" + "o" + "p" + "q" + "r"
-        + "s" + "t" + "u"
-        + "v" + "w" + "x" + "y" + "z" + "0" + "1" + "2" + "3" + "4" + "5" + "6" + "7" + "8" + nothing);
-} catch (RuntimeException e) {
-    println("caught:", e->getMessage());
-}
 string built = "";
 int i = 0;
 while (i < 5) {

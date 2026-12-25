@@ -50,20 +50,20 @@ function describeCode(?int code): string {
 }
 println(describeCode(null), describeCode(200), describeCode(404));
 
-function labelOrUnknown(Status s): string {
+function labelOrUnknown(?Status s): string {
     return match (s) {
         null => "unknown",
         Status::Active => "on",
         Status::Archived, Status::Draft => "off",
     };
 }
-Status unset = null;
+?Status unset = null;
 println(labelOrUnknown(Status::Active), labelOrUnknown(unset));
 
-function wordScore(string w): int {
+function wordScore(?string w): int {
     return match (w) { null => -1, "a" => 1, default => 0 };
 }
-string missing = null;
+?string missing = null;
 println(wordScore("a"), wordScore(missing), wordScore("z"));
 
 // Without a null arm, null goes to the default, or throws.

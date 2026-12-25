@@ -19,16 +19,16 @@ println(decoded->default, decoded->class, json_encode(decoded));
 // a parameter, a property, or a method.
 class Node {
     public string name;
-    public Node parent;
-    function __construct(string name, Node parent = null) {
+    public ?Node parent;
+    function __construct(string name, ?Node parent = null) {
         this->name = name;
         this->parent = parent;
     }
-    function parent(): Node { return this->parent; }
+    function parent(): ?Node { return this->parent; }
 }
-function depth(Node parent): int {
+function depth(?Node parent): int {
     int n = 0;
-    Node at = parent;
+    ?Node at = parent;
     while (at != null) {
         n++;
         at = at->parent();
@@ -37,8 +37,8 @@ function depth(Node parent): int {
 }
 Node root = new Node("root");
 Node leaf = new Node("leaf", root);
-Node parent = leaf->parent;
-println(depth(leaf), parent->name);
+?Node parent = leaf->parent;
+println(depth(leaf), parent?->name);
 
 // A statement can start with new, for a call on the new object.
 class Logger {

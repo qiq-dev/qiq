@@ -2,7 +2,7 @@
 // stores in place, taking over temporary arguments; and arguments read from
 // objects are passed borrowed to functions that can't let go of anything.
 class Pair {
-    function __construct(public Pair left, public Pair right) {}
+    function __construct(public ?Pair left, public ?Pair right) {}
 }
 class Labeled {
     public string label;
@@ -28,7 +28,7 @@ function leaf(): Pair {
     return new Pair(null, null);
 }
 
-function count(Pair pair): int {
+function count(?Pair pair): int {
     if (pair == null) {
         return 0;
     }
@@ -82,7 +82,7 @@ class Box {
     function __construct(public Item content) {}
 }
 
-function keep(Item item, int times): Box {
+function keep(Item item, int times): ?Box {
     Item same = item;
     int total = 0;
     int i = 0;
@@ -107,17 +107,11 @@ function outer(Holder holder, Item item): int {
 
 function borrowing(): void {
     Holder holder = new Holder(new Item(5));
-    Box box = keep(holder->item, 3);
+    ?Box box = keep(holder->item, 3);
     holder->item = new Item(6);
-    println(box->content->weight, holder->item->weight);
+    println(box?->content->weight ?? 0, holder->item->weight);
     println(swap(holder, holder->item), holder->item->weight);
     println(outer(holder, holder->item), holder->item->weight);
-    Holder other = new Holder(null);
-    try {
-        println(keep(other->item, 1));
-    } catch (Exception e) {
-        println("error:", e->getMessage());
-    }
 }
 
 build();
