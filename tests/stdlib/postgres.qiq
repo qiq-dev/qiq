@@ -19,7 +19,7 @@ if (url == null) {
     exit(0);
 }
 
-Database db = Database::open(url ?? "");
+Database db = Database::open(url);
 db->executeScript("drop table if exists users; create table users (id serial primary key, name text not null, email text unique, age integer, score double precision, active boolean, avatar bytea, balance numeric(10, 2));");
 byte[] avatar = [1, 2, 255];
 int changed = db->execute("insert into users (name, email, age, score, active, avatar, balance) values (?, ?, ?, ?, ?, ?, ?)",
@@ -30,8 +30,9 @@ db->execute("insert into users (name, email, age, score, active) values (?, ?, ?
     41, 7.25, false);
 db->execute("insert into users (name, age) values (?, ?)", "Bob", null);
 foreach (db->query("select * from users where age > ? or age is null order by id", 30) as row) {
-    println(row->getInt("id"), row->getString("name"), row->getStringOrNull("email") ?? "-", row->getIntOr("age", -1),
-        row->getDoubleOr("score", 0.0), row->getBoolOr("active", false), row->isNull("avatar"));
+    println(row->getInt("id"), row->getString("name"), row->getStringOrNull("email") ?? "-",
+        row->getIntOrNull("age") ?? -1,
+        row->getDoubleOrNull("score") ?? 0.0, row->getBoolOrNull("active") ?? false, row->isNull("avatar"));
 }
 Row ada = one(db->queryOne("select avatar, balance, count(*) over () as n, sum(age) over () as total, avg(age) over () as mean from users where name = ?",
     "Ada"));
@@ -73,7 +74,7 @@ println(users[0]->name, users[1]->age);
 db->close();
 
 // Cursors and error codes.
-Database more = Database::open(url ?? "");
+Database more = Database::open(url);
 more->executeScript("drop table if exists nums; create table nums (n int)");
 more->transaction(function(): void {
     foreach (range(600) as i) { more->execute("insert into nums values (?)", i); }
@@ -89,7 +90,7 @@ try { more->execute("insert into uniq values (?)", 1); } catch (UniqueViolationE
 try { more->query("select * from no_such_table"); } catch (DatabaseException e) { println("state:", e->getSqlState()); }
 
 // Nested transactions: transaction() inside another uses a savepoint.
-Database nest = Database::open(url ?? "");
+Database nest = Database::open(url);
 nest->executeScript("drop table if exists items; create table items (name varchar(20) primary key)");
 function nestedNames(Database nest): string {
     string out = "";
@@ -126,7 +127,7 @@ nest->commit();
 println(nestedNames(nest));
 
 // The statement cache: more statements than it holds, a table changing under one, DEALLOCATE.
-Database cached = Database::open(url ?? "");
+Database cached = Database::open(url);
 cached->executeScript("drop table if exists t; create table t (a int, b text); insert into t values (1, 'x')");
 // More statements than the cache holds, twice round.
 int total = 0;
@@ -155,7 +156,7 @@ cached->rollback();
 println(cached->queryOne("select * from t")?->toMap());
 
 // Closing a cursor early stops its statement on the server.
-Database server = Database::open(url ?? "");
+Database server = Database::open(url);
 server->executeScript("drop table if exists k; create table k (n int)");
 server->transaction(function(): void { foreach (range(1000) as i) { server->execute("insert into k values (?)", i); } });
 double started = microtime();

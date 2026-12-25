@@ -20,8 +20,9 @@ db->execute("insert into users (name, email, age, score, active) values (?, ?, ?
     41, 7.25, false);
 db->execute("insert into users (name, age) values (?, ?)", "Bob", null);
 foreach (db->query("select * from users where age > ? or age is null order by id", 30) as row) {
-    println(row->getInt("id"), row->getString("name"), row->getStringOrNull("email") ?? "-", row->getIntOr("age", -1),
-        row->getDoubleOr("score", 0.0), row->getBoolOr("active", false), row->isNull("avatar"));
+    println(row->getInt("id"), row->getString("name"), row->getStringOrNull("email") ?? "-",
+        row->getIntOrNull("age") ?? -1,
+        row->getDoubleOrNull("score") ?? 0.0, row->getBoolOrNull("active") ?? false, row->isNull("avatar"));
 }
 Row ada = one(db->queryOne("select avatar, count(*) as n, avg(age) as mean from users where name = ?", "Ada"));
 println(ada->getBytes("avatar"), ada->getInt("n"), ada->getDouble("mean"));

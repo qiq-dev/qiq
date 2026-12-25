@@ -140,11 +140,8 @@ final class Row {
 
     private function mismatch(string column, int kind, string wanted): DatabaseException {
         if (kind == 5) {
-            // getString, getBytes, and getDateTime have an OrNull form;
-            // the others have an Or form, which takes a fallback.
-            string fallback = wanted == "getString" || wanted == "getBytes" || wanted == "getDateTime"
-                ? sprintf("%sOrNull(\"%s\") ?? fallback", wanted, column)
-                : sprintf("%sOr(\"%s\", fallback)", wanted, column);
+            // Each getter has an OrNull form, for a fallback with ??.
+            string fallback = sprintf("%sOrNull(\"%s\") ?? fallback", wanted, column);
             return new DatabaseException(sprintf("column '%s' is NULL; check with isNull first, or read it with a fallback, as %s",
                 column, fallback));
         }
@@ -175,6 +172,20 @@ final class Row {
         if (this->isNull(column)) {
             throw new DatabaseException(sprintf("column '%s' is NULL, and %s can't be null", column, what));
         }
+    }
+
+    // For queryAs: an int, double, or bool column, or `fallback` when it's
+    // NULL, without the box getIntOrNull(column) ?? fallback would make.
+    function __intOr(string column, int fallback): int {
+        return this->isNull(column) ? fallback : this->getInt(column);
+    }
+
+    function __doubleOr(string column, double fallback): double {
+        return this->isNull(column) ? fallback : this->getDouble(column);
+    }
+
+    function __boolOr(string column, bool fallback): bool {
+        return this->isNull(column) ? fallback : this->getBool(column);
     }
 
     // For queryAs: a column read into `what`, which can't be null; throws
@@ -220,14 +231,6 @@ final class Row {
         return this->result->values[cell];
     }
 
-    // An INTEGER column, or `fallback` when it's NULL.
-    function getIntOr(string column, int fallback): int {
-        if (this->isNull(column)) {
-            return fallback;
-        }
-        return this->getInt(column);
-    }
-
     // A REAL column, or an INTEGER one as a double (as from AVG or SUM), or
     // a PostgreSQL numeric.
     function getDouble(string column): double {
@@ -245,14 +248,6 @@ final class Row {
         return this->result->doubles[this->result->values[cell]];
     }
 
-    // A REAL or INTEGER column, or `fallback` when it's NULL.
-    function getDoubleOr(string column, double fallback): double {
-        if (this->isNull(column)) {
-            return fallback;
-        }
-        return this->getDouble(column);
-    }
-
     // An INTEGER column holding 0 or 1, as SQLite stores booleans.
     function getBool(string column): bool {
         int value = this->getInt(column);
@@ -260,14 +255,6 @@ final class Row {
             throw new DatabaseException(sprintf("column '%s' holds %d, not a bool (0 or 1)", column, value));
         }
         return value == 1;
-    }
-
-    // A column holding 0 or 1, or `fallback` when it's NULL.
-    function getBoolOr(string column, bool fallback): bool {
-        if (this->isNull(column)) {
-            return fallback;
-        }
-        return this->getBool(column);
     }
 
     // An INTEGER column, or null when it's NULL.

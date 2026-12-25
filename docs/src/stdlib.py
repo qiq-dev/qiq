@@ -4771,9 +4771,6 @@ ROW_CLASS = """<h1>The Row class</h1>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">getString</span>(<span class="type">string</span> column): <span class="type">string</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">getBytes</span>(<span class="type">string</span> column): <span class="type">byte[]</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">getDateTime</span>(<span class="type">string</span> column, <span class="type">?string</span> zone = <span class="default">null</span>): <span class="cls">DateTime</span><br>
-&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">getIntOr</span>(<span class="type">string</span> column, <span class="type">int</span> fallback): <span class="type">int</span><br>
-&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">getDoubleOr</span>(<span class="type">string</span> column, <span class="type">double</span> fallback): <span class="type">double</span><br>
-&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">getBoolOr</span>(<span class="type">string</span> column, <span class="type">bool</span> fallback): <span class="type">bool</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">getIntOrNull</span>(<span class="type">string</span> column): <span class="type">?int</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">getDoubleOrNull</span>(<span class="type">string</span> column): <span class="type">?double</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">getBoolOrNull</span>(<span class="type">string</span> column): <span class="type">?bool</span><br>
@@ -4796,7 +4793,6 @@ ROW_CLASS = """<h1>The Row class</h1>
 <tr><td><code>getString(column)</code></td><td><code>TEXT</code>, or a PostgreSQL <code>numeric</code> or MySQL <code>DECIMAL</code> as its exact digits</td><td>Throws</td></tr>
 <tr><td><code>getBytes(column)</code></td><td>A <code>BLOB</code>, or text that isn't valid UTF-8</td><td>Throws</td></tr>
 <tr><td><code>getDateTime(column, zone)</code></td><td>A <a href="class.datetime.html">DateTime</a>: text such as a PostgreSQL <code>timestamptz</code> or a MySQL <code>DATETIME</code>, read as <code>DateTime::parse</code> reads it (a time without an offset is in <code>zone</code>, or the default zone), or an <code>INTEGER</code> Unix timestamp</td><td>Throws</td></tr>
-<tr><td><code>getIntOr</code>, <code>getDoubleOr</code>, <code>getBoolOr(column, fallback)</code></td><td>The same as the getter</td><td>Returns <code>fallback</code></td></tr>
 <tr><td><code>getIntOrNull</code>, <code>getDoubleOrNull</code>, <code>getBoolOrNull</code>, <code>getStringOrNull</code>, <code>getBytesOrNull(column)</code>, <code>getDateTimeOrNull(column, zone)</code></td><td>The same as the getter, as its <a href="types.html#null"><code>?</code> type</a> (<code>?int</code>, <code>?string</code>, <code>?DateTime</code>, ...), so <code>?? fallback</code> gives a default</td><td>Returns <code>null</code></td></tr>
 <tr><td><code>isNull(column)</code></td><td colspan="2">Whether the column is NULL</td></tr>
 <tr><td><code>has(column)</code></td><td colspan="2">Whether the result has a column with that name</td></tr>
@@ -4815,7 +4811,7 @@ db->execute("insert into items values (?, ?, ?, ?, ?)", "pen", 1.5, 10, null, tr
 db->execute("insert into items values (?, ?, ?, ?, ?)", "ink", 7.25, null, "refill", false);
 
 foreach (db->query("select * from items order by name") as row) {
-    println(row->getString("name"), row->getDouble("price"), row->getIntOr("stock", 0), row->getStringOrNull("note") ?? "-", row->getBool("active"));
+    println(row->getString("name"), row->getDouble("price"), row->getIntOrNull("stock") ?? 0, row->getStringOrNull("note") ?? "-", row->getBool("active"));
 }
 Row totals = db->query("select count(*) as n, sum(price) as total from items")[0];
 println(totals->getInt("n"), totals->getDouble("total"), totals->toMap());
@@ -4833,7 +4829,7 @@ if (ink != null) {
 ink 7.25 0 refill false
 pen 1.5 10 - true
 2 8.75 {"n" => "2", "total" => "8.75"}
-column 'stock' is NULL; check with isNull first, or read it with a fallback, as getIntOr("stock", fallback)
+column 'stock' is NULL; check with isNull first, or read it with a fallback, as getIntOrNull("stock") ?? fallback
 ```
 """
 

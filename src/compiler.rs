@@ -11965,9 +11965,11 @@ impl Emitter {
             // A `?string` and the like: the same getter, which gives null for NULL.
             let value_type = this.without_null(value_type);
             Ok(match value_type {
-                ValueType::Int => ("getInt", Some("getIntOr")),
-                ValueType::Double => ("getDouble", Some("getDoubleOr")),
-                ValueType::Bool => ("getBool", Some("getBoolOr")),
+                // With a default: the Row methods that take a fallback,
+                // which need no box for the value.
+                ValueType::Int => ("getInt", Some("__intOr")),
+                ValueType::Double => ("getDouble", Some("__doubleOr")),
+                ValueType::Bool => ("getBool", Some("__boolOr")),
                 ValueType::Nullable(Scalar::Int) => ("getIntOrNull", None),
                 ValueType::Nullable(Scalar::Double) => ("getDoubleOrNull", None),
                 ValueType::Nullable(Scalar::Bool) => ("getBoolOrNull", None),

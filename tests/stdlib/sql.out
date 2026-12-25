@@ -13,7 +13,7 @@ error: query: the SQL has 1 placeholder (?), but 2 values were given
 error: no such table: nope
 error: execute runs one SQL statement, but this has more; run several with executeScript
 error: query: write placeholders as ?, not :id (the values are given in order after the SQL)
-error: column 'age' is NULL; check with isNull first, or read it with a fallback, as getIntOr("age", fallback)
+error: column 'age' is NULL; check with isNull first, or read it with a fallback, as getIntOrNull("age") ?? fallback
 error: column 'name' holds a string: read it with getString, not getInt
 error: the result has no column 'nope'; its columns are: id, name, email, age, score, active, avatar
 rolled back: boom false

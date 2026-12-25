@@ -4,8 +4,7 @@
 import http_build_query, http_get, rawurlencode, Response, urlencode from "std/net/http";
 
 class Repository {
-    public string full_name;
-    public string language;
+    function __construct(public string full_name, public string language) {}
 }
 
 Response r = http_get("https://api.github.com/repos/torvalds/linux",
