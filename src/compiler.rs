@@ -7,6 +7,9 @@ use std::path::{Component, Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq)]
 enum TokenKind {
+    /// A word kept for a feature a later version may add (see lex): a name
+    /// only after `->` and `::` and for a member, as other keywords are.
+    Reserved(&'static str),
     Function,
     Return,
     If,
@@ -374,6 +377,17 @@ pub(crate) fn token_kinds(source: &str) -> Result<Vec<String>, String> {
     Ok(lex(source)?.into_iter().map(|token| format!("{:?}", token.kind)).collect())
 }
 
+/// Words that are keywords only where the syntax expects one, and ordinary
+/// names elsewhere: `int match = 1;` and `Priority::from(1)` are fine. None
+/// can name a class, interface, enum, or type parameter, where it would make
+/// a declaration ambiguous (`class never {}` and `: never`), and nor can
+/// `self` and `parent` (before `::`) or the bounds `object` and `key`;
+/// `type` is kept that way for a later version.
+const CONTEXTUAL_WORDS: &[&str] = &[
+    "match", "enum", "fn", "do", "const", "readonly", "late", "never", "extern", "import", "from", "instanceof", "type", "self", "parent",
+    "object", "key",
+];
+
 fn lex(source: &str) -> Result<Vec<Token>, String> {
     let chars: Vec<char> = source.chars().collect();
     let mut tokens = Vec::new();
@@ -497,6 +511,12 @@ fn lex(source: &str) -> Result<Vec<Token>, String> {
                 "true" => TokenKind::Boolean(true),
                 "false" => TokenKind::Boolean(false),
                 "null" => TokenKind::NullLiteral,
+                // Kept for features a later version may add, so that adding
+                // them breaks no program (see CONTEXTUAL_WORDS for the rest).
+                "for" => TokenKind::Reserved("for"),
+                "yield" => TokenKind::Reserved("yield"),
+                "struct" => TokenKind::Reserved("struct"),
+                "trait" => TokenKind::Reserved("trait"),
                 _ => TokenKind::Identifier(word),
             }
         } else if current.is_ascii_digit() {
@@ -986,8 +1006,14 @@ fn keyword_text(kind: &TokenKind) -> Option<&'static str> {
         TokenKind::Boolean(true) => "true",
         TokenKind::Boolean(false) => "false",
         TokenKind::NullLiteral => "null",
+        TokenKind::Reserved(word) => word,
         _ => return None,
     })
+}
+
+/// The error for a reserved word (TokenKind::Reserved) used as a name.
+fn reserved_word(word: &str) -> String {
+    format!("'{word}' is reserved for a future version of qiq, so it can't be used as a name, except of a method or property")
 }
 
 /// `ir` with each call in it marked COLD (unless it already is).
@@ -2422,7 +2448,7 @@ impl Parser {
                     value_type = self.array_of(value_type);
                 }
                 let (parameter_line, parameter_column) = (self.current().line, self.current().column);
-                let parameter_name = self.expect_identifier("expected parameter name")?;
+                let parameter_name = self.expect_local_name("expected parameter name")?;
                 if promotes {
                     self.promoted.push(PromotedParameter {
                         name: parameter_name.clone(),
@@ -3038,6 +3064,9 @@ impl Parser {
     /// A class or interface name must not repeat a declared, imported, or
     /// built-in one.
     fn check_class_name_is_free(&self, name: &str) -> Result<(), String> {
+        if CONTEXTUAL_WORDS.contains(&name) {
+            return Err(self.error(&format!("'{name}' is a keyword, so it can't name a class, interface, or enum")));
+        }
         match self.class_names.get(name) {
             None => Ok(()),
             // Reserved for this declaration by reserve_class_names.
@@ -3477,6 +3506,10 @@ impl Parser {
                     Ok(StatementKind::Expression(expression))
                 }
             }
+            TokenKind::Reserved("for") => Err(self.error(
+                "qiq has no for loop ('for' is reserved for a future version); use foreach (range(0, count - 1) as i) or a while loop",
+            )),
+            TokenKind::Reserved(word) => Err(self.error(&reserved_word(word))),
             _ => Err(self.error("expected a declaration, print, function call, or return")),
         }
     }
@@ -3638,7 +3671,7 @@ impl Parser {
             let class_id = *self.class_names.get(&class_name).ok_or_else(|| {
                 self.error(&format!("class '{class_name}' is not declared or imported{}", stdlib_hint(&class_name)))
             })?;
-            let name = self.expect_identifier("expected a variable name after the exception class")?;
+            let name = self.expect_local_name("expected a variable name after the exception class")?;
             self.expect(TokenKind::RightParen, "expected ')' after catch variable")?;
             let body = self.parse_statement_block("expected '{' before catch body")?;
             catches.push(CatchClause { class_id, name, body });
@@ -3659,7 +3692,7 @@ impl Parser {
     /// only) or `name = value;`.
     fn parse_declaration(&mut self, value_type: ValueType) -> Result<StatementKind, String> {
         if self.element_of(value_type).is_some() {
-            let name = self.expect_identifier("expected array variable name")?;
+            let name = self.expect_local_name("expected array variable name")?;
             let initializer = if matches!(self.current().kind, TokenKind::Semicolon) {
                 self.advance();
                 ArrayInitializer::Uninitialized
@@ -3675,7 +3708,7 @@ impl Parser {
             return Ok(StatementKind::DeclareArray(value_type, name, initializer));
         }
         if matches!(value_type, ValueType::Map(_)) {
-            let name = self.expect_identifier("expected map variable name")?;
+            let name = self.expect_local_name("expected map variable name")?;
             let initializer = if matches!(self.current().kind, TokenKind::Semicolon) {
                 self.advance();
                 MapInitializer::Empty
@@ -3687,7 +3720,7 @@ impl Parser {
             };
             return Ok(StatementKind::DeclareMap(value_type, name, initializer));
         }
-        let name = self.expect_identifier("expected variable name")?;
+        let name = self.expect_local_name("expected variable name")?;
         self.expect(TokenKind::Equals, "expected '=' after variable name")?;
         let value = self.parse_expression()?;
         if matches!(self.current().kind, TokenKind::PlusPlus | TokenKind::MinusMinus) {
@@ -3797,6 +3830,9 @@ impl Parser {
                 _ => {
                     let value_type = self.parse_value_type()?;
                     let TokenKind::Identifier(name) = self.current().kind.clone() else { return Ok(None) };
+                    if name == "this" {
+                        return Err(self.error("'this' can't be the name of a variable or parameter"));
+                    }
                     self.advance();
                     targets.push(DestructureTarget::Declare(value_type, name));
                 }
@@ -3909,7 +3945,7 @@ impl Parser {
     #[allow(clippy::type_complexity)]
     fn parse_foreach_binding(&mut self, message: &str) -> Result<(String, Option<(Vec<DestructureTarget>, String, usize, usize)>), String> {
         if !matches!(self.current().kind, TokenKind::LeftParen) {
-            return Ok((self.expect_identifier(message)?, None));
+            return Ok((self.expect_local_name(message)?, None));
         }
         let (line, column) = (self.current().line, self.current().column);
         let targets = self.parse_target_list()?.ok_or_else(|| self.error("expected (type name, type name, ...) to take each value apart"))?;
@@ -4530,6 +4566,7 @@ impl Parser {
             TokenKind::Throw => {
                 return Err(self.error("throw can only start a statement or follow '??', as in `name ?? throw new RuntimeException(\"no name\")`"))
             }
+            TokenKind::Reserved(word) => return Err(self.error(&reserved_word(word))),
             _ => return Err(self.error("expected a literal, variable, or function call")),
         };
         self.parse_postfix(expression)
@@ -4631,7 +4668,7 @@ impl Parser {
                     Some(TokenKind::Colon)
                 );
             if is_named {
-                let name = self.expect_identifier("expected parameter name")?;
+                let name = self.expect_local_name("expected parameter name")?;
                 if arguments
                     .iter()
                     .any(|argument| matches!(argument, Expr::NamedArgument(existing, _) if *existing == name))
@@ -4752,6 +4789,9 @@ impl Parser {
             if matches!(name.as_str(), "int" | "double" | "bool" | "byte" | "string" | "char" | "void" | "map") {
                 return Err(format!("{at}type parameter '{name}' has the name of a type; use a name such as T"));
             }
+            if CONTEXTUAL_WORDS.contains(&name.as_str()) {
+                return Err(format!("{at}'{name}' is a keyword, so it can't name a type parameter; use a name such as T"));
+            }
             // In scope already, for a bound that mentions it: `T: Comparable<T>`.
             let id = self.generics.params.len() as u32;
             self.generics.params.push(TypeParamDef { name: name.clone(), bound: None, objects_only: false, keys_only: false });
@@ -4759,10 +4799,10 @@ impl Parser {
             params.push(id);
             // `T: object`: any class, interface, or enum.
             let object_bound = matches!(self.current().kind, TokenKind::Colon)
-                && matches!(self.tokens.get(self.cursor + 1).map(|token| &token.kind), Some(TokenKind::Identifier(word)) if word == "object" && !self.class_names.contains_key("object"));
+                && matches!(self.tokens.get(self.cursor + 1).map(|token| &token.kind), Some(TokenKind::Identifier(word)) if word == "object");
             // `K: key`: a type a map's keys can have.
             let key_bound = matches!(self.current().kind, TokenKind::Colon)
-                && matches!(self.tokens.get(self.cursor + 1).map(|token| &token.kind), Some(TokenKind::Identifier(word)) if word == "key" && !self.class_names.contains_key("key"));
+                && matches!(self.tokens.get(self.cursor + 1).map(|token| &token.kind), Some(TokenKind::Identifier(word)) if word == "key");
             if object_bound {
                 self.advance();
                 self.advance();
@@ -5078,7 +5118,7 @@ impl Parser {
                 if matches!(self.current().kind, TokenKind::Ellipsis) {
                     return Err(self.error("anonymous functions can't have variadic parameters; take an array instead"));
                 }
-                let name = self.expect_identifier("expected parameter name")?;
+                let name = self.expect_local_name("expected parameter name")?;
                 if matches!(self.current().kind, TokenKind::Equals) {
                     return Err(self.error("anonymous function parameters can't have defaults"));
                 }
@@ -5165,12 +5205,21 @@ impl Parser {
         self.expect_identifier(message)
     }
 
+    /// The name of a new variable or parameter, which `this` can't be.
+    fn expect_local_name(&mut self, message: &str) -> Result<String, String> {
+        if matches!(&self.current().kind, TokenKind::Identifier(name) if name == "this") {
+            return Err(self.error("'this' can't be the name of a variable or parameter"));
+        }
+        self.expect_identifier(message)
+    }
+
     fn expect_identifier(&mut self, message: &str) -> Result<String, String> {
         match self.current().kind.clone() {
             TokenKind::Identifier(name) => {
                 self.advance();
                 Ok(name)
             }
+            TokenKind::Reserved(word) => Err(self.error(&reserved_word(word))),
             _ => Err(self.error(message)),
         }
     }
@@ -19643,7 +19692,7 @@ fn extern_declaration(function: &Function) -> String {
 /// `import` and `from` are contextual, so both remain usable as identifiers.
 fn is_import_at(tokens: &[Token], cursor: usize) -> bool {
     matches!(tokens.get(cursor).map(|token| &token.kind), Some(TokenKind::Identifier(word)) if word == "import")
-        && matches!(tokens.get(cursor + 1).map(|token| &token.kind), Some(TokenKind::Identifier(_)))
+        && matches!(tokens.get(cursor + 1).map(|token| &token.kind), Some(TokenKind::Identifier(_) | TokenKind::Reserved(_)))
 }
 
 /// One `import A, B as C from "path";` declaration.
@@ -19663,6 +19712,7 @@ fn parse_import(tokens: &[Token], mut cursor: usize) -> Result<(Import, usize), 
         let token = &tokens[cursor];
         let name = match &token.kind {
             TokenKind::Identifier(name) => name.clone(),
+            TokenKind::Reserved(word) => return Err(error_at(token, &reserved_word(word))),
             _ => return Err(error_at(token, "expected a name to import")),
         };
         cursor += 1;
@@ -24290,6 +24340,40 @@ mod tests {
         }
         // A function may end by throwing instead of returning.
         assert!(compile_source("function f(int n): int { if (n > 0) { return n; } throw new Exception(\"no\"); }").is_ok());
+    }
+
+    #[test]
+    fn reserves_words_for_later_versions() {
+        let reserved = "is reserved for a future version of qiq, so it can't be used as a name, except of a method or property";
+        let cases = [
+            ("int for = 1;", "1:5: 'for' "),
+            ("function yield(): int { return 1; }", "'yield' "),
+            ("class struct {}", "'struct' "),
+            ("function f(int trait): int { return 1; }", "'trait' "),
+            ("int x = yield;", "'yield' "),
+            ("import trait from \"std/os\";", "'trait' "),
+        ];
+        for (source, message) in cases {
+            let error = compile_source(source).unwrap_err();
+            assert!(error.contains(&format!("{message}{reserved}")), "{source}: got '{error}'");
+        }
+        let error = compile_source("for (i = 0; i < 3; i++) {}").unwrap_err();
+        assert!(error.contains("qiq has no for loop"), "{error}");
+        // Members can have them as names, as with the other keywords.
+        assert!(compile_source("class A { public int struct = 1; function yield(): int { return this->struct; } static function trait(): int { return 2; } } print(new A()->yield(), A::trait());").is_ok());
+        // Contextual keywords stay names, but not of classes or type parameters.
+        assert!(compile_source("int match = 1; string type = \"t\"; int do = 2; int object = 3; print(match, type, do, object);").is_ok());
+        for word in ["never", "match", "type", "enum", "self", "object", "key", "do"] {
+            let error = compile_source(&format!("class {word} {{}}")).unwrap_err();
+            assert!(error.contains(&format!("'{word}' is a keyword, so it can't name a class, interface, or enum")), "{word}: {error}");
+        }
+        assert!(compile_source("interface fn {}").unwrap_err().contains("'fn' is a keyword"));
+        assert!(compile_source("function f<type>(type x): type { return x; }").unwrap_err().contains("'type' is a keyword, so it can't name a type parameter"));
+        // this isn't a variable.
+        for source in ["int this = 1;", "function f(int this): int { return 1; }", "foreach ([1] as this) {}", "try { print(1); } catch (Exception this) {}"] {
+            let error = compile_source(source).unwrap_err();
+            assert!(error.contains("'this' can't be the name of a variable or parameter"), "{source}: {error}");
+        }
     }
 
     #[test]
