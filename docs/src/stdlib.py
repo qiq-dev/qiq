@@ -3162,13 +3162,27 @@ REGEX = {
 <tr><td><code>A</code></td><td>The match must start where the search starts</td></tr>
 <tr><td><code>n</code></td><td>Plain <code>(...)</code> doesn't capture; only named groups do</td></tr>
 <tr><td><code>J</code></td><td>Several groups may have the same name</td></tr>
-<tr><td><code>u</code></td><td>Accepted for PHP compatibility; it's always on</td></tr>
+<tr><td><code>u</code></td><td>Accepted for PHP compatibility; it's always on (see <a href="#unicode">below</a>)</td></tr>
 </tbody>
 </table>
 <p>The pattern syntax is PCRE2's, which is Perl's: classes such as <code>\d</code>, <code>\w</code>, <code>\s</code>, and <code>\b</code>, lazy quantifiers such as <code>*?</code>, groups <code>(...)</code>, named groups <code>(?&lt;name&gt;...)</code>, non-capturing groups <code>(?:...)</code>, lookahead and lookbehind (<code>(?=...)</code>, <code>(?&lt;=...)</code>), backreferences (<code>\1</code>), and Unicode properties such as <code>\p{L}</code> for any letter.</p>
+<h2 id="unicode">Letters and digits in every script</h2>
+<p>Patterns work on characters, and the classes know every script, as in Rust and Python:</p>
+<table>
+<thead><tr><th>Class</th><th>Matches</th><th>For example</th></tr></thead>
+<tbody>
+<tr><td><code>\d</code></td><td>A decimal digit in any script</td><td><code>7</code>, and the Arabic-Indic <code>٣</code></td></tr>
+<tr><td><code>\w</code></td><td>A letter, digit, or underscore in any script</td><td><code>é</code>, <code>ж</code>, <code>界</code>, so <code>\w+</code> matches all of <code>café</code></td></tr>
+<tr><td><code>\s</code></td><td>Any Unicode space</td><td>A tab, and a non-breaking space</td></tr>
+<tr><td><code>\b</code></td><td>A boundary between those words and anything else</td><td>None inside <code>café</code></td></tr>
+<tr><td><code>.</code></td><td>One whole character, not one byte</td><td><code>é</code></td></tr>
+</tbody>
+</table>
+<p>The POSIX classes, such as <code>[[:alpha:]]</code>, work the same way, and the <code>i</code> flag matches upper and lower case in every script, <code>é</code> with <code>É</code>. This is PHP's behaviour with the <code>u</code> flag. Without it, and in Go, <code>\d</code>, <code>\w</code>, <code>\s</code>, and <code>\b</code> know only ASCII.</p>
+<p>Where only ASCII should match, as when checking input before converting it, write the class out, as in <code>[0-9]</code> or <code>[A-Za-z0-9_]</code>, or start the pattern with <code>(?a)</code>, which makes every class ASCII; <code>(?aD)</code>, <code>(?aS)</code>, and <code>(?aW)</code> do so for only <code>\d</code>, <code>\s</code>, or <code>\w</code>. <code>`/^\d+$/`</code> accepts <code>"٣٤"</code>, which <code>to_int</code> rejects; <code>`/^[0-9]+$/`</code> and <code>`/^(?a)\d+$/`</code> don't. The <code>i</code> flag still matches every script under <code>(?a)</code>.</p>
 <h2>Differences from PHP</h2>
 <ul>
-<li>Every pattern works on characters, as with PHP's <code>u</code> flag: <code>.</code> matches one character, and <code>\w</code>, <code>\d</code>, and <code>\b</code> know letters and digits in every script.</li>
+<li>Every pattern works on characters, as with PHP's <code>u</code> flag: <code>.</code> matches one character, and <code>\w</code>, <code>\d</code>, <code>\s</code>, and <code>\b</code> know letters and digits in every script (see <a href="#unicode">Letters and digits in every script</a>). Write <code>[0-9]</code> or start with <code>(?a)</code> for ASCII only.</li>
 <li>Positions count characters, as everywhere in qiq, rather than bytes, so they work with <code>substr</code>.</li>
 <li>A pattern written as a literal is checked when the program compiles: <code>preg_match(`/(\d+/`, text)</code> is a compile error (<code>invalid regular expression /(\d+/: missing closing parenthesis at offset 4</code>), even on a line that rarely runs, and so is a <code>preg_replace</code> replacement that refers to a group the pattern doesn't have. In VS Code, the qiq extension underlines it as you type.</li>
 <li>A malformed pattern built while the program runs throws <code>RegexException</code> instead of returning <code>false</code> with a warning. So does a pattern that needs too much backtracking on its text, such as <code>`/(a+)+$/`</code> on a long run of <code>a</code>s, where PHP returns <code>false</code> and sets <code>preg_last_error()</code>.</li>
@@ -3262,6 +3276,13 @@ println(version);""",
     println(name, preg_test(`/^\w{3,16}$/`, name));
 }""",
                     "output": "ada_99 true\nno spaces! false\nok false",
+                },
+                {
+                    "title": "Only ASCII digits",
+                    "code": r"""foreach (["2026", "٢٠٢٦"] as year) {
+    println(year, preg_test(`/^\d+$/`, year), preg_test(`/^[0-9]+$/`, year), preg_test(`/^(?a)\d+$/`, year));
+}""",
+                    "output": "2026 true true true\n٢٠٢٦ true false false",
                 }
             ],
             "see_also": ["preg_match"],
