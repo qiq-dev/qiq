@@ -61,7 +61,7 @@ STRINGS = {
             "params": [
                 param("text", "string", "The input string."),
                 param("start", "int", "The character position to start at, counting from <code>0</code>. A negative <code>start</code> counts from the end: <code>-1</code> is the last character."),
-                param("length", "int", "The maximum number of characters to return. A negative <code>length</code> leaves that many characters off the end. By default, everything to the end of the string.", "9223372036854775807"),
+                param("length", "int", "The maximum number of characters to return. A negative <code>length</code> leaves that many characters off the end. By default, everything to the end of the string.", "to the end"),
             ],
             "returns": "string",
             "description": "Returns the characters of <code>text</code> starting at <code>start</code>, at most <code>length</code> of them. Positions and lengths count characters, not bytes, following PHP's rules for negative values. <code>text[start:end]</code> is shorter for a slice by position (see <a href=\"strings.html#slicing\">Indexing and slicing</a>).",
@@ -365,7 +365,7 @@ STRINGS = {
             "params": [
                 param("separator", "string", "The string to split at. It must not be empty."),
                 param("text", "string", "The string to split."),
-                param("limit", "int", "With a positive <code>limit</code>, at most that many pieces are returned, the last holding the rest of the string. With a negative <code>limit</code>, all pieces except the last <code>-limit</code> are returned. <code>0</code> counts as <code>1</code>.", "9223372036854775807"),
+                param("limit", "int", "With a positive <code>limit</code>, at most that many pieces are returned, the last holding the rest of the string. With a negative <code>limit</code>, all pieces except the last <code>-limit</code> are returned. <code>0</code> counts as <code>1</code>.", "no limit"),
             ],
             "returns": "string[]",
             "description": "Splits <code>text</code> at each occurrence of <code>separator</code>, following PHP's rules.",
@@ -1117,8 +1117,8 @@ GENERAL = {
     ],
 }
 
-NOW = "-9223372036854775808"
-NOW_NOTE = "Defaults to the current time. The default value, the smallest int, stands for \"now\", because qiq defaults must be literals."
+NOW = "now"
+NOW_NOTE = "Defaults to the current time. (The default is written as the smallest int, which stands for now, because qiq defaults must be literals.)"
 TIMESTAMP_TERMS = "A <em>timestamp</em> is an <code>int</code> counting seconds since 1970-01-01 00:00:00 UTC."
 FIELD_PARAMS = lambda zone: [
     param("hour", "int", "The hour, 0 to 23."),
@@ -2242,7 +2242,7 @@ hello, Ada</pre>""",
                 param("input", "?string", "Text written to the command's standard input. Without it, the command's standard input is empty.", "null"),
                 param("cwd", "?string", "The directory the command runs in; the program's own by default.", "null"),
                 param("env", "map[string, string]", "Environment variables to add or replace for the command. It also gets the program's other variables.", "{}"),
-                param("timeout", "int", "Seconds the command may run before it's killed; 0 for no limit.", "0"),
+                param("timeout", "int", "Seconds the command may run before it's killed; 0 for no limit.", "0 (no limit)"),
             ],
             "returns": "ProcessResult",
             "description": "Runs <code>command</code>, waits for it to finish, and returns a <a href=\"class.processresult.html\">ProcessResult</a> with its exit status and everything it wrote to standard output and standard error. No shell is involved: each element of <code>command</code> reaches the program as one argument, exactly as given, so spaces, quotes, <code>$</code>, and <code>;</code> need no escaping and can't be used to inject another command. Use <a href=\"function.shell.html\">shell</a> for pipes and redirects.",
@@ -2289,7 +2289,7 @@ hello, Ada</pre>""",
                 param("input", "?string", "Text written to the command's standard input.", "null"),
                 param("cwd", "?string", "The directory the command runs in.", "null"),
                 param("env", "map[string, string]", "Environment variables to add or replace.", "{}"),
-                param("timeout", "int", "Seconds before the command is killed; 0 for no limit.", "0"),
+                param("timeout", "int", "Seconds before the command is killed; 0 for no limit.", "0 (no limit)"),
             ],
             "returns": "ProcessResult",
             "description": "Runs <code>command</code> with <code>/bin/sh -c</code>, for pipes, redirects, wildcards, <code>&amp;&amp;</code>, and variables, and returns a <a href=\"class.processresult.html\">ProcessResult</a>. It's <code>exec([\"/bin/sh\", \"-c\", command], ...)</code>, with the same settings and errors.",
@@ -2589,7 +2589,7 @@ Serving public at http://127.0.0.1:8080/ (press Ctrl-C to stop)
             "params": [
                 param("address", "string", "Where to listen: <code>\":8080\"</code> for every network interface (IPv4 and IPv6), <code>\"127.0.0.1:8080\"</code> for this machine only, <code>\"[::1]:8080\"</code> for an IPv6 address, or <code>\"unix:/run/app.sock\"</code> for a Unix socket file, to sit behind a proxy such as nginx."),
                 param("handler", "function(Request, ResponseWriter): void", "Called for each request; usually <code>router-&gt;handler()</code>."),
-                param("workers", "int", "The number of worker processes; <code>0</code> means one per CPU. With <code>1</code>, the server runs in this process without forking.", "0"),
+                param("workers", "int", "The number of worker processes; <code>0</code> means one per CPU. With <code>1</code>, the server runs in this process without forking.", "0 (one per CPU)"),
                 param("trustProxy", "bool", "Whether the server is behind a proxy such as nginx. If so, <code>Request::remoteAddress</code> is the client address the proxy forwarded (the last entry of <code>X-Forwarded-For</code>, or <code>X-Real-IP</code>), and <code>Request::scheme</code> comes from <code>X-Forwarded-Proto</code>. Only set it when clients can't reach the server except through the proxy, because anyone else could send those headers.", "false"),
                 param("concurrency", "int", "How many requests each worker serves at once. With more than <code>1</code>, each request is a <a href=\"tasks.html\">task</a>, so a worker serves other requests while a handler waits for a database, another service, or a slow client; see <a href=\"ref.http-server.html#concurrency\">Several requests per worker</a>.", "1"),
                 param("maxWebSockets", "int", "With <code>concurrency</code> above 1, how many <a href=\"ref.websocket.html\">WebSockets</a> each worker holds open at most, besides its requests. When the server stops, they're closed with code 1001.", "1000"),
@@ -3295,7 +3295,7 @@ println(version);""",
                 param("pattern", "string", "The pattern."),
                 param("replacement", "string", "The text for each match, in which <code>$1</code> stands for the first group."),
                 param("subject", "string", "The text to change."),
-                param("limit", "int", "The most matches to replace; -1 for all.", "-1"),
+                param("limit", "int", "The most matches to replace; -1 for all.", "-1 (all)"),
             ],
             "returns": "string",
             "description": "Returns <code>subject</code> with each match of <code>pattern</code> replaced by <code>replacement</code>. In the replacement, <code>$0</code> stands for the whole match, <code>$1</code> to <code>$99</code> for a group (<code>\\1</code> and <code>${1}</code> work too), <code>${name}</code> for a named group, and <code>$$</code> for a dollar sign. A group that took no part in the match gives an empty string.",
@@ -3329,7 +3329,7 @@ println(preg_replace(`/(?<first>\w+) (?<last>\w+)/`, "${last}, ${first}", "Ada L
                 param("pattern", "string", "The pattern."),
                 param("callback", "function(RegexMatch): string", "Called with each match; returns its replacement."),
                 param("subject", "string", "The text to change."),
-                param("limit", "int", "The most matches to replace; -1 for all.", "-1"),
+                param("limit", "int", "The most matches to replace; -1 for all.", "-1 (all)"),
             ],
             "returns": "string",
             "description": "Returns <code>subject</code> with each match of <code>pattern</code> replaced by what <code>callback</code> returns for it, for replacements that need computing.",
@@ -3351,7 +3351,7 @@ println(preg_replace_callback(`/\b\w/`, fn(RegexMatch m) => strtoupper(m->text),
             "params": [
                 param("pattern", "string", "The pattern that separates the pieces."),
                 param("subject", "string", "The text to split."),
-                param("limit", "int", "Above 0, the most pieces to return, the last holding the rest; -1 for no limit.", "-1"),
+                param("limit", "int", "Above 0, the most pieces to return, the last holding the rest; -1 for no limit.", "-1 (no limit)"),
                 param("skipEmpty", "bool", "Leave out empty pieces, as PHP's <code>PREG_SPLIT_NO_EMPTY</code>.", "false"),
             ],
             "returns": "string[]",
@@ -3835,7 +3835,7 @@ ASYNC = {
         },
         {
             "name": "parallel_map", "purpose": "Map an array in several processes",
-            "params": [param("items", "T[]", "The items."), param("change", "function(T): U", "Called with each item, in a worker process."), param("processes", "int", "How many worker processes; <code>0</code> means one per processor core.", "0")],
+            "params": [param("items", "T[]", "The items."), param("change", "function(T): U", "Called with each item, in a worker process."), param("processes", "int", "How many worker processes; <code>0</code> means one per processor core.", "0 (one per core)")],
             "returns": "U[]",
             "description": "Shares <code>items</code> among worker processes, each taking a run of them in order, and returns what <code>change</code> returns for each, in the items' order, like <a href=\"function.array-map.html\">array_map</a> on several cores. The results are copied back as <a href=\"function.parallel.html\">parallel</a>'s are.",
             "return_description": "The results.",
@@ -4109,8 +4109,8 @@ http_serve(":8080", router-&gt;handler(), concurrency: 100);</pre>
     ],
 }
 
-_LEVEL = param("level", "int", "How hard to compress: <code>0</code> (not at all) to <code>9</code> (the smallest result, and the slowest), or <code>-1</code> for zlib's default, 6.", "-1")
-_MAX = param("maxLength", "int", "The most bytes the result may have, or <code>0</code> for no limit. Set it for data from outside: a few kilobytes can decompress to gigabytes.", "0")
+_LEVEL = param("level", "int", "How hard to compress: <code>0</code> (not at all) to <code>9</code> (the smallest result, and the slowest), or <code>-1</code> for zlib's default, 6.", "-1 (zlib's default, 6)")
+_MAX = param("maxLength", "int", "The most bytes the result may have, or <code>0</code> for no limit. Set it for data from outside: a few kilobytes can decompress to gigabytes.", "0 (no limit)")
 _DECOMPRESS_ERRORS = ["<code>InvalidArgumentException</code> if the data isn't in this format, is corrupt, is cut short, has data after its end, or decompresses to more than <code>maxLength</code> bytes."]
 
 COMPRESS = {
