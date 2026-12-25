@@ -1,0 +1,84 @@
+// What a constructor can do before it has set every property that can't
+// be null, and what it can do after: see Emitter::check_constructor_order.
+class Point {
+    public int x;
+    function __construct(int x) { this->x = x; }
+}
+
+// Static helpers, branches that each set the property, then methods.
+class Shape {
+    public Point origin;
+    public int id;
+    public string label;
+    function __construct(bool left) {
+        this->id = Shape::next() + self::next();
+        if (left) {
+            this->origin = new Point(-1);
+        } else {
+            this->origin = new Point(1);
+        }
+        this->label = "shape " + to_string(this->origin->x);
+        this->describe();
+    }
+    static function next(): int { return 1; }
+    function describe(): void { println(this->label, this->id); }
+}
+Shape left = new Shape(true);
+Shape right = new Shape(false);
+
+// A closure that uses `this`, stored in a property, runs only later.
+class Button {
+    public string label;
+    public function(): string onClick;
+    function __construct(string label) {
+        this->onClick = function(): string { return "clicked " + this->label; };
+        this->label = label;
+        println((this->onClick)());
+    }
+}
+Button button = new Button("OK");
+
+// A parent constructor that keeps `this` to itself can run first.
+class Failure extends Exception {
+    private string kind;
+    function __construct(string kind, string message) {
+        parent::__construct(message);
+        this->kind = kind;
+    }
+    function getKind(): string { return this->kind; }
+}
+try {
+    throw new Failure("disk", "full");
+} catch (Failure failure) {
+    println(failure->getKind(), failure->getMessage());
+}
+
+// One that calls a method this class overrides runs after this class's
+// properties are set.
+class Base {
+    public string name;
+    function __construct() {
+        this->name = "base";
+        this->hook();
+    }
+    function hook(): void {}
+}
+class Derived extends Base {
+    public Point at;
+    function __construct() {
+        this->at = new Point(5);
+        parent::__construct();
+    }
+    function hook(): void { println("hook sees", this->at->x); }
+}
+Derived derived = new Derived();
+println(derived->name);
+
+// Promoted properties are set before the body runs.
+class Node {
+    function __construct(public string value, public ?Node next = null) {
+        this->show();
+    }
+    function show(): void { println("node", this->value); }
+}
+Node list = new Node("b", new Node("a"));

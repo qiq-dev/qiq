@@ -7771,9 +7771,15 @@ impl Emitter {
 
     /// Throws RuntimeException with `message` if `object` is null, before it's
     /// used: reading or assigning a property, or calling a method, on null
-    /// would otherwise read address 0 and crash. `this` is never null.
+    /// would otherwise read address 0 and crash. `this` is never null, nor is
+    /// a value whose type can't be null, so neither is checked. `expression`
+    /// is `Expr::Null` for a check that's always made, such as a late
+    /// property's.
     fn emit_null_check(&mut self, object: &Value, expression: &Expr, message: &str, body: &mut String) {
         if matches!(expression, Expr::Variable(name) if name == "this") || matches!(expression, Expr::NewObject(..) | Expr::NewStatic(..)) {
+            return;
+        }
+        if !matches!(expression, Expr::Null) && self.cannot_be_null(object.value_type) {
             return;
         }
         let id = self.next_label;
@@ -10526,7 +10532,42 @@ impl Emitter {
                 return Err(self.in_module(class.module, message));
             }
         }
+        if let Some(constructor) = constructor {
+            self.check_constructor_order(class, constructor, &needs_value)?;
+        }
         Ok(())
+    }
+
+    /// Swift's rule for constructors: until a constructor has set every
+    /// property that needs a value (one that can't be null, without a
+    /// default and not late), its own and, through parent::__construct(),
+    /// its parent's, it can only set properties and read those it has set.
+    /// Calling a method, using `this` otherwise, or making a closure that
+    /// uses it could reach a property while it has no value, so they're
+    /// errors; and so is parent::__construct() before this class's own such
+    /// properties are set, if the parent's constructor could call a method
+    /// this class overrides (if it uses `this` other than for its own
+    /// properties: see constructor_is_safe). This is what lets a value whose type can't be
+    /// null go unchecked when it's used (see emit_null_check).
+    fn check_constructor_order(&self, class: &ClassDef, constructor: &Function, needs_value: &dyn Fn(ValueType) -> bool) -> Result<(), String> {
+        let needs = |property: &Property| property.default.is_none() && !property.late && needs_value(property.value_type);
+        let own: Vec<(String, ValueType)> = class.properties.iter().filter(|property| needs(property)).map(|property| (property.name.clone(), property.value_type)).collect();
+        let mut inherited = Vec::new();
+        let mut ancestor = class.parent_class;
+        while let Some(id) = ancestor {
+            let parent = &self.classes[id as usize];
+            inherited.extend(parent.properties.iter().filter(|property| needs(property)).map(|property| (property.name.clone(), property.value_type)));
+            ancestor = parent.parent_class;
+        }
+        if own.is_empty() && inherited.is_empty() {
+            return Ok(());
+        }
+        let mut order = ConstructorOrder { emitter: self, class, own, inherited, holding_this: Vec::new(), error: None };
+        order.statements(&constructor.body, Some(std::collections::BTreeSet::new()));
+        match order.error {
+            Some(error) => Err(self.in_module(class.module, error)),
+            None => Ok(()),
+        }
     }
 
     /// Checks every class's constants and property defaults, so mistakes are
@@ -15721,22 +15762,25 @@ impl Emitter {
         if !constructor_keeps_this(&constructor.body, &mut parents) {
             return false;
         }
-        parents.into_iter().all(|parent| {
-            // The constructor parent::__construct runs: the nearest one up.
-            let mut class = Some(parent);
-            while let Some(id) = class {
-                let Some(def) = self.classes.get(id as usize) else { return false };
-                // A generic class's entry is a stub (see Monomorphizer::run).
-                if !def.type_params.is_empty() || def.applied_parent.is_some() {
-                    return false;
-                }
-                if def.methods.iter().any(|method| method.name == "__construct") {
-                    return self.constructor_is_safe(def);
-                }
-                class = def.parent_class;
+        parents.into_iter().all(|parent| self.parent_constructor_is_safe(parent))
+    }
+
+    /// Whether the constructor `parent::__construct()` runs, for the parent
+    /// class `parent` (the nearest one up from it), keeps `this` to itself.
+    fn parent_constructor_is_safe(&self, parent: u32) -> bool {
+        let mut class = Some(parent);
+        while let Some(id) = class {
+            let Some(def) = self.classes.get(id as usize) else { return false };
+            // A generic class's entry is a stub (see Monomorphizer::run).
+            if !def.type_params.is_empty() || def.applied_parent.is_some() {
+                return false;
             }
-            true
-        })
+            if def.methods.iter().any(|method| method.name == "__construct") {
+                return self.constructor_is_safe(def);
+            }
+            class = def.parent_class;
+        }
+        true
     }
 
     /// The types of an object's fields in layout order (inherited first).
@@ -16277,7 +16321,14 @@ impl Emitter {
                     ValueType::Class(class_id) => class_id,
                     _ => return Err(self.needs_kind(&object, "method call requires a class instance", "used to call a method with ->")),
                 };
-                self.emit_null_check(&object, object_expression, &format!("cannot call method '{method_name}' on null"), body);
+                // Checked although the object can't be null: without the
+                // check, LLVM 18 keeps a double summed across the call in a
+                // loop in a worse register, moving it through memory twice
+                // an iteration (benchmarks/dispatch took 0.95 s rather than
+                // 0.61). Leaving it out gained nothing measurable elsewhere.
+                if !matches!(&**object_expression, Expr::Variable(name) if name == "this") && !matches!(&**object_expression, Expr::NewObject(..) | Expr::NewStatic(..)) {
+                    self.emit_null_check(&object, &Expr::Null, &format!("cannot call method '{method_name}' on null"), body);
+                }
                 if explicit.is_some() {
                     let generic = self.find_method(class_id, method_name).ok().is_some_and(|(.., owner, _)| {
                         self.classes[owner as usize].methods.iter().any(|method| method.name == *method_name && !method.type_params.is_empty())
@@ -19079,6 +19130,180 @@ fn narrowed_property(owner: &str, property: &str) -> String {
 /// Whether `statements` (a constructor's) set `this->name` on every way
 /// through them that doesn't throw: before any return, in a statement of
 /// their own or in both branches of an if.
+/// See Emitter::check_constructor_order: a walk through a constructor, in
+/// the order it runs, with the properties that need a value it has set so
+/// far on every way to each statement (None where none reaches it).
+struct ConstructorOrder<'a> {
+    emitter: &'a Emitter,
+    class: &'a ClassDef,
+    own: Vec<(String, ValueType)>,
+    inherited: Vec<(String, ValueType)>,
+    /// Properties set to `this`, or to a closure that uses it: reading one,
+    /// while a property isn't set yet, is using `this`.
+    holding_this: Vec<String>,
+    error: Option<String>,
+}
+
+type SetSoFar = std::collections::BTreeSet<String>;
+
+impl ConstructorOrder<'_> {
+    /// The first property that needs a value and isn't set yet: this
+    /// class's own first, then its parent's.
+    fn unset<'s>(&'s self, set: &SetSoFar) -> Option<&'s (String, ValueType)> {
+        self.own.iter().chain(&self.inherited).find(|(name, _)| !set.contains(name))
+    }
+
+    fn fail(&mut self, (line, column): (usize, usize), what: String, set: &SetSoFar) {
+        if self.error.is_some() {
+            return;
+        }
+        let Some((name, _)) = self.unset(set) else { return };
+        let inherited = !self.own.iter().any(|(own, _)| own == name);
+        let tail = if inherited {
+            format!("parent::__construct() sets property '{name}', so call it first")
+        } else {
+            format!("set property '{name}' first, or give it a default")
+        };
+        self.error = Some(format!(
+            "{line}:{column}: {what} before property '{name}' is set: until a constructor has set every property that can't be null, it can only set properties and read those it has set; {tail}"
+        ));
+    }
+
+    fn statements(&mut self, statements: &[Statement], mut set: Option<SetSoFar>) -> Option<SetSoFar> {
+        for statement in statements {
+            let current = set.take()?;
+            if self.error.is_some() || self.unset(&current).is_none() {
+                return Some(current);
+            }
+            set = self.statement(statement, current);
+        }
+        set
+    }
+
+    fn statement(&mut self, statement: &Statement, mut set: SetSoFar) -> Option<SetSoFar> {
+        let at = (statement.line, statement.column);
+        match &statement.kind {
+            StatementKind::AssignMember(Expr::Variable(this), name, value) if this == "this" => {
+                // `this->onClick = function() {... this ...}`, or `this->next
+                // = this`: nothing else can reach the object through the
+                // property until something reads it, which counts as using
+                // `this` while it's checked.
+                match value {
+                    Expr::Variable(this) if this == "this" => self.holding_this.push(name.clone()),
+                    Expr::Closure(closure) if closure_free_names(closure).contains("this") => self.holding_this.push(name.clone()),
+                    _ => self.expression(value, &mut set, at),
+                }
+                set.insert(name.clone());
+                Some(set)
+            }
+            StatementKind::Return(value) => {
+                if let Some(value) = value {
+                    self.expression(value, &mut set, at);
+                }
+                None
+            }
+            StatementKind::Throw(value) => {
+                self.expression(value, &mut set, at);
+                None
+            }
+            StatementKind::Break(_) | StatementKind::Continue(_) => None,
+            StatementKind::If { condition, then_body, else_body } => {
+                self.expression(condition, &mut set, at);
+                let then_set = self.statements(then_body, Some(set.clone()));
+                let else_set = self.statements(else_body, Some(set));
+                match (then_set, else_set) {
+                    (Some(a), Some(b)) => Some(a.intersection(&b).cloned().collect()),
+                    (a, b) => a.or(b),
+                }
+            }
+            // A loop, switch, or try may not run its blocks, or not all of
+            // them (see sets_property): what they set doesn't count after.
+            _ => {
+                let (expressions, lists) = statement_parts(statement);
+                for expression in expressions {
+                    self.expression(expression, &mut set, at);
+                }
+                for list in lists {
+                    self.statements(list, Some(set.clone()));
+                }
+                Some(set)
+            }
+        }
+    }
+
+    /// Whether `name` is a static method of the class `target` names.
+    fn is_static_method(&self, target: &StaticTarget, name: &str) -> bool {
+        let (first, mut ancestor) = match target {
+            StaticTarget::Parent { parent, .. } => (None, Some(*parent)),
+            _ => (Some(self.class), self.class.parent_class),
+        };
+        let found = |class: &ClassDef| class.methods.iter().find(|method| method.name == name).map(|method| method.is_static);
+        if let Some(is_static) = first.and_then(found) {
+            return is_static;
+        }
+        while let Some(id) = ancestor {
+            let class = &self.emitter.classes[id as usize];
+            if let Some(is_static) = found(class) {
+                return is_static;
+            }
+            ancestor = class.parent_class;
+        }
+        // Not found: an error of its own, reported elsewhere.
+        true
+    }
+
+    fn expression(&mut self, expression: &Expr, set: &mut SetSoFar, at: (usize, usize)) {
+        if self.error.is_some() || self.unset(set).is_none() {
+            return;
+        }
+        let is_this = |expression: &Expr| matches!(expression, Expr::Variable(name) if name == "this");
+        match expression {
+            Expr::Variable(_) if is_this(expression) => return self.fail(at, "this is used".to_string(), set),
+            Expr::Member(object, name) if is_this(object) && self.holding_this.contains(name) => {
+                return self.fail(at, format!("property '{name}', which holds this or a closure that uses it, is read"), set);
+            }
+            Expr::Member(object, name) if is_this(object) => {
+                if let Some((_, value_type)) = self.own.iter().chain(&self.inherited).find(|(property, _)| property == name) {
+                    if !set.contains(name) {
+                        let type_name = self.emitter.type_name(*value_type);
+                        let article = if type_name.starts_with(['a', 'e', 'i', 'o', 'u', 'A', 'E', 'I', 'O']) { "an" } else { "a" };
+                        let fix = if self.own.iter().any(|(own, _)| own == name) { "set it first, or give it a default" } else { "parent::__construct() sets it, so call that first" };
+                        let (line, column) = at;
+                        self.error = Some(format!("{line}:{column}: property '{name}' is read before it's set, and {article} {type_name} can't be null: {fix}"));
+                    }
+                }
+                return;
+            }
+            Expr::MethodCall(object, name, _) if is_this(object) => return self.fail(at, format!("method '{name}' is called"), set),
+            Expr::Closure(closure) => {
+                if closure_free_names(closure).contains("this") {
+                    self.fail(at, "a closure that uses this is made".to_string(), set);
+                }
+                return;
+            }
+            Expr::StaticCall(StaticTarget::Parent { parent, .. }, name, arguments) if name == "__construct" => {
+                for argument in arguments {
+                    self.expression(argument, set, at);
+                }
+                // A parent constructor that only sets and reads its own
+                // properties can't reach this class's.
+                if self.own.iter().any(|(own, _)| !set.contains(own)) && !self.emitter.parent_constructor_is_safe(*parent) {
+                    return self.fail(at, "parent::__construct(), which calls a method or passes this on, is called".to_string(), set);
+                }
+                set.extend(self.inherited.iter().map(|(name, _)| name.clone()));
+                return;
+            }
+            Expr::StaticCall(target, name, _) if !matches!(target, StaticTarget::Class { forwards: false, .. }) && !self.is_static_method(target, name) => {
+                return self.fail(at, format!("method '{name}' is called"), set);
+            }
+            _ => {}
+        }
+        for part in expression_parts(expression) {
+            self.expression(part, set, at);
+        }
+    }
+}
+
 fn sets_property(statements: &[Statement], name: &str) -> bool {
     for statement in statements {
         match &statement.kind {
@@ -22552,8 +22777,9 @@ mod tests {
         // A null receiver throws instead of crashing; ?-> branches around the chain.
         let ir = compile_source("class A { public string s = \"a\"; } ?A a = null; print(a?->s ?? \"none\");").unwrap();
         assert!(main_ir(&ir).contains("nullsafe.null"), "{ir}");
+        // An A can't be null, so reading its property isn't checked.
         let ir = compile_source("class A { public int n; } function f(A a): int { return a->n; }").unwrap();
-        assert!(main_ir(&ir).contains("cannot read property 'n' of null") || ir.contains("cannot read property 'n' of null"), "{ir}");
+        assert!(!ir.contains("cannot read property 'n' of null"), "{ir}");
         // __toString is called by +.
         let ir = compile_source("class M { function __toString(): string { return \"m\"; } } print(\"x\" + new M());").unwrap();
         assert!(main_ir(&ir).contains("@qiq_M___toString("), "{ir}");
@@ -23102,6 +23328,16 @@ mod tests {
             ("class A { public U u; public function __construct(bool b) { if (b) { this->u = new U(\"x\"); } } }", "property 'u' has no value until it's set, and a U can't be null: set it in the constructor (on every way through it)"),
             ("class A { public string s; public function __construct() { if (true) { return; } this->s = \"x\"; } }", "property 's' has no value until it's set"),
             ("class Box<T> { public T value; }", "property 'value' has no value until it's set, and a T can't be null"),
+            ("class A { public U u; public function __construct() { print(this->u->name); this->u = new U(\"x\"); } }", "property 'u' is read before it's set, and a U can't be null: set it first, or give it a default"),
+            ("class A { public U u; public function __construct() { this->show(); this->u = new U(\"x\"); } public function show(): void {} }", "method 'show' is called before property 'u' is set: until a constructor has set every property that can't be null, it can only set properties and read those it has set; set property 'u' first, or give it a default"),
+            ("function keep(A a): void {} class A { public U u; public function __construct() { keep(this); this->u = new U(\"x\"); } }", "this is used before property 'u' is set"),
+            ("class A { public U u; public function __construct() { function(): string f = function(): string { return this->u->name; }; this->u = new U(\"x\"); } }", "a closure that uses this is made before property 'u' is set"),
+            ("class A { public function(): string f; public U u; public function __construct() { this->f = function(): string { return this->u->name; }; print((this->f)()); this->u = new U(\"x\"); } }", "property 'f', which holds this or a closure that uses it, is read before property 'u' is set"),
+            ("class A { public U u; public function __construct(bool b) { if (b) { this->u = new U(\"x\"); } this->show(); this->u = new U(\"y\"); } public function show(): void {} }", "method 'show' is called before property 'u' is set"),
+            ("class B { public function __construct() { this->hook(); } public function hook(): void {} } class C extends B { public U u; public function __construct() { parent::__construct(); this->u = new U(\"x\"); } }", "parent::__construct(), which calls a method or passes this on, is called before property 'u' is set"),
+            ("class B { public string name; public function __construct() { this->name = \"b\"; } } class C extends B { public function __construct() { print(this->name); parent::__construct(); } }", "property 'name' is read before it's set, and a string can't be null: parent::__construct() sets it, so call that first"),
+            ("class B { public string name; public function __construct() { this->name = \"b\"; } } class C extends B { public function __construct() { this->show(); parent::__construct(); } public function show(): void {} }", "parent::__construct() sets property 'name', so call it first"),
+            ("class P { public P next; public string s; public function __construct() { this->next = this; print(this->next->s); this->s = \"x\"; } }", "property 'next', which holds this or a closure that uses it, is read before property 's' is set"),
             ("class A { public static string s; }", "static property 's' needs a default, since a string can't be null; or declare it ?string"),
             ("U[] us = new U[3];", "new U[...] would start with nulls, and a U can't be null: start with [] and append, use array_repeat(value, count), or make an array that allows null with new ?U[...]"),
             ("string[] s = new string[2];", "new string[...] would start with nulls"),

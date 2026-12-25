@@ -69,6 +69,51 @@ EUR ["tea", "tea"] {"tea" => 2} []
 <li>empty, for an array or a map.</li>
 </ul>
 <p>A <code>string</code>, <code>char</code>, object, tuple, function value, or value of a type parameter (see <a href="generics.html">Generics</a>) has nothing it could start as, so the constructor must set it, on every way through the constructor that doesn't throw. Otherwise it's a compile error: <code>property 'name' has no value until it's set, and a string can't be null: add a constructor that sets it, give it a default, or declare it ?string</code>. Setting it in a method that the constructor calls doesn't count, and neither does a parent's property, which is its own constructor's to set. A promoted constructor parameter is set before the constructor's body. A static property of one of these types needs a default.</p>
+<p id="constructor-order">Until the constructor has set all of these properties, it can only set properties, and read the ones it has set. Anything else that uses the object could reach a property that has no value yet, so these are compile errors before then:</p>
+<ul>
+<li>calling a method on <code>this</code>, or calling <code>self::</code> or <code>static::</code> methods that aren't static;</li>
+<li>using <code>this</code> any other way, such as passing it to a function or storing it somewhere else;</li>
+<li>making a closure that uses <code>this</code>, unless it's stored straight into one of the object's properties. Reading that property counts as using <code>this</code>, and so does reading a property set to <code>this</code> itself;</li>
+<li>calling <code>parent::__construct()</code>, if the parent's constructor calls a method or passes <code>this</code> on, since it could call a method this class overrides. A parent constructor that only sets and reads its own properties, as <code>Exception</code>'s does, can run first.</li>
+</ul>
+<p>The error names the property: <code>method 'describe' is called before property 'origin' is set: until a constructor has set every property that can't be null, it can only set properties and read those it has set; set property 'origin' first, or give it a default</code>. Once they're all set, the constructor can use the object freely:</p>
+
+```qiq
+class Point {
+    public int x;
+    function __construct(int x) { this->x = x; }
+}
+
+class Base {
+    public string name;
+    function __construct() {
+        this->name = "base";
+        this->describe();
+    }
+    function describe(): void {}
+}
+
+class Shape extends Base {
+    public Point origin;
+    function __construct(int x) {
+        // Set first: Base's constructor calls describe(), which reads it.
+        this->origin = new Point(x);
+        parent::__construct();
+        this->describe();
+    }
+    function describe(): void {
+        println(this->name, "at", this->origin->x);
+    }
+}
+
+Shape s = new Shape(3);
+```
+```output
+base at 3
+base at 3
+```
+
+<p>These rules let qiq use a value whose type can't be null without checking it first.</p>
 <p>A property that gets its value later, after the object is made, can be declared <code>late</code>. It starts without a value, and reading it before it's set throws <code>RuntimeException</code>:</p>
 
 ```qiq

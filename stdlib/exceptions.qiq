@@ -120,13 +120,13 @@ class DatabaseException extends RuntimeException {
     protected string sqlState;
 
     function __construct(string message = "", int code = 0) {
-        parent::__construct(message, code);
         // Raised by the runtime: the database's code and SQLSTATE; otherwise
-        // the state is HY000, a general error.
-        if (__database_error_pending()) {
-            this->code = __database_error_code();
-        }
+        // the state is HY000, a general error. Reading the state ends the
+        // pending error, so it's read last.
+        bool raised = __database_error_pending();
+        int number = __database_error_code();
         this->sqlState = __database_error_state();
+        parent::__construct(message, raised ? number : code);
     }
 
     function getSqlState(): string {

@@ -122,7 +122,8 @@ final class Url {
     private string pathRaw;
     private ?string queryRaw;
     private ?string fragmentText;
-    private string text;
+    // Made from the parts by build(), once the constructor has set them.
+    private string text = "";
 
     private function __construct(?string scheme, ?string user, ?string password, ?string host, int port, string rawPath,
         ?string rawQuery, ?string fragment) {

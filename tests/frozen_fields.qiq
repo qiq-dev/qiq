@@ -44,8 +44,8 @@ class Leaky {
     public Holder holder;
 
     function __construct(Holder holder) {
-        holder->held = this;
         this->holder = holder;
+        holder->held = this;
     }
 }
 
