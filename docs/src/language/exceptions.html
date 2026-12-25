@@ -32,6 +32,7 @@ done
 <li><code>throw</code> takes an instance of <code>Exception</code> or a subclass.</li>
 <li>It ends a code path like <code>return</code>, so a function can end by throwing instead of returning a value.</li>
 <li>Rethrow a caught exception with <code>throw e;</code>.</li>
+<li>After <code>??</code>, <code>throw</code> is an expression: <code>string name = user?-&gt;name ?? throw new RuntimeException("no user");</code> throws when the left side is null (see <a href="operators.html#throw">the null coalescing operator</a>).</li>
 <li>Exceptions are unchecked: functions don't declare what they throw.</li>
 </ul>
 

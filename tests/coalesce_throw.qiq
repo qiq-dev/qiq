@@ -1,0 +1,47 @@
+// `a ?? throw exception`: the left side, or the exception thrown when
+// it is null: for ?types, ?scalars, map and array elements, and ?-> chains.
+import preg_match from "std/regex";
+import Router, Request, ResponseWriter from "std/net/http/server";
+
+function name(?string s): string {
+    string prefix = "user:" + to_string(len(s ?? ""));
+    return prefix + (s ?? throw new InvalidArgumentException("no name"));
+}
+function count(?int n): int { return (n ?? throw new RuntimeException("no count")) * 2; }
+function first<T>(T[] items, int i): T { return items[i] ?? throw new OutOfRangeException("no item " + to_string(i)); }
+function join(string a, string b): string { return a + "|" + b; }
+
+println(name("ada"), count(21));
+map[string, int] ages = {"ada" => 36};
+println(ages["ada"] ?? throw new RuntimeException("missing"));
+string[] words = ["a", "b"];
+println(words[1] ?? throw new RuntimeException("short"), first(words, 0), first([1, 2, 3], 2));
+println(preg_match(`/(\d{4})/`, "in 2026")?->group(1) ?? throw new RuntimeException("no year"));
+println(ages["bob"] ?? (ages["ada"] ?? throw new RuntimeException("none")));
+
+foreach ([0, 1, 2] as i) {
+    try {
+        if (i == 0) { println(name(null)); }
+        if (i == 1) { println(count(null)); }
+        if (i == 2) { println(join("left" + to_string(i), preg_match(`/x/`, "y")?->group(0) ?? throw new RuntimeException("no x"))); }
+    } catch (Exception e) {
+        println(e::class, e->getMessage());
+    }
+}
+try { println(first(words, 5)); } catch (OutOfRangeException e) { println(e->getMessage()); }
+
+// Request::pathValue throws for a wildcard the route does not have.
+Router router = new Router();
+router->handle("GET /items/{id}/{rest...}", function(Request r, ResponseWriter w): void {
+    w->write("item " + r->pathValue("id") + " " + r->pathValue("rest") + "\n");
+    try { w->write(r->pathValue("idd")); } catch (InvalidArgumentException e) { w->write(e->getMessage() + "\n"); }
+});
+router->handle("GET /about", function(Request r, ResponseWriter w): void {
+    try { w->write(r->pathValue("id")); } catch (InvalidArgumentException e) { w->write(e->getMessage() + "\n"); }
+});
+foreach (["/items/42/a/b", "/about"] as path) {
+    Request request = new Request("GET", path, "", "HTTP/1.1", {"host" => "example.com"}, [], "127.0.0.1:5000");
+    ResponseWriter writer = new ResponseWriter();
+    router->serve(request, writer);
+    print(bytes_to_string(writer->bytes()));
+}

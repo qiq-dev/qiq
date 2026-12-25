@@ -119,6 +119,29 @@ en
 <li>A <code>?</code> object earlier in a chain needs the <a href="classes.html#nullsafe">nullsafe operator</a>: with <code>?User user</code>, write <code>user?-&gt;address?-&gt;city ?? ""</code>, since <code>user-&gt;address</code> is a compile error.</li>
 </ul>
 
+<p id="throw">When a missing value is a mistake rather than something to fall back from, the right side can be <code>throw</code> and an exception, as in PHP 8 and C#. The result is the left side, which can't be null then:</p>
+
+```qiq
+map[string, int] ports = {"http" => 80, "https" => 443};
+
+function port(map[string, int] ports, string scheme): int {
+    return ports[scheme] ?? throw new InvalidArgumentException("unknown scheme " + scheme);
+}
+
+println(port(ports, "https"));
+try {
+    println(port(ports, "ftp"));
+} catch (InvalidArgumentException e) {
+    println(e->getMessage());
+}
+```
+```output
+443
+unknown scheme ftp
+```
+
+<p>The exception is only made when it's thrown. <code>throw</code> can only start a statement or follow <code>??</code>; it can't be an operand of <code>?:</code> or anything else.</p>
+
 <h2>The conditional operator</h2>
 <p><code>condition ? a : b</code> gives <code>a</code> when the <code>bool</code> <code>condition</code> is true, and <code>b</code> otherwise. Only the one chosen is evaluated. It's an <code>if</code> that gives a value:</p>
 

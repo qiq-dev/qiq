@@ -124,9 +124,14 @@ class Request {
     }
 
     // The value of a wildcard in the Router pattern that matched, such as
-    // "id" in "/items/{id}", or null.
-    function pathValue(string name): ?string {
-        return this->params[name] ?? null;
+    // "id" in "/items/{id}". Throws InvalidArgumentException if it has no
+    // wildcard of that name: a misspelled name, or a request that no
+    // pattern matched.
+    function pathValue(string name): string {
+        return this->params[name] ?? throw new InvalidArgumentException(len(this->params) == 0
+            ? sprintf("Request::pathValue: the route that matched has no wildcards, so none is called '%s'", name)
+            : sprintf("Request::pathValue: the route that matched has no wildcard '%s'; it has: %s", name,
+                implode(", ", map_keys(this->params))));
     }
 }
 

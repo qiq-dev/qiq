@@ -1,0 +1,12 @@
+user:3ada 42
+36
+b a 3
+2026
+36
+InvalidArgumentException no name
+RuntimeException no count
+RuntimeException no x
+no item 5
+item 42 a/b
+Request::pathValue: the route that matched has no wildcard 'idd'; it has: id, rest
+Request::pathValue: the route that matched has no wildcards, so none is called 'id'

@@ -1523,6 +1523,9 @@ struct Module {
 
 #[derive(Debug, Clone)]
 enum Expr {
+    /// `a ?? throw exception`: the right side of `??` only. Throws when `a`
+    /// is null (see Emitter::emit_throw).
+    Throw(Box<Expr>),
     /// `value instanceof Class [name]`: whether `value` is an object of that
     /// class (or a subclass, or one implementing that interface). A name
     /// binds the object as that class, and is only allowed in an if
@@ -3964,6 +3967,12 @@ impl Parser {
         let left = self.parse_or()?;
         if matches!(self.current().kind, TokenKind::QuestionQuestion) {
             self.advance();
+            // `a ?? throw new E(...)`: throws when `a` is null.
+            if matches!(self.current().kind, TokenKind::Throw) {
+                self.advance();
+                let exception = self.parse_or()?;
+                return Ok(Expr::Coalesce(Box::new(left), Box::new(Expr::Throw(Box::new(exception)))));
+            }
             let right = self.parse_coalesce()?;
             return Ok(Expr::Coalesce(Box::new(left), Box::new(right)));
         }
@@ -4502,6 +4511,9 @@ impl Parser {
                 } else {
                     Expr::Variable(name)
                 }
+            }
+            TokenKind::Throw => {
+                return Err(self.error("throw can only start a statement or follow '??', as in `name ?? throw new RuntimeException(\"no name\")`"))
             }
             _ => return Err(self.error("expected a literal, variable, or function call")),
         };
@@ -6777,35 +6789,7 @@ impl Emitter {
                     terminated = true;
                 }
                 StatementKind::Throw(expression) => {
-                    let thrown_from = body.len();
-                    let value = self.emit_expression(expression, &variables, &mut body)?;
-                    let exception = self.exception_class()?;
-                    match value.value_type {
-                        ValueType::Class(class_id)
-                            if class_id == exception || self.is_subclass(class_id, exception) => {}
-                        ValueType::Class(class_id) => {
-                            return Err(format!(
-                                "throw requires an Exception, found '{}'",
-                                self.classes[class_id as usize].name
-                            ));
-                        }
-                        other => {
-                            return Err(format!("throw requires an Exception, found {}", self.type_name(other)));
-                        }
-                    }
-                    let operand = self.take(&value, &mut body);
-                    if let Some(locate) = self.locate_exception_at(&operand, true) {
-                        body.push_str(&locate);
-                    }
-                    let (handler, cleanup) = self.handler_cleanup();
-                    body.push_str(&cleanup);
-                    body.push_str(&format!(
-                        "  store ptr {operand}, ptr @qiq_pending_exception, align 8\n  br label %{handler}\n"
-                    ));
-                    // Making the exception only happens when it's thrown.
-                    let thrown = mark_calls_cold(&body[thrown_from..]);
-                    body.truncate(thrown_from);
-                    body.push_str(&thrown);
+                    self.emit_throw(expression, &variables, &mut body)?;
                     terminated = true;
                 }
                 StatementKind::Try {
@@ -7892,6 +7876,8 @@ impl Emitter {
                 let inner = self.without_null(value_type);
                 let fallback = if matches!(default, Expr::Null) && is_reference(value_type) {
                     Value { value_type: ValueType::Null, operand: "null".to_string(), slot: None }
+                } else if let Expr::Throw(exception) = default {
+                    self.emit_throw_fallback(exception, inner, variables, body)?
                 } else {
                     self.emit_expecting(default, Some(inner), variables, body)?
                 };
@@ -12321,6 +12307,47 @@ impl Emitter {
 
     /// `left ?? right`. The result goes through a stack slot holding one
     /// reference (for reference types), filled on whichever path runs.
+    /// `throw exception`, as a statement or after `??`: makes the exception
+    /// pending and goes to the handler, releasing what's in scope on the
+    /// way. The block ends there; after `??`, the caller starts another.
+    fn emit_throw(&mut self, expression: &Expr, variables: &HashMap<String, Value>, body: &mut String) -> Result<(), String> {
+        let thrown_from = body.len();
+        let value = self.emit_expression(expression, variables, body)?;
+        let exception = self.exception_class()?;
+        match value.value_type {
+            ValueType::Class(class_id) if class_id == exception || self.is_subclass(class_id, exception) => {}
+            ValueType::Class(class_id) => {
+                return Err(format!("throw requires an Exception, found '{}'", self.classes[class_id as usize].name));
+            }
+            other => {
+                return Err(format!("throw requires an Exception, found {}", self.type_name(other)));
+            }
+        }
+        let operand = self.take(&value, body);
+        if let Some(locate) = self.locate_exception_at(&operand, true) {
+            body.push_str(&locate);
+        }
+        let (handler, cleanup) = self.handler_cleanup();
+        body.push_str(&cleanup);
+        body.push_str(&format!("  store ptr {operand}, ptr @qiq_pending_exception, align 8\n  br label %{handler}\n"));
+        // Making the exception only happens when it's thrown.
+        let thrown = mark_calls_cold(&body[thrown_from..]);
+        body.truncate(thrown_from);
+        body.push_str(&thrown);
+        Ok(())
+    }
+
+    /// `?? throw exception`, on the way taken when the left side is null:
+    /// throws, then starts a block nothing reaches, where the result is
+    /// `value_type`'s poison value.
+    fn emit_throw_fallback(&mut self, expression: &Expr, value_type: ValueType, variables: &HashMap<String, Value>, body: &mut String) -> Result<Value, String> {
+        self.emit_throw(expression, variables, body)?;
+        let id = self.next_label;
+        self.next_label += 1;
+        body.push_str(&format!("thrown{id}:\n"));
+        Ok(Value { value_type, operand: "poison".to_string(), slot: None })
+    }
+
     fn emit_coalesce(
         &mut self,
         left: &Expr,
@@ -12475,6 +12502,26 @@ impl Emitter {
             value_type.llvm()
         ));
         self.open_scope();
+        // `a ?? throw e`: the result is `a`, which isn't null then.
+        if let Expr::Throw(exception) = right {
+            let result_type = match value_type {
+                ValueType::OrNull(_) => self.without_null(value_type),
+                _ => value_type,
+            };
+            self.emit_throw_fallback(exception, result_type, variables, body)?;
+            self.close_scope(body);
+            let result = self.new_register();
+            body.push_str(&format!(
+                "  store {} poison, ptr {slot}, align 8\n  br label %{end_label}\n{end_label}:\n  {result} = load {}, ptr {slot}, align 8\n",
+                value_type.llvm(),
+                value_type.llvm()
+            ));
+            let result = self.own(Value { value_type: result_type, operand: result, slot: None });
+            if value_type.non_null().is_some() {
+                return Ok(self.emit_unbox(&result, body));
+            }
+            return Ok(result);
+        }
         // For a ?scalar, a scalar fallback makes the result never null: it's
         // the scalar (unboxed below), as in `count ?? 0`.
         let mut unboxed = false;
@@ -16106,6 +16153,7 @@ impl Emitter {
     ) -> Result<Value, String> {
         match expression {
             Expr::One => Err("internal error: '++' outside an increment".to_string()),
+            Expr::Throw(_) => Err("throw is a statement, or the right side of '??', as in `a ?? throw new RuntimeException(\"...\")`".to_string()),
             Expr::InstanceOf(_, _, Some(name)) => Err(format!(
                 "a name after instanceof ('{name}') can only be given in an if condition, on its own or joined by &&; elsewhere, check with instanceof and no name"
             )),
@@ -18014,6 +18062,7 @@ impl Monomorphizer<'_> {
                 *class_id = self.own_class(*class_id, bindings);
                 self.subst_expr(operand, bindings)?;
             }
+            Expr::Throw(exception) => self.subst_expr(exception, bindings)?,
             Expr::Nullsafe(object, _, rest) => {
                 self.subst_expr(object, bindings)?;
                 self.subst_expr(rest, bindings)?;
@@ -18769,7 +18818,7 @@ fn expression_parts(expression: &Expr) -> Vec<&Expr> {
         | Expr::Tuple(arguments) => arguments.iter().collect(),
         Expr::Ternary(condition, then, otherwise) => vec![condition, then, otherwise],
         Expr::Binary(_, a, b) | Expr::Compare(_, a, b) | Expr::Logical(_, a, b) | Expr::Coalesce(a, b) | Expr::Index(a, b) => vec![a, b],
-        Expr::Negate(a) | Expr::BitNot(a) | Expr::Not(a) | Expr::Member(a, _) | Expr::NewArray(_, a) | Expr::NamedArgument(_, a) | Expr::Spread(a) | Expr::TupleOf(_, a) => {
+        Expr::Negate(a) | Expr::BitNot(a) | Expr::Not(a) | Expr::Member(a, _) | Expr::NewArray(_, a) | Expr::NamedArgument(_, a) | Expr::Spread(a) | Expr::TupleOf(_, a) | Expr::Throw(a) => {
             vec![a]
         }
         Expr::MethodCall(object, _, arguments) | Expr::CallValue(object, arguments) => {
@@ -19019,7 +19068,7 @@ fn expression_names(expression: &Expr, used: &mut std::collections::BTreeSet<Str
         Expr::Binary(_, a, b) | Expr::Compare(_, a, b) | Expr::Logical(_, a, b) | Expr::Coalesce(a, b) | Expr::Index(a, b) => {
             each(&[a, b], used, declared)
         }
-        Expr::Negate(a) | Expr::BitNot(a) | Expr::Not(a) | Expr::Member(a, _) | Expr::NewArray(_, a) | Expr::NamedArgument(_, a) | Expr::Spread(a) | Expr::TupleOf(_, a) => {
+        Expr::Negate(a) | Expr::BitNot(a) | Expr::Not(a) | Expr::Member(a, _) | Expr::NewArray(_, a) | Expr::NamedArgument(_, a) | Expr::Spread(a) | Expr::TupleOf(_, a) | Expr::Throw(a) => {
             each(&[a], used, declared)
         }
         Expr::MethodCall(object, _, arguments) | Expr::CallValue(object, arguments) => {
@@ -23328,6 +23377,10 @@ mod tests {
             ("class A { public U u; public function __construct(bool b) { if (b) { this->u = new U(\"x\"); } } }", "property 'u' has no value until it's set, and a U can't be null: set it in the constructor (on every way through it)"),
             ("class A { public string s; public function __construct() { if (true) { return; } this->s = \"x\"; } }", "property 's' has no value until it's set"),
             ("class Box<T> { public T value; }", "property 'value' has no value until it's set, and a T can't be null"),
+            ("?string s = null; string t = s ?? throw \"no\";", "throw requires an Exception, found string"),
+            ("?string s = null; string t = true ? \"a\" : throw new RuntimeException(\"x\");", "throw can only start a statement or follow '??'"),
+            ("string s = \"a\"; string t = s ?? throw new RuntimeException(\"x\");", "a string can't be null, so the right side of '??' is never used"),
+            ("?string s = null; ?string t = s ?? throw new RuntimeException(\"x\"); print(t != null);", "'t' is a ?string, but here it's been checked or set not to be null"),
             ("class A { public U u; public function __construct() { print(this->u->name); this->u = new U(\"x\"); } }", "property 'u' is read before it's set, and a U can't be null: set it first, or give it a default"),
             ("class A { public U u; public function __construct() { this->show(); this->u = new U(\"x\"); } public function show(): void {} }", "method 'show' is called before property 'u' is set: until a constructor has set every property that can't be null, it can only set properties and read those it has set; set property 'u' first, or give it a default"),
             ("function keep(A a): void {} class A { public U u; public function __construct() { keep(this); this->u = new U(\"x\"); } }", "this is used before property 'u' is set"),
