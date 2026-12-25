@@ -13915,14 +13915,8 @@ impl Emitter {
             return Err(format!("array_find expects an array, found {}", self.type_name(collection.value_type)));
         };
         let callback = self.emit_callback("array_find", &arguments[1], &[element_type], Some(ValueType::Bool), variables, body)?;
-        if !is_reference(element_type) {
-            let type_name = self.type_name(element_type);
-            let article = if type_name.starts_with(['a', 'e', 'i', 'o', 'u']) { "an" } else { "a" };
-            return Err(format!(
-                "array_find returns null when nothing matches, which {article} {type_name} can't be; use array_find_index, which returns the index or -1"
-            ));
-        }
-        // A ?User for User[]: null when nothing matches.
+        // A ?User for User[], or a ?int for int[] (the match boxed): null
+        // when nothing matches.
         let result_type = self.or_null(element_type);
         let start = self.emit_expecting(&Expr::Null, Some(result_type), variables, body)?;
         let result = self.bind_variable(Value { value_type: result_type, ..start }, body);
@@ -20852,7 +20846,6 @@ mod tests {
         assert!(error("print(array_filter([1, 2], fn(a, b) => true));").contains("this function has 2 parameters, but a function(int): bool is expected here"));
         assert!(error("function show(int n): void {} print(array_map([1], show));").contains("function 'array_map': the callback for 'callback' must return a value, which decides what U is"));
         assert!(error("print(array_map(5, fn(n) => n));").contains("function 'array_map' expects T[] for 'array', found int"));
-        assert!(error("print(array_find([1, 2], fn(n) => n > 1));").contains("which an int can't be; use array_find_index"));
         assert!(error("print(map_filter({\"a\" => 1}, fn(v) => true));").contains("this function has 1 parameter, but a function(string, int): bool is expected here"));
         assert!(error("function(string): bool f = fn(s) => true; print(array_filter([1], f));").contains("expects a callback of type function(int): bool for 'callback', found function(string): bool"));
         assert!(error("print(array_reduce([1], fn(a, n) => a, null));").contains("can't tell the parameter types of the anonymous function for 'callback', since U isn't known yet"));

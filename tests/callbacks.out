@@ -6,6 +6,7 @@ Tea;Cake;Jam;
 {"a" => 2, "b" => 1}
 Tea true yy
 1 -1
+-2 0 2.5 b
 true true false
 false true 42
 {"tea" => 12, "jam" => 3} {"tea" => 12}

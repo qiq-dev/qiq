@@ -28,6 +28,10 @@ println(counts);
 ?Product none = array_find(products, fn(p) => p->price > 100.0);
 println(cheap?->name, none == null, array_find(["x", "yy", "zz"], fn(s) => len(s) == 2));
 println(array_find_index(numbers, fn(n) => n < 0), array_find_index(numbers, fn(n) => n > 100));
+// For ints, doubles, and the other scalars, the match comes back as a ?int and so on.
+?int negative = array_find(numbers, fn(n) => n < 0);
+println(negative ?? 0, array_find(numbers, fn(n) => n > 100) ?? 0, array_find([1.5, 2.5], fn(d) => d > 2.0) ?? 0.0,
+    array_find(['a', 'b'], fn(c) => c == 'b') ?? 'z');
 println(array_any(numbers, fn(n) => n == 0), array_all(numbers, fn(n) => n > -10), array_all(numbers, fn(n) => n > 0));
 int[] empty = [];
 println(array_any(empty, fn(n) => true), array_all(empty, fn(n) => false), array_reduce(empty, fn(a, n) => a + n, 42));
