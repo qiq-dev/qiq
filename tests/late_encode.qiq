@@ -1,0 +1,25 @@
+// json_encode and csv_encode throw for a late property that was never set,
+// rather than writing null or an empty field; arrays still write [] when empty.
+import csv_encode from "std/csv";
+class User { public late string name; public int age; }
+class Team { public late User lead; public string title = "t"; }
+User u = new User();
+u->age = 3;
+foreach ([0, 1] as step) {
+    try {
+        println(step == 0 ? json_encode(u) : csv_encode([u]));
+    } catch (Exception e) {
+        println(e::class, e->getMessage());
+    }
+}
+try { println(json_encode(new Team())); } catch (JsonException e) { println(e->getMessage()); }
+u->name = "ada";
+println(json_encode(u));
+print(csv_encode([u]));
+Team t = new Team();
+t->lead = u;
+println(json_encode([t, t]));
+class Box { public late string label; public int[] tags; }
+Box b = new Box();
+b->label = "x";
+println(json_encode(b));

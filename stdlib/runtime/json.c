@@ -253,6 +253,7 @@ typedef struct {
     bool pretty;
     int depth;
     const char *error;
+    char detail[200];  // an error that names something, which error points to
 } QiqEncoder;
 
 static void qiq_encode_value(QiqEncoder *encoder, const char *descriptor, uint64_t payload);
@@ -463,6 +464,16 @@ typedef struct {
 static bool qiq_encode_field(void *context, const char *name, size_t name_length, int64_t slot, const char *descriptor) {
     QiqObjectEncoding *object = context;
     QiqEncoder *encoder = object->encoder;
+    // A string, char, object, or tuple that can't be null ("V") and has no
+    // value is a late property that was never set: there's nothing to write,
+    // and null would make JSON this class can't be decoded from. (Arrays and
+    // maps that can't be null have no value when they're empty.)
+    if (descriptor[0] == 'V' && (descriptor[1] == 's' || descriptor[1] == 'c' || descriptor[1] == 'o' || descriptor[1] == 't')
+        && object->slots[slot] == 0) {
+        snprintf(encoder->detail, sizeof encoder->detail, "property '%.*s' is late and was never set", (int)name_length, name);
+        encoder->error = encoder->detail;
+        return false;
+    }
     if (!object->first) qiq_buffer_add(&encoder->out, ",", 1);
     object->first = false;
     qiq_encode_newline(encoder);

@@ -1,0 +1,8 @@
+JsonException property 'name' is late and was never set
+CsvException csv_encode: element 0's property 'name' is late and was never set
+property 'lead' is late and was never set
+{"name":"ada","age":3}
+name,age
+ada,3
+[{"lead":{"name":"ada","age":3},"title":"t"},{"lead":{"name":"ada","age":3},"title":"t"}]
+{"label":"x","tags":[]}

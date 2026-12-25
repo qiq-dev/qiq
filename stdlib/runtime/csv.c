@@ -452,6 +452,7 @@ typedef struct {
     int64_t slot;
     char kind;     // i, d, b, or s
     bool nullable; // ?int, ?double, or ?bool: an empty field is null
+    bool required; // a string that can't be null: a late one may be unset
 } QiqCsvProperty;
 
 // The public properties of class `class_id`, from qiq_class_json:
@@ -470,7 +471,8 @@ static size_t qiq_csv_properties(int64_t class_id, QiqCsvProperty *properties, s
         property->slot = strtoll(colon + 1, NULL, 10);
         // "V" before a string that can't be null (see json.c): CSV
         // always has text for it.
-        if (second[1] == 'V') second++;
+        property->required = second[1] == 'V';
+        if (property->required) second++;
         // "N" before the kind: a nullable scalar ("Ni" for ?int).
         property->nullable = second[1] == 'N';
         property->kind = second[property->nullable ? 2 : 1];
@@ -671,6 +673,12 @@ QIQ_GUARDED(char *, qiq_csv_encode, NULL, (void *objects, const char *descriptor
         for (size_t index = 0; index < count; index++) {
             if (index > 0) qiq_csv_add_char(&out, separator);
             uint64_t bits = slots[properties[index].slot];
+            if (properties[index].required && bits == 0) {
+                free(out.data);
+                free(field.data);
+                qiq_throwf(QIQ_CSV_EXCEPTION, "csv_encode: element %lld's property '%s' is late and was never set", (long long)row,
+                           properties[index].name);
+            }
             field.length = 0;
             qiq_csv_add(&field, "", 0);
             // A nullable scalar: an empty field for null, else its box's value.

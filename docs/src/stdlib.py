@@ -1483,6 +1483,7 @@ JSON = {
             "return_description": "The JSON text.",
             "errors": [
                 "<code>JsonException</code> if a double is <code>INF</code> or <code>NAN</code>, which JSON can't represent, or if values are nested more than 512 levels deep, as happens when objects refer to each other in a cycle.",
+                "<code>JsonException</code> if an object has a <code>late</code> property that was never set: <code>property 'name' is late and was never set</code>.",
             ],
             "examples": [
                 {
@@ -1509,7 +1510,7 @@ JSON = {
             "description": """<p>Parses <code>text</code> and builds a value of the type the result is used as, checking that the JSON matches it:</p>
 <ul>
 <li>The type comes from where the call is used: <code>User user = json_decode(text);</code>, an assignment, a property, an argument, or a return value. Without one, such as in <code>print(json_decode(text))</code>, it's a compile error. In generic code the type can be a type parameter (<code>T</code>, <code>T[]</code>, <code>map[string, T]</code>): each copy of the code decodes into its own class (see <a href="generics.html">Generics</a>).</li>
-<li>For a class, the JSON object's keys are matched to public properties by name. Keys the class doesn't have are ignored, and properties the JSON doesn't mention keep the default their class declares, as with <code>new</code> (<code>public int port = 80;</code> stays 80). One without a default is zero, <code>false</code>, <code>null</code> (for a <code>?</code> type), or empty (for an array or map); a string, char, or object without a default, such as a <code>late</code> one, must be in the JSON, or it's an error. The constructor isn't called. The class, and every class reachable through its public properties, must be concrete, which the compiler checks.</li>
+<li>For a class, the JSON object's keys are matched to public properties by name. Keys the class doesn't have are ignored, and properties the JSON doesn't mention keep the default their class declares, as with <code>new</code> (<code>public int port = 80;</code> stays 80). One without a default is zero, <code>false</code>, <code>null</code> (for a <code>?</code> type), or empty (for an array or map); a string, char, or object without a default must be in the JSON, or it's an error. The constructor isn't called, so such classes are best written with promoted constructor parameters (see <a href="classes.html#data-classes">Classes</a>). The class, and every class reachable through its public properties, must be concrete, which the compiler checks.</li>
 <li><code>null</code> is accepted where a <code>?</code> type is expected, and is an error anywhere else. If a key appears twice, the last value wins.</li>
 </ul>""",
             "return_description": "The decoded value.",
@@ -1519,7 +1520,7 @@ JSON = {
             "examples": [
                 {
                     "title": "Into a class",
-                    "code": 'class Address {\n    public late string city;\n}\nclass User {\n    public late string name;\n    public string[] tags;\n    public late Address address;\n}\n\nUser user = json_decode("{\\"name\\": \\"Ada\\", \\"tags\\": [\\"math\\"], \\"address\\": {\\"city\\": \\"London\\"}, \\"extra\\": 1}");\nprintln(user->name, user->tags, user->address->city);',
+                    "code": 'class Address {\n    function __construct(public string city) {}\n}\nclass User {\n    function __construct(public string name, public string[] tags, public Address address) {}\n}\n\nUser user = json_decode("{\\"name\\": \\"Ada\\", \\"tags\\": [\\"math\\"], \\"address\\": {\\"city\\": \\"London\\"}, \\"extra\\": 1}");\nprintln(user->name, user->tags, user->address->city);',
                     "output": 'Ada ["math"] London',
                 },
                 {
@@ -2323,8 +2324,7 @@ HTTP = {
     ),
     "details": """<h2>Example</h2>
 <pre class="code"><span class="kw">class</span> <span class="cls">Repository</span> {
-    <span class="kw">public</span> <span class="kw">late</span> <span class="type">string</span> full_name;
-    <span class="kw">public</span> <span class="type">int</span> stargazers_count;
+    <span class="kw">function</span> <span class="fn">__construct</span>(<span class="kw">public</span> <span class="type">string</span> full_name, <span class="kw">public</span> <span class="type">int</span> stargazers_count) {}
 }
 
 <span class="cls">Response</span> r = <span class="fn">http_get</span>(<span class="lit">"https://api.github.com/repos/torvalds/linux"</span>,
@@ -2489,8 +2489,7 @@ HTTP_SERVER = {
     ),
     "details": """<h2>Example</h2>
 <pre class="code">class Item {
-    public late string name;
-    public int price;
+    function __construct(public string name, public int price) {}
 }
 
 Router router = new Router();
@@ -3637,7 +3636,7 @@ CSV = {
             "return_description": "The objects, one for each record after the header.",
             "errors": ["<code>CsvException</code> if a column a property needs is missing, a record has more or fewer fields than the header, or a field doesn't fit its property, such as <code>abc</code> for an int; the message names the line and column.",
                        "A compile error if the result isn't used as an array of objects, or the class has a public property that isn't an int, double, bool (or their ? forms), or string."],
-            "examples": [{"title": "Typed rows", "code": 'class Product {\n    public late string name;\n    public double price;\n    public int stock;\n}\n\nstring text = "name,stock,price\\nTea,12,3.50\\n\\"Cake, large\\",0,12\\n";\nProduct[] products = csv_decode(text);\nforeach (products as product) {\n    println(product->name, product->price * 2.0, product->stock + 1);\n}',
+            "examples": [{"title": "Typed rows", "code": 'class Product {\n    function __construct(public string name, public double price, public int stock) {}\n}\n\nstring text = "name,stock,price\\nTea,12,3.50\\n\\"Cake, large\\",0,12\\n";\nProduct[] products = csv_decode(text);\nforeach (products as product) {\n    println(product->name, product->price * 2.0, product->stock + 1);\n}',
                           "output": "Tea 7 13\nCake, large 24 1"}],
             "see_also": ["csv_encode", "json_decode"],
         },
@@ -3647,7 +3646,8 @@ CSV = {
             "returns": "string",
             "description": "Writes a header of the class's public property names, then a row for each object, with each property as <code>print</code> would write it (bools as <code>true</code> and <code>false</code>, and a null string as an empty field). What it writes, <a href=\"function.csv-decode.html\">csv_decode</a> reads back.",
             "return_description": "The CSV text.",
-            "errors": ["A compile error if the class has a public property that isn't an int, double, bool, or string."],
+            "errors": ["<code>CsvException</code> if an object has a <code>late</code> property that was never set: <code>csv_encode: element 0's property 'name' is late and was never set</code>.",
+                       "A compile error if the class has a public property that isn't an int, double, bool, or string."],
             "examples": [{"title": "A report", "code": 'class Line {\n    function __construct(public string item, public int quantity, public bool paid) {}\n}\n\nLine[] lines = [new Line("Tea", 2, true), new Line("Cake, large", 1, false)];\nprintln(csv_encode(lines));',
                           "output": 'item,quantity,paid\nTea,2,true\n"Cake, large",1,false\n'}],
             "see_also": ["csv_decode", "csv_format"],

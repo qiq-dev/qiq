@@ -140,7 +140,28 @@ property 'host' is late and was read before it was set
 example.com 80
 ```
 
-<p>A <code>late</code> property can't be <code>readonly</code>. A class that <code>json_decode</code> or <code>csv_decode</code> fills in, which has no constructor to set its properties, usually declares them <code>late</code>, or gives them defaults; a value that the text doesn't give, for a property that can't be null, is an error then.</p>
+<p>A <code>late</code> property can't be <code>readonly</code>. Writing a <code>late</code> property that was never set with <code>json_encode</code> or <code>csv_encode</code> throws, as reading it does.</p>
+
+<p id="data-classes">A class whose objects come from <code>json_decode</code>, <code>csv_decode</code>, or a database's <code>queryAs</code> is best written with <a href="#promotion">promoted constructor parameters</a>. The decoders set the properties from the data, and code that makes one with <code>new</code> has to give every value:</p>
+
+```qiq
+class User {
+    function __construct(public string name, public int age, public ?string email = null) {}
+}
+
+User ada = json_decode("{\"name\": \"Ada\", \"age\": 36}");
+User grace = new User("Grace", 85, "grace@example.com");
+println(ada->name, ada->age, ada->email ?? "-", grace->email ?? "-");
+```
+```output
+Ada 36 - grace@example.com
+```
+
+<ul>
+<li>The decoders set the properties without calling the constructor, as Go's and Rust's do: a constructor's body doesn't run for a decoded object.</li>
+<li>A property that can't be null and has no default must be in the data, or decoding throws, naming it. A <code>?</code> property the data doesn't give is <code>null</code>, and one with a default keeps it.</li>
+<li><code>late</code> properties, or defaults, work too, but a <code>late</code> one leaves <code>new User()</code> making an object whose properties throw when read.</li>
+</ul>
 
 <h2>Visibility</h2>
 <p>Each property and method is <code>public</code>, <code>protected</code>, or <code>private</code>:</p>
@@ -218,7 +239,7 @@ It says ...
 
 <p>Calls to methods that no subclass overrides are compiled as direct calls; the others look up the object's class in a table, so overriding costs one extra load per call.</p>
 
-<h3>Constructor promotion</h3>
+<h3 id="promotion">Constructor promotion</h3>
 <p>A constructor parameter written with a visibility (<code>public</code>, <code>protected</code>, or <code>private</code>), or with <code>readonly</code>, is also a property of that name and type, set from the argument before the constructor's body runs. It saves declaring each property and assigning it:</p>
 
 ```qiq
