@@ -3534,7 +3534,8 @@ impl Parser {
             if let Expr::InstanceOf(_, class_id, Some(name)) = part {
                 self.next_hidden += 1;
                 let saved = format!("#{}", self.next_hidden);
-                before.push(StatementKind::Declare(ValueType::Class(*class_id), saved.clone(), Expr::Null));
+                let saved_type = or_null_type_of(&mut self.array_types, ValueType::Class(*class_id));
+                before.push(StatementKind::Declare(saved_type, saved.clone(), Expr::Null));
                 bindings.push((name.clone(), *class_id, saved));
             }
         }
@@ -3573,7 +3574,10 @@ impl Parser {
         // The branches, with the names bound from the saved objects.
         let mut then_with_bindings: Vec<Statement> = bindings
             .into_iter()
-            .map(|(name, class_id, saved)| statement(StatementKind::Declare(ValueType::Class(class_id), name, Expr::Variable(saved))))
+            .map(|(name, class_id, saved)| {
+                // Set when the flag is, so not null here.
+                statement(StatementKind::Declare(ValueType::Class(class_id), name, Expr::Downcast(Box::new(Expr::Variable(saved)), class_id)))
+            })
             .collect();
         then_with_bindings.extend(then_body);
         Ok(StatementKind::If { condition: Expr::Variable(flag), then_body: then_with_bindings, else_body })
@@ -5631,6 +5635,7 @@ impl Emitter {
 
     fn emit_program(mut self, program: &Program) -> Result<String, String> {
         self.validate_class_contracts()?;
+        self.initialize_fields()?;
         self.validate_constants_and_defaults()?;
         for scalar in Scalar::ALL {
             let value_type = scalar.value_type();
@@ -6232,12 +6237,18 @@ impl Emitter {
                     }
                     // Assigning to an undeclared name declares it, inferring the
                     // variable's type from the value (`num = 123;` declares an int).
-                    let Some(target) = variables.get(name).cloned() else {
+                    let Some(mut target) = variables.get(name).cloned() else {
                         let value = self.emit_expression(value_expression, &variables, &mut body)?;
                         let bound = self.bind_name(name, value, &mut body);
                         variables.insert(name.clone(), bound);
                         continue;
                     };
+                    // A `?User` local narrowed to a User takes what a ?User
+                    // does; after this, it's a User only if given one.
+                    let declared = variables.get(&declared_as(name)).map(|declared| declared.value_type);
+                    if let Some(declared) = declared {
+                        target.value_type = declared;
+                    }
                     if let Some((cell, read_only)) = target.slot.as_deref().and_then(|slot| self.cell_of(slot, &mut body)) {
                         if read_only {
                             return Err(format!("foreach and catch variable '{name}' cannot be reassigned"));
@@ -6271,6 +6282,12 @@ impl Emitter {
                             self.type_name(target.value_type),
                             self.null_hint(value.value_type)
                         ));
+                    }
+                    if declared.is_some() {
+                        let inner = self.without_null(target.value_type);
+                        let narrowed = value.value_type != ValueType::Null && self.is_assignable(inner, value.value_type);
+                        let value_type = if narrowed { inner } else { target.value_type };
+                        variables.insert(name.clone(), Value { value_type, slot: Some(slot.clone()), operand: target.operand.clone() });
                     }
                     if is_reference(target.value_type) {
                         let operand = self.take(&value, &mut body);
@@ -6916,7 +6933,7 @@ impl Emitter {
 
                     // In each branch, the nullable variables its condition
                     // proves set are their scalars (see narrow).
-                    let then_variables = self.narrow(condition_expression, true, &variables, &[then_body], &mut body)?;
+                    let then_variables = self.narrow_flowing(condition_expression, true, &variables, &[then_body], true, &mut body)?;
                     let (mut then_ir, then_terminated) =
                         self.emit_block(then_body, &then_variables, return_type, is_main)?;
                     if !then_terminated {
@@ -6925,7 +6942,7 @@ impl Emitter {
                     body.push_str(&then_ir);
                     body.push_str(&format!("{else_label}:\n"));
 
-                    let else_variables = self.narrow(condition_expression, false, &variables, &[else_body], &mut body)?;
+                    let else_variables = self.narrow_flowing(condition_expression, false, &variables, &[else_body], true, &mut body)?;
                     let (mut else_ir, else_terminated) =
                         self.emit_block(else_body, &else_variables, return_type, is_main)?;
                     if !else_terminated {
@@ -6942,9 +6959,9 @@ impl Emitter {
                         // did, so what that branch's condition proves holds.
                         let rest = &statements[statement_index + 1..];
                         if then_terminated {
-                            variables = self.narrow(condition_expression, false, &variables, &[else_body, rest], &mut body)?;
+                            variables = self.narrow_flowing(condition_expression, false, &variables, &[else_body, rest], true, &mut body)?;
                         } else if else_terminated {
-                            variables = self.narrow(condition_expression, true, &variables, &[then_body, rest], &mut body)?;
+                            variables = self.narrow_flowing(condition_expression, true, &variables, &[then_body, rest], true, &mut body)?;
                         }
                     }
                 }
@@ -7148,8 +7165,11 @@ impl Emitter {
                         continue_label: Some(test_label.clone()),
                         break_label: end_label.clone(),
                     });
+                    // `while (node != null)`: a Node in the body, which the
+                    // condition is checked again before.
+                    let body_variables = self.narrow_flowing(condition, true, &variables, &[loop_body], true, &mut body)?;
                     let (loop_ir, body_terminated) =
-                        self.emit_block(loop_body, &variables, return_type, is_main)?;
+                        self.emit_block(loop_body, &body_variables, return_type, is_main)?;
                     self.loop_targets.pop();
                     body.push_str(&loop_ir);
                     if !body_terminated {
@@ -9573,6 +9593,22 @@ impl Emitter {
         regions: &[&[Statement]],
         body: &mut String,
     ) -> Result<HashMap<String, Value>, String> {
+        self.narrow_flowing(condition, when, variables, regions, false, body)
+    }
+
+    /// narrow, where `flows` says the last of `regions` is the list of
+    /// statements the narrowed variables are used in: a `?User` local is
+    /// narrowed even if that list assigns to it (not inside its blocks),
+    /// up to the assignment (see the Assign statement).
+    fn narrow_flowing(
+        &mut self,
+        condition: &Expr,
+        when: bool,
+        variables: &HashMap<String, Value>,
+        regions: &[&[Statement]],
+        flows: bool,
+        body: &mut String,
+    ) -> Result<HashMap<String, Value>, String> {
         let mut names = Vec::new();
         proven_set(condition, when, &mut names);
         let mut narrowed = variables.clone();
@@ -9585,9 +9621,9 @@ impl Emitter {
                 if self.boxed.contains(owner) || (owner != "this" && regions.iter().any(|statements| assigns(statements, owner))) {
                     continue;
                 }
-                let ValueType::Class(class_id) = variable.value_type else { continue };
+                let ValueType::Class(class_id) = self.without_null(variable.value_type) else { continue };
                 let Ok((_, property_type, ..)) = self.find_property(class_id, property) else { continue };
-                if property_type.non_null().is_some() {
+                if property_type.non_null().is_some() || matches!(property_type, ValueType::OrNull(_)) {
                     narrowed.insert(narrowed_property(owner, property), Value { value_type: ValueType::Null, operand: "null".to_string(), slot: None });
                 }
                 continue;
@@ -9595,8 +9631,12 @@ impl Emitter {
             let Some(variable) = variables.get(&name) else { continue };
             // A `?User` local or parameter: a User there, the same pointer.
             if matches!(variable.value_type, ValueType::OrNull(_)) {
-                if !self.boxed.contains(&name) && !regions.iter().any(|statements| assigns(statements, &name)) {
+                let assigned = regions.iter().enumerate().any(|(index, statements)| {
+                    if flows && index + 1 == regions.len() { assigns_within(statements, &name) } else { assigns(statements, &name) }
+                });
+                if !self.boxed.contains(&name) && !assigned {
                     let value_type = self.without_null(variable.value_type);
+                    narrowed.insert(declared_as(&name), Value { value_type: variable.value_type, operand: "null".to_string(), slot: None });
                     narrowed.insert(name, Value { value_type, ..variable.clone() });
                 }
                 continue;
@@ -10283,6 +10323,102 @@ impl Emitter {
                 "{at}the default for '{name}' must be a constant: a literal, a class constant, or an array, map, or tuple of those (set other values in the constructor)"
             )),
         }
+    }
+
+    /// Under the non-null rules, what a property without a default holds
+    /// before the constructor sets it: an array or map property starts
+    /// empty; a string, char, object, tuple, or function property, which
+    /// has no value it could start as, must be set by the constructor (on
+    /// every way through it that doesn't throw), or else have a default or
+    /// a ? type. Static properties, with no constructor, need a default.
+    fn initialize_fields(&mut self) -> Result<(), String> {
+        for class_id in 0..self.classes.len() {
+            let module = self.classes[class_id].module as usize;
+            if !self.non_null || self.module_is_stdlib.get(module).copied().unwrap_or(true) {
+                continue;
+            }
+            let class = &mut self.classes[class_id];
+            if class.is_interface || class.enumeration.is_some() || class.name.starts_with('{') {
+                continue;
+            }
+            let empty = |value_type: ValueType| match value_type {
+                ValueType::Array(_) => Some(Expr::ArrayLiteral(Vec::new())),
+                ValueType::Map(_) => Some(Expr::MapLiteral(Vec::new())),
+                _ => None,
+            };
+            for property in &mut class.properties {
+                if property.default.is_none() {
+                    property.default = empty(property.value_type);
+                }
+            }
+            for property in &mut class.static_properties {
+                if property.default.is_none() {
+                    property.default = empty(property.value_type);
+                }
+            }
+        }
+        // Each class, and each generic class as written (a class made from
+        // one is checked as the generic one).
+        let mut templates: Vec<(u32, ClassDef)> = self.generics.class_templates.iter().map(|(id, class)| (*id, class.clone())).collect();
+        templates.sort_by_key(|(id, _)| *id);
+        let classes: Vec<ClassDef> = self
+            .classes
+            .iter()
+            .filter(|class| class.instance_of.is_none() && class.type_params.is_empty())
+            .cloned()
+            .chain(templates.into_iter().map(|(_, class)| class))
+            .collect();
+        for class in &classes {
+            if !self.non_null || self.module_is_stdlib.get(class.module as usize).copied().unwrap_or(true) {
+                continue;
+            }
+            if class.is_interface || class.enumeration.is_some() || class.name.starts_with('{') {
+                continue;
+            }
+            self.check_fields_set(class)?;
+        }
+        Ok(())
+    }
+
+    /// See initialize_fields: whether `class`'s properties that need a value
+    /// get one.
+    fn check_fields_set(&self, class: &ClassDef) -> Result<(), String> {
+        let needs_value = |value_type: ValueType| {
+            matches!(
+                value_type,
+                ValueType::String | ValueType::Char | ValueType::Class(_) | ValueType::Function(_) | ValueType::TypeParam(_) | ValueType::Applied(_)
+            )
+        };
+        let constructor = class.methods.iter().find(|method| method.name == "__construct");
+        for property in &class.properties {
+            if property.default.is_some() || !needs_value(property.value_type) {
+                continue;
+            }
+            if constructor.is_some_and(|constructor| sets_property(&constructor.body, &property.name)) {
+                continue;
+            }
+            let name = self.type_name(property.value_type);
+            let article = if name.starts_with(['a', 'e', 'i', 'o', 'u', 'A', 'E', 'I', 'O']) { "an" } else { "a" };
+            let (line, column) = property.default_at;
+            let place = if constructor.is_some() { "set it in the constructor (on every way through it)" } else { "add a constructor that sets it" };
+            let message = format!(
+                "{line}:{column}: property '{}' has no value until it's set, and {article} {name} can't be null: {place}, give it a default, or declare it ?{name}",
+                property.name
+            );
+            return Err(self.in_module(class.module, message));
+        }
+        for property in &class.static_properties {
+            if property.default.is_none() && needs_value(property.value_type) {
+                let name = self.type_name(property.value_type);
+                let article = if name.starts_with(['a', 'e', 'i', 'o', 'u', 'A', 'E', 'I', 'O']) { "an" } else { "a" };
+                let message = format!(
+                    "{}:{}: static property '{}' needs a default, since {article} {name} can't be null; or declare it ?{name}",
+                    class.line, class.column, property.name
+                );
+                return Err(self.in_module(class.module, message));
+            }
+        }
+        Ok(())
     }
 
     /// Checks every class's constants and property defaults, so mistakes are
@@ -15730,6 +15866,8 @@ impl Emitter {
                 let value = self.emit_borrowed(operand, None, variables, body)?;
                 let target = *target;
                 let target_name = self.classes[target as usize].name.clone();
+                // A null `?User` isn't an instance of anything.
+                let value = Value { value_type: self.without_null(value.value_type), ..value };
                 let ValueType::Class(static_class) = value.value_type else {
                     return Err(format!("instanceof needs an object, found {}", self.type_name(value.value_type)));
                 };
@@ -15905,6 +16043,13 @@ impl Emitter {
                 let value = self.decode_payload(property_type, &encoded, body)?;
                 // Checked not to be null (see narrow): its scalar, read now.
                 if let Expr::Variable(owner) = &**object_expression {
+                    // A `?User` property: a User, checked again as it's read.
+                    if matches!(property_type, ValueType::OrNull(_)) && variables.contains_key(&narrowed_property(owner, property_name)) {
+                        let message = format!("property '{property_name}' is null here, though a check said it wasn't: something set it to null since");
+                        self.emit_null_check(&value, &Expr::Null, &message, body);
+                        let value = Value { value_type: self.without_null(property_type), ..value };
+                        return Ok(if borrow { value } else { self.retained(value, body) });
+                    }
                     if property_type.non_null().is_some() && variables.contains_key(&narrowed_property(owner, property_name)) {
                         let message = format!("property '{property_name}' is null here, though a check said it wasn't: something set it to null since");
                         self.emit_null_check(&value, &Expr::Null, &message, body);
@@ -18646,6 +18791,38 @@ fn narrowed_property(owner: &str, property: &str) -> String {
     format!("\u{1}narrowed {owner}->{property}")
 }
 
+/// Whether `statements` (a constructor's) set `this->name` on every way
+/// through them that doesn't throw: before any return, in a statement of
+/// their own or in both branches of an if.
+fn sets_property(statements: &[Statement], name: &str) -> bool {
+    for statement in statements {
+        match &statement.kind {
+            StatementKind::AssignMember(Expr::Variable(this), property, _) if this == "this" && property == name => return true,
+            StatementKind::If { then_body, else_body, .. } if sets_property(then_body, name) && sets_property(else_body, name) => return true,
+            StatementKind::Throw(_) => return true,
+            StatementKind::Return(_) => return false,
+            // A return inside it could leave before the property is set.
+            _ if may_return(std::slice::from_ref(statement)) => return false,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// The key, among a scope's variables, of the type a `?User` local was
+/// declared with, while a check has narrowed it to a User (see narrow).
+fn declared_as(name: &str) -> String {
+    format!("\u{1}declared {name}")
+}
+
+/// Whether a statement of `statements` assigns to `name` other than with
+/// `name = ...` of its own (in a block, loop, or the like inside them).
+fn assigns_within(statements: &[Statement], name: &str) -> bool {
+    statements.iter().any(|statement| {
+        !matches!(&statement.kind, StatementKind::Assign(target, _) if target == name) && assigns(std::slice::from_ref(statement), name)
+    })
+}
+
 /// Whether any statement assigns to the variable `name` with `name = ...`.
 fn assigns(statements: &[Statement], name: &str) -> bool {
     statements.iter().any(|statement| match &statement.kind {
@@ -18660,6 +18837,23 @@ fn assigns(statements: &[Statement], name: &str) -> bool {
             assigns(body, name)
                 || catches.iter().any(|clause| assigns(&clause.body, name))
                 || finally.as_deref().is_some_and(|body| assigns(body, name))
+        }
+        _ => false,
+    })
+}
+
+/// Whether `statements` may return, in a statement of their own or one in
+/// their blocks.
+fn may_return(statements: &[Statement]) -> bool {
+    statements.iter().any(|statement| match &statement.kind {
+        StatementKind::Return(_) => true,
+        StatementKind::If { then_body, else_body, .. } => may_return(then_body) || may_return(else_body),
+        StatementKind::While { body, .. } | StatementKind::DoWhile { body, .. } | StatementKind::Foreach { body, .. } => may_return(body),
+        StatementKind::Switch { cases, default, .. } => {
+            cases.iter().any(|case| may_return(&case.body)) || default.as_deref().is_some_and(may_return)
+        }
+        StatementKind::Try { body, catches, finally } => {
+            may_return(body) || catches.iter().any(|clause| may_return(&clause.body)) || finally.as_deref().is_some_and(may_return)
         }
         _ => false,
     })
@@ -22527,6 +22721,16 @@ mod tests {
             "function show(?U u): bool { return u != null && len(u->name) > 0; } print(show(null));",
             "?(int[]) a = null; print(a[0] ?? 7); ?string s = \"ab\"; if (s != null) { print(len(s), s + \"!\"); }",
             "function g(?string x = null): void {} g();",
+            // Narrowing up to an assignment, in loops, for properties, and with instanceof.
+            "class N { public ?N next = null; public int value = 0; } function total(?N head): int { int sum = 0; ?N node = head; while (node != null) { sum += node->value; node = node->next; } return sum; } print(total(null));",
+            "class N { public ?N next = null; public int value = 0; } function second(N n): int { if (n->next != null) { return n->next->value; } return -1; } print(second(new N()));",
+            "class N { public ?N next = null; } function f(?N n): int { if (n != null) { n = new N(); return n->next == null ? 1 : 0; } return 0; } print(f(null));",
+            "class A {} class B extends A { public int b = 1; } function f(?A a): int { if (a instanceof B x && x->b > 0) { return 1; } return a instanceof B ? 2 : 0; } print(f(null));",
+            // Fields: arrays and maps start empty; others are set by the constructor.
+            "class A { public int[] xs; public map[string, int] m; public ?A next; public static int[] all; } A a = new A(); a->xs[] = 1; print(len(a->xs), len(a->m));",
+            "class A { public string name; public function __construct(bool b) { if (b) { this->name = \"x\"; } else { throw new RuntimeException(\"no\"); } } }",
+            "class A { public function __construct(public string name) {} }",
+            "class Box<T> { public T value; public function __construct(T value) { this->value = value; } } print((new Box<string>(\"s\"))->value);",
             // The standard library keeps its own rules until it uses ? types.
             "print(array_map([1, 2], fn(int x) => x + 1));",
         ] {
@@ -22555,6 +22759,13 @@ mod tests {
             ("string s = \"a\"; print(s ?? \"b\");", "a string can't be null, so the right side of '??' is never used"),
             ("U u = new U(\"a\"); print(u?->name);", "a U can't be null, so use -> rather than ?->"),
             ("?U u = null; if (u != null) { u = null; print(u->name); }", "this ?U may be null, so it can't be read with ->"),
+            ("?U u = null; if (u != null) { if (true) { u = null; } print(u->name); }", "this ?U may be null, so it can't be read with ->"),
+            ("function f(?U n): void { while (n != null) { n = null; print(n->name); } }", "this ?U may be null, so it can't be read with ->"),
+            ("class A { public string name; }", "property 'name' has no value until it's set, and a string can't be null: add a constructor that sets it, give it a default, or declare it ?string"),
+            ("class A { public U u; public function __construct(bool b) { if (b) { this->u = new U(\"x\"); } } }", "property 'u' has no value until it's set, and a U can't be null: set it in the constructor (on every way through it)"),
+            ("class A { public string s; public function __construct() { if (true) { return; } this->s = \"x\"; } }", "property 's' has no value until it's set"),
+            ("class Box<T> { public T value; }", "property 'value' has no value until it's set, and a T can't be null"),
+            ("class A { public static string s; }", "static property 's' needs a default, since a string can't be null; or declare it ?string"),
         ] {
             let source = format!("{class}{source}");
             let error = compile_non_null(&source).unwrap_err();
