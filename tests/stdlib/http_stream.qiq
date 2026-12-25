@@ -12,7 +12,7 @@ string[] log = [];
 Router router = new Router();
 // Three pieces, 300 ms apart.
 router->handle("GET /ticks", function(Request r, ResponseWriter w): void {
-    w->header("Content-Type", "text/plain");
+    w->setHeader("Content-Type", "text/plain");
     foreach (range(1, 3) as n) {
         w->write("tick " + to_string(n) + "\n");
         w->flush();
@@ -22,8 +22,8 @@ router->handle("GET /ticks", function(Request r, ResponseWriter w): void {
 });
 // Server-Sent Events until the client goes or the server stops.
 router->handle("GET /events", function(Request r, ResponseWriter w): void {
-    w->header("Content-Type", "text/event-stream");
-    w->header("Cache-Control", "no-cache");
+    w->setHeader("Content-Type", "text/event-stream");
+    w->setHeader("Cache-Control", "no-cache");
     int n = 0;
     try {
         while (!http_stopping()) {
@@ -42,13 +42,13 @@ router->handle("GET /late-header", function(Request r, ResponseWriter w): void {
     w->write("first");
     w->flush();
     try {
-        w->header("X-Late", "1");
+        w->setHeader("X-Late", "1");
     } catch (LogicException e) {
         w->write(" | " + e->getMessage());
     }
 });
 router->handle("GET /big", function(Request r, ResponseWriter w): void {
-    w->header("Content-Type", "text/plain");
+    w->setHeader("Content-Type", "text/plain");
     foreach (range(100) as i) {
         w->write(str_repeat("line of a big streamed response\n", 300));
         w->flush();

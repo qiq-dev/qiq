@@ -176,21 +176,22 @@ final class ResponseWriter {
     }
 
     // Sets the status code (200 by default).
-    function status(int code): void {
-        this->__notStreamed("status");
+    function setStatus(int code): void {
+        this->__notStreamed("setStatus");
         if (code < 100 || code > 999) {
             throw new InvalidArgumentException("invalid HTTP status code " + to_string(code));
         }
         this->code = code;
     }
 
-    function statusCode(): int {
+    // The status code set so far (200 by default).
+    function status(): int {
         return this->code;
     }
 
     // Sets a header, replacing any with the same name in any case.
-    function header(string name, string value): void {
-        this->__notStreamed("header");
+    function setHeader(string name, string value): void {
+        this->__notStreamed("setHeader");
         foreach (map_keys(this->fields) as existing) {
             if (strtolower(existing) == strtolower(name)) {
                 unset(this->fields[existing]);
@@ -200,7 +201,7 @@ final class ResponseWriter {
     }
 
     // A header set so far (the name in any case), or null.
-    function getHeader(string name): ?string {
+    function header(string name): ?string {
         foreach (this->fields as existing => value) {
             if (strtolower(existing) == strtolower(name)) {
                 return value;
@@ -222,20 +223,20 @@ final class ResponseWriter {
 
     // Replies with a redirect to `url` (302 Found unless `code` says otherwise).
     function redirect(string url, int code = 302): void {
-        this->status(code);
-        this->header("Location", url);
+        this->setStatus(code);
+        this->setHeader("Location", url);
         this->file = null;
         this->body = string_to_bytes("<a href=\"" + htmlspecialchars(url) + "\">" + __server_reason(code) + "</a>.\n");
-        this->header("Content-Type", "text/html; charset=utf-8");
+        this->setHeader("Content-Type", "text/html; charset=utf-8");
     }
 
     // Replies with `code` and its reason as plain text, like Go's http.Error:
     // w->error(404) sends "404 Not Found".
     function error(int code, ?string message = null): void {
-        this->status(code);
+        this->setStatus(code);
         this->file = null;
         this->body = string_to_bytes((message ?? to_string(code) + " " + __server_reason(code)) + "\n");
-        this->header("Content-Type", "text/plain; charset=utf-8");
+        this->setHeader("Content-Type", "text/plain; charset=utf-8");
     }
 
     // Sends the response so far: the status and headers the first time, then
@@ -524,7 +525,7 @@ final class Router {
             return;
         }
         if (len(allowed) > 0) {
-            w->header("Allow", implode(", ", allowed));
+            w->setHeader("Allow", implode(", ", allowed));
             w->error(405);
             return;
         }
@@ -688,7 +689,7 @@ function http_file_server(string directory): function(Request, ResponseWriter): 
     }
     return function(Request r, ResponseWriter w): void {
         if (r->method != "GET" && r->method != "HEAD") {
-            w->header("Allow", "GET, HEAD");
+            w->setHeader("Allow", "GET, HEAD");
             w->error(405);
             return;
         }
@@ -741,7 +742,7 @@ function __server_send_file(ResponseWriter w, string file, int length): void {
         w->error(403);
         return;
     }
-    w->header("Content-Type", http_content_type(file));
+    w->setHeader("Content-Type", http_content_type(file));
     w->__sendFile(file, length);
 }
 
@@ -754,7 +755,7 @@ function __server_send_listing(ResponseWriter w, string directory, string path):
         return;
     }
     string title = htmlspecialchars(path);
-    w->header("Content-Type", "text/html; charset=utf-8");
+    w->setHeader("Content-Type", "text/html; charset=utf-8");
     w->write("<!doctype html>\n<meta charset=\"utf-8\">\n<title>Index of " + title + "</title>\n<h1>Index of " + title
         + "</h1>\n<ul>\n");
     if (path != "/") {
@@ -862,7 +863,7 @@ function http_log(function(Request, ResponseWriter): void handler): function(Req
             __server_log(r, 500, started);
             throw e;
         }
-        __server_log(r, w->statusCode(), started);
+        __server_log(r, w->status(), started);
     };
 }
 
@@ -897,16 +898,16 @@ function http_gzip(function(Request, ResponseWriter): void handler, int minLengt
             // Sent already (a WebSocket, or a response streamed with flush).
             return;
         }
-        ?string vary = w->getHeader("Vary");
+        ?string vary = w->header("Vary");
         if (vary == null) {
-            w->header("Vary", "Accept-Encoding");
+            w->setHeader("Vary", "Accept-Encoding");
         } else if (!str_contains(strtolower(vary), "accept-encoding")) {
-            w->header("Vary", vary + ", Accept-Encoding");
+            w->setHeader("Vary", vary + ", Accept-Encoding");
         }
-        int code = w->statusCode();
+        int code = w->status();
         if (r->method == "HEAD" || code < 200 || code == 204 || code == 206 || code == 304
-            || w->getHeader("Content-Encoding") != null || !__server_accepts_gzip(r->header("Accept-Encoding") ?? "")
-            || !__server_compressible(w->getHeader("Content-Type") ?? "text/plain")) {
+            || w->header("Content-Encoding") != null || !__server_accepts_gzip(r->header("Accept-Encoding") ?? "")
+            || !__server_compressible(w->header("Content-Type") ?? "text/plain")) {
             return;
         }
         if (w->__file() != null && w->__fileLength() > 16777216) {
@@ -921,7 +922,7 @@ function http_gzip(function(Request, ResponseWriter): void handler, int minLengt
             return;
         }
         w->__replaceBody(compressed);
-        w->header("Content-Encoding", "gzip");
+        w->setHeader("Content-Encoding", "gzip");
     };
 }
 
@@ -1444,13 +1445,13 @@ function __server_bodyless(int code): bool {
 // Content-Length of `length`, or for -1 (a streamed body) chunked on
 // HTTP/1.1 and nothing on HTTP/1.0, which reads to the connection's end.
 function __server_head(string protocol, ResponseWriter writer, bool keepAlive, int length): string {
-    int code = writer->statusCode();
+    int code = writer->status();
     string head = protocol + " " + to_string(code) + " " + __server_reason(code) + "\r\n";
-    if (writer->getHeader("Date") == null) {
+    if (writer->header("Date") == null) {
         head = head + "Date: " + gmdate("D, d M Y H:i:s") + " GMT\r\n";
     }
     bool bodyless = __server_bodyless(code);
-    if (writer->getHeader("Content-Type") == null && !bodyless) {
+    if (writer->header("Content-Type") == null && !bodyless) {
         head = head + "Content-Type: text/plain; charset=utf-8\r\n";
     }
     foreach (writer->__fields() as name => value) {
@@ -1484,7 +1485,7 @@ function __server_send(int connection, string protocol, string method, ResponseW
         length = len(body);
     }
     string head = __server_head(protocol, writer, keepAlive, length);
-    bool sendBody = method != "HEAD" && !__server_bodyless(writer->statusCode()) && length > 0;
+    bool sendBody = method != "HEAD" && !__server_bodyless(writer->status()) && length > 0;
     if (!sendBody) {
         __socket_write(connection, head + "\r\n");
         return;

@@ -35,5 +35,5 @@ a/b
 ../..
 x/y
 ../b
-path_rel: can't make b relative to /a: one is absolute and the other isn't
-path_rel: can't make a relative to .., which is above where it starts
+path_relative: can't make b relative to /a: one is absolute and the other isn't
+path_relative: can't make a relative to .., which is above where it starts

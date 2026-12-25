@@ -6,7 +6,7 @@ chunk 5 = done | on time: true
 last chunk: 0 | end: true
 again on the same connection: HTTP/1.1 200 OK
 first
- | ResponseWriter::header: the status and headers were sent by flush()
+ | ResponseWriter::setHeader: the status and headers were sent by flush()
 http_get /big: 960000
 http_get /ticks: tick 1
 tick 2

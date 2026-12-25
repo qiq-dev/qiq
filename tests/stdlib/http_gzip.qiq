@@ -11,16 +11,16 @@ import usleep from "std/time";
 
 Router router = new Router();
 router->handle("GET /json", function(Request r, ResponseWriter w): void {
-    w->header("Content-Type", "application/json");
+    w->setHeader("Content-Type", "application/json");
     w->write(json_encode(range(1, 2000)));
 });
 router->handle("GET /small", fn(Request r, ResponseWriter w) => w->write("tiny"));
 router->handle("GET /image", function(Request r, ResponseWriter w): void {
-    w->header("Content-Type", "image/png");
+    w->setHeader("Content-Type", "image/png");
     w->writeBytes(new byte[5000]);
 });
 router->handle("GET /encoded", function(Request r, ResponseWriter w): void {
-    w->header("Content-Encoding", "br");
+    w->setHeader("Content-Encoding", "br");
     w->writeBytes(new byte[5000]);
 });
 router->handle("POST /echo", function(Request r, ResponseWriter w): void {

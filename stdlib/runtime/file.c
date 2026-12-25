@@ -621,7 +621,7 @@ QIQ_GUARDED(char *, qiq_stdlib_dirname, NULL, (const char *path), (path)) {
 
 // The last part's extension, from its last ".": ".gz" for "a.tar.gz", and
 // "" for "README", ".bashrc", or "..".
-QIQ_GUARDED(char *, qiq_stdlib_path_ext, NULL, (const char *path), (path)) {
+QIQ_GUARDED(char *, qiq_stdlib_path_extension, NULL, (const char *path), (path)) {
     qiq_require_path(path);
     size_t length = qiq_trimmed_length(path);
     size_t start = length;
@@ -680,7 +680,7 @@ QIQ_GUARDED(bool, qiq_stdlib_path_is_absolute, false, (const char *path), (path)
 // The path that leads from `base` to `target`, as Go's filepath.Rel: "../c"
 // from "a/b" to "a/c". Only the text is compared, so both must be absolute
 // or both relative, and `base` can't climb above where it starts ("..").
-QIQ_GUARDED(char *, qiq_stdlib_path_rel, NULL, (const char *base_path, const char *target_path), (base_path, target_path)) {
+QIQ_GUARDED(char *, qiq_stdlib_path_relative, NULL, (const char *base_path, const char *target_path), (base_path, target_path)) {
     qiq_require_path(base_path);
     qiq_require_path(target_path);
     char *base = qiq_clean(base_path, strlen(base_path));
@@ -695,7 +695,7 @@ QIQ_GUARDED(char *, qiq_stdlib_path_rel, NULL, (const char *base_path, const cha
     if ((b[0] == '/') != (t[0] == '/')) {
         free(base);
         free(target);
-        qiq_throwf(QIQ_INVALID_ARGUMENT_EXCEPTION, "path_rel: can't make %s relative to %s: one is absolute and the other isn't", target_path, base_path);
+        qiq_throwf(QIQ_INVALID_ARGUMENT_EXCEPTION, "path_relative: can't make %s relative to %s: one is absolute and the other isn't", target_path, base_path);
     }
     // Skip the parts they share.
     size_t base_length = strlen(b), target_length = strlen(t);
@@ -712,7 +712,7 @@ QIQ_GUARDED(char *, qiq_stdlib_path_rel, NULL, (const char *base_path, const cha
     if (bi - b0 == 2 && b[b0] == '.' && b[b0 + 1] == '.') {
         free(base);
         free(target);
-        qiq_throwf(QIQ_INVALID_ARGUMENT_EXCEPTION, "path_rel: can't make %s relative to %s, which is above where it starts", target_path, base_path);
+        qiq_throwf(QIQ_INVALID_ARGUMENT_EXCEPTION, "path_relative: can't make %s relative to %s, which is above where it starts", target_path, base_path);
     }
     // Up one ".." for each of base's other parts, then down target's.
     size_t ups = 0;

@@ -29,7 +29,7 @@ Job server = launch(function(): void {
             w->write("plain");
             return;
         }
-        w->header("Set-Cookie", "seen=1");
+        w->setHeader("Set-Cookie", "seen=1");
         ?WebSocket ws = websocket_accept(r, w, ["v2", "v1"], maxMessageSize: 100000);
         if (ws == null) {
             return;

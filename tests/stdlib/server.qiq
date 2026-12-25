@@ -17,8 +17,8 @@ router->handle("/items/new", named("new"));
 router->handle("/static/", named("static"));
 router->handle("/files/{path...}", named("files"));
 router->handle("POST /form", function(Request r, ResponseWriter w): void {
-    w->status(201);
-    w->header("X-Name", r->form("name") ?? "");
+    w->setStatus(201);
+    w->setHeader("X-Name", r->form("name") ?? "");
     w->write("hello " + (r->form("name") ?? "") + " page " + (r->form("page") ?? ""));
 });
 router->handle("/boom", function(Request r, ResponseWriter w): void {
@@ -44,12 +44,12 @@ function show(Router router, string method, string target, string body = ""): vo
     }
     string extra = "";
     foreach (["Allow", "Location", "X-Name"] as name) {
-        ?string value = w->getHeader(name);
+        ?string value = w->header(name);
         if (value != null) {
             extra = extra + " " + name + "=" + value;
         }
     }
-    println(method, target, "->", w->statusCode(), trim(bytes_to_string(w->bytes())) + extra);
+    println(method, target, "->", w->status(), trim(bytes_to_string(w->bytes())) + extra);
 }
 
 show(router, "GET", "/");
@@ -71,7 +71,7 @@ show(router, "GET", "/boom");
 Router api = new Router();
 api->handle("GET /users/{id}", named("user"));
 api->notFound(function(Request r, ResponseWriter w): void {
-    w->status(404);
+    w->setStatus(404);
     w->write("no route for " + r->path);
 });
 show(api, "GET", "/users/1");

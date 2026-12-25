@@ -31,7 +31,7 @@ println(a->equals(b), a == b, a->isBefore(b), a->compareTo(b->addSeconds(1)),
     a->until(DateTime::of(2026, 11, 24, 13, 30, 5, 500000, "Europe/London")));
 println(a->startOfDay(), a->endOfDay(), a->startOfMonth(), a->endOfMonth()->format("Y-m-d H:i:s.u"));
 println(Duration::ofMinutes(90), Duration::ofMinutes(90)->totalHours(), Duration::ofSeconds(-3725),
-    Duration::ofMilliseconds(250), Duration::ofDays(2)->plus(Duration::ofHours(3))->totalHours(),
+    Duration::ofMilliseconds(250), Duration::ofDays(2)->add(Duration::ofHours(3))->totalHours(),
     Duration::ofSeconds(0));
 println(DateTime::now("UTC")->year() >= 2026, DateTime::now()->zone(), DateTime::of(2026, 1, 1)->zone());
 foreach (["2026-02-30", "nonsense", "2026-11-22 25:00"] as text) {
@@ -51,7 +51,7 @@ class Booking {
 Booking booking = new Booking();
 booking->guest = "Ada";
 booking->arrives = DateTime::of(2026, 12, 3, 14, 30, zone: "Europe/Paris");
-booking->stay = Duration::ofDays(2)->plus(Duration::ofHours(3))->plus(Duration::ofMilliseconds(500));
+booking->stay = Duration::ofDays(2)->add(Duration::ofHours(3))->add(Duration::ofMilliseconds(500));
 booking->reminders = [booking->arrives->addDays(-1),
     booking->arrives->addHours(-2)->addSeconds(1)->add(Duration::ofMicroseconds(250))];
 println(json_encode(booking));

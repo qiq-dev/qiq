@@ -1,10 +1,10 @@
-import basename, dirname, path_ext, path_join, path_clean, path_is_absolute, path_rel from "std/file";
+import basename, dirname, path_extension, path_join, path_clean, path_is_absolute, path_relative from "std/file";
 
 // Path functions work on the text alone.
 string[] paths = ["/a/b/c.txt", "/a/b/c/", "c", "", "/", "a//b", "../x", "/a", ".bashrc", "archive.tar.gz",
     "dir.d/file", "..", "a."];
 foreach (paths as path) {
-    println(f"\"{path}\"", "base:", basename(path), "dir:", dirname(path), "ext:", f"\"{path_ext(path)}\"");
+    println(f"\"{path}\"", "base:", basename(path), "dir:", dirname(path), "ext:", f"\"{path_extension(path)}\"");
 }
 
 println(path_join("usr", "local", "bin"));
@@ -24,21 +24,21 @@ foreach (messy as path) {
 
 println(path_is_absolute("/etc"), path_is_absolute("etc"), path_is_absolute(""));
 
-println(path_rel("a/b", "a/c"));
-println(path_rel("/a/b", "/a/b/c/d"));
-println(path_rel("/a/b/c", "/a"));
-println(path_rel("a", "a"));
-println(path_rel(".", "a/b"));
-println(path_rel("a/b", "."));
-println(path_rel("/", "/x/y"));
-println(path_rel("../a", "../b"));
+println(path_relative("a/b", "a/c"));
+println(path_relative("/a/b", "/a/b/c/d"));
+println(path_relative("/a/b/c", "/a"));
+println(path_relative("a", "a"));
+println(path_relative(".", "a/b"));
+println(path_relative("a/b", "."));
+println(path_relative("/", "/x/y"));
+println(path_relative("../a", "../b"));
 try {
-    println(path_rel("/a", "b"));
+    println(path_relative("/a", "b"));
 } catch (InvalidArgumentException e) {
     println(e->getMessage());
 }
 try {
-    println(path_rel("..", "a"));
+    println(path_relative("..", "a"));
 } catch (InvalidArgumentException e) {
     println(e->getMessage());
 }

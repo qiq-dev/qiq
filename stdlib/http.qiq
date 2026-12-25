@@ -53,8 +53,10 @@ class Response {
         return this->status < 400;
     }
 
-    // Throws HttpException, with the status as its code, for a 4xx or 5xx status.
-    function raiseForStatus(): void {
+    // Throws HttpException, with the status as its code, for a 4xx or 5xx
+    // status. Returns the response, so `http_get(url)->check()->text()`
+    // reads the body of a request that must succeed.
+    function check(): Response {
         if (this->status >= 400) {
             string kind = "Server Error";
             if (this->status < 500) {
@@ -65,6 +67,7 @@ class Response {
                 this->status
             );
         }
+        return this;
     }
 }
 

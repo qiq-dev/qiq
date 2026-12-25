@@ -1,5 +1,6 @@
 import mkdir, rmdir, unlink, rename, copy, filesize, filemtime, getcwd, chdir, temp_dir, temp_file, glob, realpath,
-    scandir, file_exists, is_dir, file_get_contents, file_put_contents, path_join, path_rel, basename from "std/file";
+    scandir, file_exists, is_dir, file_get_contents, file_put_contents, path_join, path_relative,
+    basename from "std/file";
 import time from "std/time";
 
 // Work in a new directory under temp_dir(), named after a temporary file.
@@ -12,7 +13,7 @@ println(is_dir(scratch), basename(scratch) != "");
 function shown(string base, string[] paths): string[] {
     string[] relative = [];
     foreach (paths as path) {
-        array_push(relative, path_rel(base, path));
+        array_push(relative, path_relative(base, path));
     }
     return relative;
 }
@@ -84,9 +85,9 @@ println(file_exists(deep));
 // chdir and getcwd: relative paths start from the current directory.
 string start = getcwd();
 chdir(scratch);
-println(path_rel(realpath(scratch), getcwd()));
+println(path_relative(realpath(scratch), getcwd()));
 println(file_get_contents("a/notes.txt"));
-println(path_rel(realpath(scratch), realpath("a/b/..")));
+println(path_relative(realpath(scratch), realpath("a/b/..")));
 chdir(start);
 
 rmdir(scratch, recursive: true);

@@ -704,7 +704,7 @@ function websocket_accept(Request r, ResponseWriter w, ?(string[]) protocols = n
     __websocket_check_size("websocket_accept", maxMessageSize, pingInterval);
     if ((r->header("Sec-WebSocket-Version") ?? "") != "13" && r->header("Sec-WebSocket-Key") != null) {
         w->error(426, "426 Upgrade Required: this server speaks WebSocket version 13");
-        w->header("Sec-WebSocket-Version", "13");
+        w->setHeader("Sec-WebSocket-Version", "13");
         return null;
     }
     string key = trim(r->header("Sec-WebSocket-Key") ?? "");
@@ -755,7 +755,7 @@ function websocket_accept(Request r, ResponseWriter w, ?(string[]) protocols = n
     }
     if (sockets->open >= sockets->limit) {
         w->error(503, "503 Service Unavailable: this server has as many WebSockets open as it can take");
-        w->header("Retry-After", "5");
+        w->setHeader("Retry-After", "5");
         return null;
     }
     int connection = w->__connection();

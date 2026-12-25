@@ -55,7 +55,7 @@ extern function dirname(string path): string;
 
 // The last part's extension, from its last ".": ".gz" for "backup.tar.gz",
 // and "" for "README", or a name that starts with its only dot, ".bashrc".
-extern function path_ext(string path): string;
+extern function path_extension(string path): string;
 
 // The parts joined with "/", then cleaned; empty parts are skipped, and ""
 // when all of them are. An absolute part doesn't start the path again:
@@ -74,7 +74,7 @@ extern function path_is_absolute(string path): bool;
 // "a/c", or "." when they're the same. Both are compared as text, so they
 // must both be absolute or both relative. Throws InvalidArgumentException
 // when there's no such path, as from ".." to "a".
-extern function path_rel(string base, string target): string;
+extern function path_relative(string base, string target): string;
 
 // The absolute path, with symbolic links, ".", and ".." resolved. The path
 // must exist.

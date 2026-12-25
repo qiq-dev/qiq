@@ -133,8 +133,8 @@ final class Duration {
     function totalMilliseconds(): int { return this->micros / 1000; }
     function totalMicroseconds(): int { return this->micros; }
 
-    function plus(Duration other): Duration { return new Duration(this->micros + other->micros); }
-    function minus(Duration other): Duration { return new Duration(this->micros - other->micros); }
+    function add(Duration other): Duration { return new Duration(this->micros + other->micros); }
+    function sub(Duration other): Duration { return new Duration(this->micros - other->micros); }
     function multipliedBy(int times): Duration { return new Duration(this->micros * times); }
     function negated(): Duration { return new Duration(-this->micros); }
 
