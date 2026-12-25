@@ -1342,6 +1342,10 @@ struct Function {
     /// Declared with the return type `static`: returns an instance of the
     /// class the call was made on (return_type holds the declaring class).
     returns_static: bool,
+    /// Declared with the return type `never`: it doesn't return, but ends
+    /// the program or throws, so a call to it ends a code path as `throw`
+    /// does. Its return_type is Void.
+    never: bool,
     /// Module that declares the function (for methods, the class's module).
     module: u32,
     /// LLVM symbol of a free function: its name in the entry module, or a
@@ -2463,9 +2467,18 @@ impl Parser {
         }
         self.expect(TokenKind::RightParen, "expected ')' after parameters")?;
         let mut returns_static = false;
+        let mut never = false;
         let return_type = if matches!(self.current().kind, TokenKind::Colon) {
             self.advance();
-            if matches!(self.current().kind, TokenKind::Static) {
+            if matches!(&self.current().kind, TokenKind::Identifier(word) if word == "never") {
+                // `: never`: it ends the program or throws (see Function::never).
+                if owner_class.is_some() && name == "__construct" {
+                    return Err(self.error("a constructor has no return type, so it can't be never"));
+                }
+                self.advance();
+                never = true;
+                ValueType::Void
+            } else if matches!(self.current().kind, TokenKind::Static) {
                 // `: static` returns the class the call was made on.
                 let class_id = self
                     .current_class
@@ -2505,6 +2518,7 @@ impl Parser {
             is_final: false,
             is_static: false,
             returns_static,
+            never,
             module: self.module,
             symbol: name_for_symbol,
             is_extern: false,
@@ -2956,6 +2970,7 @@ impl Parser {
             is_final: false,
             is_static: true,
             returns_static: false,
+            never: false,
             module: this.module,
             symbol: this.qualified_symbol(name, "qiq."),
             is_extern: false,
@@ -5125,6 +5140,9 @@ impl Parser {
     }
 
     fn parse_return_type(&mut self) -> Result<ValueType, String> {
+        if matches!(&self.current().kind, TokenKind::Identifier(word) if word == "never") {
+            return Err(self.error("never is only for the return type of a named function or method, not an anonymous function or a function type"));
+        }
         if matches!(self.current().kind, TokenKind::Void) {
             self.advance();
             Ok(ValueType::Void)
@@ -5300,6 +5318,12 @@ struct Emitter {
     /// The variables whose declarations' values are being emitted, for the
     /// error when one is used before it has a value (see own_declaration).
     declaring: Vec<(String, ValueType)>,
+    /// The symbols of the free functions declared `never` (see
+    /// Function::never).
+    never_functions: HashSet<String>,
+    /// Set by a call to a `never` function or method, for the statement it
+    /// stands alone in, which then ends its code path (see emit_block).
+    called_never: bool,
     /// The IR of anonymous functions and of adapters for named functions used
     /// as values, emitted as they're met.
     closure_functions: String,
@@ -5613,6 +5637,8 @@ impl Emitter {
             closure_context: None,
             in_closure: false,
             declaring: Vec::new(),
+            never_functions: HashSet::new(),
+            called_never: false,
             closure_has_this: false,
             closure_functions: String::new(),
             compare_adapters: Vec::new(),
@@ -5659,6 +5685,7 @@ impl Emitter {
     }
 
     fn emit_program(mut self, program: &Program) -> Result<String, String> {
+        self.never_functions = program.functions.iter().filter(|function| function.never).map(|function| function.symbol.clone()).collect();
         self.validate_class_contracts()?;
         self.initialize_fields()?;
         self.validate_constants_and_defaults()?;
@@ -6159,8 +6186,14 @@ impl Emitter {
         }
 
         self.entry_allocas.push_str(&parameter_stores);
+        if function.never && may_return(&function.body) {
+            return Err("a never function can't return: it must end the program or throw".to_string());
+        }
         let (body, terminated) = self
             .emit_block(&function.body, &variables, function.return_type, false)?;
+        if function.never && !terminated {
+            return Err("a never function must not reach its end: end every path with throw, or a call to another never function such as exit()".to_string());
+        }
         let symbol = if let Some(class_id) = owner_class {
             format!("qiq_{}_{}", self.classes[class_id as usize].symbol, function.name)
         } else {
@@ -6234,7 +6267,7 @@ impl Emitter {
             self.array_cache.truncate(cache_level);
             self.position = Some((statement.line, statement.column));
             if terminated {
-                return Err("unreachable statement after return, throw, break, or continue".to_string());
+                return Err("unreachable statement after return, throw, break, continue, or a call to a never function such as exit()".to_string());
             }
             if scope_open {
                 self.close_scope(&mut body);
@@ -6683,7 +6716,17 @@ impl Emitter {
                     if !is_call {
                         return Err("only a call (or new) can be used as a statement".to_string());
                     }
+                    // A call to a never function or method ends the code
+                    // path. Only this statement's own call counts: one in a
+                    // closure among its arguments has a statement of its own.
+                    let outer = std::mem::replace(&mut self.called_never, false);
                     self.emit_expression(expression, &variables, &mut body)?;
+                    let never = self.called_never && matches!(expression, Expr::Call(..) | Expr::MethodCall(..) | Expr::StaticCall(..));
+                    self.called_never = outer;
+                    if never {
+                        body.push_str("  unreachable\n");
+                        terminated = true;
+                    }
                 }
                 StatementKind::Return(expression) => {
                     if is_main {
@@ -10525,7 +10568,8 @@ impl Emitter {
             if property.default.is_some() || !needs_value(property.value_type) {
                 continue;
             }
-            if constructor.is_some_and(|constructor| sets_property(&constructor.body, &property.name)) {
+            let never = |statement: &Statement| self.never_returns(statement, class);
+            if constructor.is_some_and(|constructor| sets_property(&constructor.body, &property.name, &never)) {
                 continue;
             }
             let name = self.type_name(property.value_type);
@@ -12017,6 +12061,7 @@ impl Emitter {
             is_final: false,
             is_static: false,
             returns_static: false,
+            never: false,
             module: self.current_module as u32,
             symbol: symbol.clone(),
             is_extern: false,
@@ -12236,6 +12281,7 @@ impl Emitter {
             is_final: false,
             is_static: false,
             returns_static: false,
+            never: false,
             module: self.current_module as u32,
             symbol: symbol.clone(),
             is_extern: false,
@@ -12339,6 +12385,41 @@ impl Emitter {
 
     /// `left ?? right`. The result goes through a stack slot holding one
     /// reference (for reference types), filled on whichever path runs.
+    /// Whether `statement` is a call, on its own, to a function or method
+    /// declared `never` (see Function::never), as the code of `class` (and
+    /// its module) has it: `exit(1);`, `this->fail();`, or `self::usage();`.
+    /// For the checks made before code is emitted (see sets_property);
+    /// emit_block finds the rest, such as `object->fail();`, as it emits.
+    fn never_returns(&self, statement: &Statement, class: &ClassDef) -> bool {
+        let in_chain = |first: Option<&ClassDef>, mut ancestor: Option<u32>, name: &str| {
+            let found = |class: &ClassDef| class.methods.iter().find(|method| method.name == name).map(|method| method.never);
+            if let Some(never) = first.and_then(found) {
+                return never;
+            }
+            while let Some(id) = ancestor {
+                let Some(class) = self.classes.get(id as usize) else { return false };
+                if let Some(never) = found(class) {
+                    return never;
+                }
+                ancestor = class.parent_class;
+            }
+            false
+        };
+        let StatementKind::Expression(call) = &statement.kind else { return false };
+        match call {
+            Expr::Call(name, _) => self
+                .module_functions
+                .get(class.module as usize)
+                .and_then(|functions| functions.get(name))
+                .is_some_and(|symbol| self.never_functions.contains(symbol)),
+            Expr::MethodCall(object, name, _) if matches!(&**object, Expr::Variable(this) if this == "this") => in_chain(Some(class), class.parent_class, name),
+            Expr::StaticCall(StaticTarget::Parent { parent, .. }, name, _) => in_chain(None, Some(*parent), name),
+            Expr::StaticCall(StaticTarget::Class { class_id, forwards: false }, name, _) => in_chain(None, Some(*class_id), name),
+            Expr::StaticCall(_, name, _) => in_chain(Some(class), class.parent_class, name),
+            _ => false,
+        }
+    }
+
     /// The error for `name` used in its own declaration's value, before it
     /// has one, if that's what it is.
     fn own_declaration(&self, name: &str) -> Option<String> {
@@ -13335,6 +13416,7 @@ impl Emitter {
             is_final: false,
             is_static: false,
             returns_static: false,
+            never: false,
             module: self.current_module as u32,
             symbol: symbol.clone(),
             is_extern: false,
@@ -16045,6 +16127,12 @@ impl Emitter {
                 // parameters, with the same bounds, and the same signature
                 // once its parameters are named as the other's.
                 let parent_method = self.classes[owner as usize].methods.iter().find(|candidate| candidate.name == method.name).cloned().expect("find_method found it");
+                if parent_method.never && !method.never {
+                    return Err(at(method.line, method.column, format!(
+                        "method '{}::{}' overrides '{}::{}', which is declared never, so it must be declared never too",
+                        class.name, method.name, self.classes[owner as usize].name, method.name
+                    )));
+                }
                 let params = match self.type_params_correspond(method, &parent_method, &format!("{}::{}", self.classes[owner as usize].name, method.name)) {
                     Ok(params) => params,
                     Err(problem) => {
@@ -16154,6 +16242,12 @@ impl Emitter {
                             ));
                         }
                         Self::check_keeps_optional(class, method, &required.parameters)?;
+                        if required.never && !method.never {
+                            return Err(format!(
+                                "method '{}::{}' implements '{}::{}', which is declared never, so it must be declared never too",
+                                class.name, required.name, interface.name, required.name
+                            ));
+                        }
                         if method.visibility != Visibility::Public {
                             return Err(format!(
                                 "method '{}::{}' must be public to implement interface '{}'",
@@ -16465,6 +16559,10 @@ impl Emitter {
                 }
                 let (parameters, return_type, visibility, method_owner, is_abstract) = found?;
                 self.check_visibility(visibility, method_owner, method_name)?;
+                // Overrides of a never method are never too (see check_class).
+                if self.classes[method_owner as usize].methods.iter().any(|method| method.name == *method_name && method.never) {
+                    self.called_never = true;
+                }
                 // A generic method: its copy for the type arguments the
                 // arguments give, called on the object (evaluated already).
                 let generic = self.classes[method_owner as usize].methods.iter().find(|method| method.name == *method_name && !method.type_params.is_empty()).cloned();
@@ -16658,6 +16756,9 @@ impl Emitter {
                     .find(|method| method.name == *method_name)
                     .cloned()
                     .expect("find_declaring_class found it");
+                if method.never {
+                    self.called_never = true;
+                }
                 self.check_visibility(method.visibility, owner, method_name)?;
                 if !method.type_params.is_empty() {
                     let callee = format!("method '{owner_name}::{method_name}'");
@@ -17054,6 +17155,9 @@ impl Emitter {
                         format!("function '{name}' is not declared{}", stdlib_hint(name))
                     }
                 })?;
+                if self.never_functions.contains(&symbol) {
+                    self.called_never = true;
+                }
                 // abs, min, max, clamp, and number_format from std/math work
                 // on ints and doubles: compiled here for the types given.
                 // (number_format is an extern, named for its C function; only
@@ -19316,6 +19420,10 @@ impl ConstructorOrder<'_> {
                 None
             }
             StatementKind::Break(_) | StatementKind::Continue(_) => None,
+            StatementKind::Expression(call) if self.emitter.never_returns(statement, self.class) => {
+                self.expression(call, &mut set, at);
+                None
+            }
             StatementKind::If { condition, then_body, else_body } => {
                 self.expression(condition, &mut set, at);
                 let then_set = self.statements(then_body, Some(set.clone()));
@@ -19413,12 +19521,14 @@ impl ConstructorOrder<'_> {
     }
 }
 
-fn sets_property(statements: &[Statement], name: &str) -> bool {
+fn sets_property(statements: &[Statement], name: &str, never: &dyn Fn(&Statement) -> bool) -> bool {
     for statement in statements {
         match &statement.kind {
             StatementKind::AssignMember(Expr::Variable(this), property, _) if this == "this" && property == name => return true,
-            StatementKind::If { then_body, else_body, .. } if sets_property(then_body, name) && sets_property(else_body, name) => return true,
+            StatementKind::If { then_body, else_body, .. } if sets_property(then_body, name, never) && sets_property(else_body, name, never) => return true,
             StatementKind::Throw(_) => return true,
+            // A call to a never function, such as exit().
+            _ if never(statement) => return true,
             StatementKind::Return(_) => return false,
             // A return inside it could leave before the property is set.
             _ if may_return(std::slice::from_ref(statement)) => return false,
@@ -24173,7 +24283,7 @@ mod tests {
             ("try { print(1); } catch (Missing e) { }", "class 'Missing' is not declared or imported"),
             ("int e = 1; try { print(1); } catch (Exception e) { }", "variable 'e' is already declared"),
             ("class Exception {}", "class 'Exception' is already imported or built in"),
-            ("function f(): int { throw new Exception(\"x\"); print(1); }", "unreachable statement after return, throw, break, or continue"),
+            ("function f(): int { throw new Exception(\"x\"); print(1); }", "unreachable statement after return, throw, break, continue, or a call to a never function"),
             ("try { print(1); } catch (Exception e) { } print(e->getMessage());", "variable 'e' is not declared"),
         ];
         for (source, message) in cases {
@@ -24182,6 +24292,36 @@ mod tests {
         }
         // A function may end by throwing instead of returning.
         assert!(compile_source("function f(int n): int { if (n > 0) { return n; } throw new Exception(\"no\"); }").is_ok());
+    }
+
+    #[test]
+    fn checks_never_functions() {
+        let cases = [
+            ("function f(): never { print(1); }", "a never function must not reach its end"),
+            ("function f(bool b): never { if (b) { return; } throw new Exception(\"x\"); }", "a never function can't return"),
+            ("class A { function f(): never { throw new Exception(\"x\"); } } class B extends A { function f(): void {} }", "method 'B::f' overrides 'A::f', which is declared never"),
+            ("interface I { function f(): never; } class B implements I { function f(): void {} }", "method 'B::f' implements 'I::f', which is declared never"),
+            ("function(): never g = fn() => 1;", "never is only for the return type of a named function or method"),
+            ("class A { function __construct(): never {} }", "a constructor has no return type, so it can't be never"),
+            ("function fail(): never { throw new Exception(\"x\"); } function f(): int { fail(); print(1); }", "unreachable statement after return, throw, break, continue, or a call to a never function"),
+        ];
+        for (source, message) in cases {
+            let error = compile_source(source).unwrap_err();
+            assert!(error.contains(message), "{source}: expected '{message}', got '{error}'");
+        }
+        // A call to a never function ends a path: no return is needed after
+        // it, and a null check ending in one narrows.
+        let ok = [
+            "function fail(): never { throw new Exception(\"x\"); } function f(?int x): int { if (x == null) { fail(); } return x; }",
+            "class A { static function stop(): never { throw new Exception(\"x\"); } } function f(): int { A::stop(); }",
+            "function fail(): never { throw new Exception(\"x\"); } class A { public string s; function __construct(bool b) { if (b) { this->s = \"y\"; } else { fail(); } } }",
+            "function fail(): never { throw new Exception(\"x\"); } function g(): never { fail(); }",
+        ];
+        for source in ok {
+            if let Err(error) = compile_source(source) {
+                panic!("{source}: {error}");
+            }
+        }
     }
 
     #[test]

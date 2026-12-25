@@ -11,7 +11,7 @@ extern function argv(): string[];
 
 // Ends the program with an exit status from 0 (success) to 255, after
 // flushing output. finally blocks don't run; throw an exception to run them.
-extern function exit(int status = 0): void;
+extern function exit(int status = 0): never;
 
 // The environment variable's value, or null if it isn't set.
 extern function getenv(string name): ?string;

@@ -1,0 +1,86 @@
+// A function declared never ends the program or throws, so a call to it
+// ends a code path, as return and throw do.
+import exit, getenv from "std/os";
+
+function fail(string why): never {
+    throw new RuntimeException(why);
+}
+
+function need(?string value, string what): string {
+    if (value == null) {
+        fail("missing " + what);
+    }
+    return value;
+}
+
+function sign(int n): string {
+    if (n > 0) {
+        return "positive";
+    }
+    if (n < 0) {
+        return "negative";
+    }
+    fail("zero");
+}
+
+class Config {
+    public string home;
+
+    function __construct(?string home) {
+        if (home != null) {
+            this->home = home;
+        } else {
+            fail("no home");
+        }
+    }
+}
+
+abstract class Stopper {
+    abstract function stop(string why): never;
+}
+
+class Thrower extends Stopper {
+    function stop(string why): never {
+        throw new RuntimeException("stopped: " + why);
+    }
+}
+
+function first(Stopper stopper, int[] values): int {
+    if (len(values) > 0) {
+        return values[0];
+    }
+    stopper->stop("empty");
+}
+
+println(need("x", "name"));
+try {
+    need(null, "name");
+} catch (RuntimeException e) {
+    println(e->getMessage());
+}
+println(sign(3), sign(-2));
+try {
+    sign(0);
+} catch (RuntimeException e) {
+    println(e->getMessage());
+}
+println(new Config("/home/ada")->home);
+try {
+    new Config(null);
+} catch (RuntimeException e) {
+    println(e->getMessage());
+}
+Thrower thrower = new Thrower();
+println(first(thrower, [7, 8]));
+try {
+    first(thrower, []);
+} catch (RuntimeException e) {
+    println(e->getMessage());
+}
+
+?string shell = getenv("QIQ_NEVER_TEST_UNSET");
+if (shell == null) {
+    println("done");
+    exit(0);
+}
+println(len(shell));

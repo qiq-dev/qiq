@@ -47,7 +47,6 @@ try {
 try {
     parallel(function(): int {
         exit(3);
-        return 0;
     })->await();
 } catch (WorkerException e) {
     println(e->getMessage());

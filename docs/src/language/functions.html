@@ -23,7 +23,7 @@ announce("done");
 
 <ul>
 <li>A function that may have nothing to return returns a <a href="types.html#null"><code>?</code> type</a>, such as <code>?User</code>, and gives <code>null</code> for nothing; a function returning <code>User</code> can't return <code>null</code>.</li>
-<li>A non-void function must return a value on every path; the compiler checks this. A path may also end by throwing an exception, by an infinite <code>while (true)</code> loop, or by a <code>switch</code> whose every branch returns.</li>
+<li>A non-void function must return a value on every path; the compiler checks this. A path may also end by throwing an exception, by calling a <a href="#never"><code>never</code> function</a> such as <code>exit()</code>, by an infinite <code>while (true)</code> loop, or by a <code>switch</code> whose every branch returns.</li>
 <li>A <code>void</code> function may use <code>return;</code> or simply reach the end of its body.</li>
 <li>Functions can be called before they're declared in the file.</li>
 <li>A call can stand alone as a statement; if it returns a value, the value is discarded. So can <code>new</code>, which calls the constructor: <code>new Plugin("metrics");</code>.</li>
@@ -46,6 +46,59 @@ if (result == null) {
 acting
 act returned null
 ```
+
+<h2 id="never">never functions</h2>
+<p>A function whose return type is <code>never</code> doesn't return: it ends the program with <code>exit()</code>, or throws. A call to one ends a code path, as <code>return</code> and <code>throw</code> do, so a null check that ends in one narrows the variable, and no <code>return</code> is needed after it. <code>exit()</code> is declared <code>never</code>.</p>
+
+```qiq
+import exit from "std/os";
+
+function usage(string problem): never {
+    println("usage: greet <name>: " + problem);
+    exit(2);
+}
+
+function fail(string why): never {
+    throw new InvalidArgumentException(why);
+}
+
+function first(string[] names): string {
+    if (len(names) == 0) {
+        fail("no names");
+    }
+    return names[0];
+}
+
+function pick(?string name): string {
+    if (name == null) {
+        usage("no name given");
+    }
+    return name;
+}
+
+println(first(["Ada", "Grace"]));
+try {
+    first([]);
+} catch (InvalidArgumentException e) {
+    println(e->getMessage());
+}
+println(pick("Grace"));
+println(pick(null));
+println("not printed");
+```
+```output
+Ada
+no names
+Grace
+usage: greet <name>: no name given
+```
+
+<ul>
+<li>The compiler checks a <code>never</code> function: it can't use <code>return</code>, and every path must end with <code>throw</code> or a call to another <code>never</code> function. A statement after a call to one is an error, as after <code>return</code>.</li>
+<li>A method can be <code>never</code> too. An override of a <code>never</code> method, or a method implementing one from an interface, must also be <code>never</code>, so a call through the parent class or the interface ends the path as well.</li>
+<li>Only a call standing alone as a statement ends a path, as in <code>fail("no names");</code>. A <code>?-></code> call, or a call through a variable holding a function, doesn't; <code>never</code> can't be the return type of an anonymous function or a function type.</li>
+<li>A constructor can't be <code>never</code>.</li>
+</ul>
 
 <h2>Optional parameters</h2>
 <p>A parameter with a default value is optional. Optional parameters come after the required ones. A default must be a literal of the parameter's type, <code>null</code> for a parameter of a <code>?</code> type, or an empty <code>[]</code> or <code>{}</code> for an array or map parameter. Each call that leaves out such an argument gets a new empty array or map, so a function that changes it doesn't affect later calls (unlike Python's mutable defaults).</p>

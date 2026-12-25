@@ -2145,9 +2145,9 @@ hello, Ada</pre>""",
             "name": "exit",
             "purpose": "End the program with an exit status",
             "params": [param("status", "int", "The exit status, from 0 (success) to 255.", "0")],
-            "returns": "void",
+            "returns": "never",
             "description": "Flushes output and ends the program immediately with <code>status</code>, which the shell sees as <code>$?</code>. Without <code>exit</code>, a program exits with 0, or with 1 after an uncaught exception.",
-            "return_description": "It doesn't return.",
+            "return_description": "It doesn't return. Its return type is <a href=\"functions.html#never\">never</a>, so a call to it ends a code path, as <code>return</code> does: after <code>if (name == null) { exit(1); }</code>, <code>name</code> isn't null.",
             "errors": ["<code>InvalidArgumentException</code> if <code>status</code> is outside 0 to 255."],
             "examples": [
                 {
