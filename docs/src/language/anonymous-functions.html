@@ -85,7 +85,7 @@ println(a(), a(), b(), a());
 <li>Each pass through a loop has its own loop variable, so closures made in a loop each see their own value.</li>
 <li>Inside a method, a closure can use <code>this</code> and the class's private members.</li>
 <li><code>foreach</code> and <code>catch</code> variables stay read-only inside closures.</li>
-<li>A function can call itself through a variable it captures, for recursion: declare the variable first, with a stand-in function (<code>function(int): int fib = fn(int n) =&gt; 0;</code>), then assign the real one to it.</li>
+<li>A closure can call itself, for recursion, through the variable it's declared as: <code>function(int): int fib = fn(int n) =&gt; n &lt; 2 ? n : fib(n - 1) + fib(n - 2);</code>. Only a closure that is the whole value can use the variable this way, since nothing can call it before the declaration has finished; using a variable anywhere else in its own declaration, as in <code>apply(fn(int n) =&gt; f(n))</code>, is a compile error.</li>
 </ul>
 
 ```qiq
@@ -97,8 +97,7 @@ foreach (greeters as greet) {
     println(greet());
 }
 
-function(int): int factorial = fn(int n) => 0;
-factorial = function(int n): int {
+function(int): int factorial = function(int n): int {
     if (n <= 1) {
         return 1;
     }

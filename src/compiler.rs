@@ -5297,6 +5297,9 @@ struct Emitter {
     /// captured `this`.
     in_closure: bool,
     closure_has_this: bool,
+    /// The variables whose declarations' values are being emitted, for the
+    /// error when one is used before it has a value (see own_declaration).
+    declaring: Vec<(String, ValueType)>,
     /// The IR of anonymous functions and of adapters for named functions used
     /// as values, emitted as they're met.
     closure_functions: String,
@@ -5609,6 +5612,7 @@ impl Emitter {
             boxed: std::collections::BTreeSet::new(),
             closure_context: None,
             in_closure: false,
+            declaring: Vec::new(),
             closure_has_this: false,
             closure_functions: String::new(),
             compare_adapters: Vec::new(),
@@ -6247,12 +6251,40 @@ impl Emitter {
                     if variables.contains_key(name) {
                         return Err(format!("variable '{name}' is already declared"));
                     }
+                    // `function(int): int fact = function(int n): int { ...
+                    // fact(n - 1) ... };`: a closure that calls itself through
+                    // the variable it's declared as. Nothing can call it until
+                    // the declaration has finished, so the variable's cell is
+                    // made first, empty, for the closure to capture, then given
+                    // the closure (see copyable_names, which leaves it shared).
+                    if let Expr::Closure(closure) = expression {
+                        if matches!(declared_type, ValueType::Function(_)) && closure_free_names(closure).contains(name.as_str()) {
+                            let empty = Value { value_type: *declared_type, operand: "null".to_string(), slot: None };
+                            let bound = self.new_cell(empty, false, &mut body);
+                            variables.insert(name.clone(), bound.clone());
+                            let value = self.emit_expecting(expression, Some(*declared_type), &variables, &mut body)?;
+                            if !self.is_assignable(*declared_type, value.value_type) {
+                                return Err(format!(
+                                    "cannot initialize {} variable '{name}' with {}",
+                                    self.type_name(*declared_type),
+                                    self.type_name(value.value_type)
+                                ));
+                            }
+                            let slot = bound.slot.clone().expect("a cell");
+                            let (cell, _) = self.cell_of(&slot, &mut body).expect("a cell");
+                            self.store_in_cell(&cell, *declared_type, value, &mut body)?;
+                            continue;
+                        }
+                    }
                     let borrow = self.can_borrow_local(name, *declared_type, expression, &statements[statement_index + 1..], &variables);
+                    self.declaring.push((name.clone(), *declared_type));
                     let value = if borrow {
-                        self.emit_borrowed(expression, Some(*declared_type), &variables, &mut body)?
+                        self.emit_borrowed(expression, Some(*declared_type), &variables, &mut body)
                     } else {
-                        self.emit_expecting(expression, Some(*declared_type), &variables, &mut body)?
+                        self.emit_expecting(expression, Some(*declared_type), &variables, &mut body)
                     };
+                    self.declaring.pop();
+                    let value = value?;
                     if !self.is_assignable(*declared_type, value.value_type) {
                         return Err(format!(
                             "cannot initialize {} variable '{name}' with {}{}",
@@ -12307,6 +12339,19 @@ impl Emitter {
 
     /// `left ?? right`. The result goes through a stack slot holding one
     /// reference (for reference types), filled on whichever path runs.
+    /// The error for `name` used in its own declaration's value, before it
+    /// has one, if that's what it is.
+    fn own_declaration(&self, name: &str) -> Option<String> {
+        let (_, declared_type) = self.declaring.iter().rev().find(|(declaring, _)| declaring == name)?;
+        let start = format!("'{name}' is used in its own declaration, before it has a value");
+        Some(match declared_type {
+            ValueType::Function(_) | ValueType::OrNull(_) if self.type_name(*declared_type).trim_start_matches('?').starts_with("function") => format!(
+                "{start}; only a closure that is the whole value can use it, to call itself, as in function(int): int {name} = function(int n): int {{ ... {name}(n - 1) ... }};"
+            ),
+            _ => start,
+        })
+    }
+
     /// `throw exception`, as a statement or after `??`: makes the exception
     /// pending and goes to the handler, releasing what's in scope on the
     /// way. The block ends there; after `??`, the caller starts another.
@@ -16931,6 +16976,9 @@ impl Emitter {
                             "built-in function '{name}' can't be used as a value; wrap it in an anonymous function, such as fn(string s) => {name}(s)"
                         ));
                     }
+                    if let Some(error) = self.own_declaration(name) {
+                        return Err(error);
+                    }
                     return Err(format!("variable '{name}' is not declared"));
                 };
                 if let Some((cell, _)) = variable.slot.clone().and_then(|slot| self.cell_of(&slot, body)) {
@@ -16992,6 +17040,11 @@ impl Emitter {
                 if !self.module_functions[self.current_module].contains_key(name) {
                     if let Some(variable) = variables.get(name) {
                         return Err(format!("'{name}' is a variable of type {}, not a function", self.type_name(variable.value_type)));
+                    }
+                }
+                if !self.module_functions[self.current_module].contains_key(name) {
+                    if let Some(error) = self.own_declaration(name) {
+                        return Err(error);
                     }
                 }
                 let symbol = self.module_functions[self.current_module].get(name).cloned().ok_or_else(|| {
@@ -18695,6 +18748,13 @@ fn copyable_names(parameters: &[&str], statements: &[Statement]) -> std::collect
     fn walk(statement: &Statement, excluded: &mut std::collections::BTreeSet<String>) {
         if let StatementKind::Assign(name, _) = &statement.kind {
             excluded.insert(name.clone());
+        }
+        // A closure that calls itself through the variable it initializes:
+        // the variable is set after the closure is made, so it's shared.
+        if let StatementKind::Declare(_, name, Expr::Closure(closure)) = &statement.kind {
+            if closure_free_names(closure).contains(name.as_str()) {
+                excluded.insert(name.clone());
+            }
         }
         let (expressions, blocks) = statement_parts(statement);
         for part in expressions {
@@ -23377,6 +23437,9 @@ mod tests {
             ("class A { public U u; public function __construct(bool b) { if (b) { this->u = new U(\"x\"); } } }", "property 'u' has no value until it's set, and a U can't be null: set it in the constructor (on every way through it)"),
             ("class A { public string s; public function __construct() { if (true) { return; } this->s = \"x\"; } }", "property 's' has no value until it's set"),
             ("class Box<T> { public T value; }", "property 'value' has no value until it's set, and a T can't be null"),
+            ("int x = x + 1;", "'x' is used in its own declaration, before it has a value"),
+            ("function apply(function(int): int f): function(int): int { return f; } function(int): int f = apply(fn(int n) => f(n));", "'f' is used in its own declaration, before it has a value; only a closure that is the whole value can use it, to call itself"),
+            ("?function(int): int f = fn(int n) => n == 0 ? 0 : f(n - 1);", "'f' is used in its own declaration, before it has a value; only a closure that is the whole value can use it"),
             ("?string s = null; string t = s ?? throw \"no\";", "throw requires an Exception, found string"),
             ("?string s = null; string t = true ? \"a\" : throw new RuntimeException(\"x\");", "throw can only start a statement or follow '??'"),
             ("string s = \"a\"; string t = s ?? throw new RuntimeException(\"x\");", "a string can't be null, so the right side of '??' is never used"),

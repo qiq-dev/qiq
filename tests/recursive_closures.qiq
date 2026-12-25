@@ -1,0 +1,61 @@
+// A closure that calls itself through the variable it is declared as: at
+// the top level, capturing locals, with fn, in a loop, a method, and generic code.
+class Node {
+    function __construct(public int value, public Node[] children = []) {}
+}
+
+function(int): int fact = function(int n): int { return n <= 1 ? 1 : n * fact(n - 1); };
+println(fact(5));
+
+function(int): int fib = fn(n) => n < 2 ? n : fib(n - 1) + fib(n - 2);
+println(fib(20));
+
+function walk(int depth): int {
+    int limit = 3;
+    function(int): int go = fn(int d) => d >= limit ? d : go(d + 1);
+    return go(depth);
+}
+println(walk(0));
+
+function total(Node root): int {
+    int visits = 0;
+    function(Node): int sum = function(Node node): int {
+        visits++;
+        int result = node->value;
+        foreach (node->children as child) {
+            result += sum(child);
+        }
+        return result;
+    };
+    int answer = sum(root);
+    return answer * 100 + visits;
+}
+println(total(new Node(1, [new Node(2), new Node(3, [new Node(4)])])));
+
+foreach ([3, 4] as n) {
+    function(int): int down = fn(int k) => k == 0 ? 0 : 1 + down(k - 1);
+    println(down(n));
+}
+
+class Counter {
+    public int calls = 0;
+    function count(int n): int {
+        function(int): int step = function(int k): int {
+            this->calls++;
+            return k == 0 ? 0 : step(k - 1);
+        };
+        step(n);
+        return this->calls;
+    }
+}
+println(new Counter()->count(4));
+
+function deepest<T>(T value, int depth): T {
+    function(int): T build = fn(int d) => d == 0 ? value : build(d - 1);
+    return build(depth);
+}
+println(deepest(7, 3), deepest("x", 2));
+
+int sum = 0;
+foreach (range(1, 1000) as i) { sum += walk(i % 3); }
+println(sum);
