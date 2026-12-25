@@ -94,7 +94,7 @@ println(color(Suit::Diamonds));
 red
 ```
 
-<p>Leaving out <code>Suit::Spades</code> above is the error <code>switch on enum Suit doesn't handle Suit::Spades; add a case for it, or a default</code>. A switch like this one, with every case handled and every branch returning, ends the function's code path, as a switch with a <code>default</code> does. A <code>null</code> value matches no case, so it throws <code>RuntimeException</code>.</p>
+<p>Leaving out <code>Suit::Spades</code> above is the error <code>switch on enum Suit doesn't handle Suit::Spades; add a case for it, or a default</code>. A switch like this one, with every case handled and every branch returning, ends the function's code path, as a switch with a <code>default</code> does. A <code>?Suit</code> that's <code>null</code> matches no case, so it throws <code>RuntimeException</code>, unless the switch has a <code>case null</code>.</p>
 
 <h2>Methods, constants, and interfaces</h2>
 <p>An enum can have methods (with <code>this</code> as the case they're called on), static methods, and constants, and it can implement interfaces.</p>

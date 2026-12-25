@@ -43,7 +43,7 @@ println(operations["multiply"](6, 7));
 
 <ul>
 <li>A function value must be called with exactly its parameters: no defaults or named arguments.</li>
-<li>Function values can be <code>null</code>; calling a null one throws <code>RuntimeException</code>. Compare with <code>== null</code>.</li>
+<li>A function value of a <code>?</code> type, such as <code>?function(int): int</code>, can be <code>null</code>: check it with <code>!= null</code> before calling it.</li>
 <li>A named function can be used as a value where its type is expected: <code>applyAll(values, square)</code>. Built-in functions such as <code>len</code> can't; wrap them: <code>fn(string s) =&gt; len(s)</code>.</li>
 </ul>
 
@@ -85,7 +85,7 @@ println(a(), a(), b(), a());
 <li>Each pass through a loop has its own loop variable, so closures made in a loop each see their own value.</li>
 <li>Inside a method, a closure can use <code>this</code> and the class's private members.</li>
 <li><code>foreach</code> and <code>catch</code> variables stay read-only inside closures.</li>
-<li>A function can call itself through a variable it captures, for recursion: declare the variable first (<code>function(int): int fib = null;</code>), then assign the function to it.</li>
+<li>A function can call itself through a variable it captures, for recursion: declare the variable first, with a stand-in function (<code>function(int): int fib = fn(int n) =&gt; 0;</code>), then assign the real one to it.</li>
 </ul>
 
 ```qiq
@@ -97,7 +97,7 @@ foreach (greeters as greet) {
     println(greet());
 }
 
-function(int): int factorial = null;
+function(int): int factorial = fn(int n) => 0;
 factorial = function(int n): int {
     if (n <= 1) {
         return 1;

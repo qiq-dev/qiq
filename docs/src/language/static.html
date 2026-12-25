@@ -57,7 +57,7 @@ println(Temperature::fromFahrenheit(212.0)->celsius());
 ```
 
 <h2>Static properties</h2>
-<p>A <code>static</code> property holds one value for the class. It can have a literal initializer; without one it starts at zero, <code>false</code>, or <code>null</code>. Read and assign it with <code>ClassName::name</code>, <code>self::name</code>, <code>parent::name</code>, or <code>static::name</code>.</p>
+<p>A <code>static</code> property holds one value for the class. It can have a literal initializer; without one it starts at zero, <code>false</code>, <code>null</code> (for a <code>?</code> type), or empty (for an array or map). A static <code>string</code>, <code>char</code>, or object property, which has nothing to start as, needs an initializer, or a <code>?</code> type. Read and assign it with <code>ClassName::name</code>, <code>self::name</code>, <code>parent::name</code>, or <code>static::name</code>.</p>
 
 ```qiq
 class Counter {
@@ -83,7 +83,7 @@ visits
 <ul>
 <li>Static properties are <code>private</code> by default, like instance properties.</li>
 <li>A subclass shares its parent's static property unless it redeclares it, which gives the subclass its own value. A redeclared static property must keep its type.</li>
-<li>Initializers must be literals, so arrays, maps, and objects start as <code>null</code> and are assigned later.</li>
+<li>Initializers must be literals, or array and map literals of those, so an object is assigned later: declare its property with a <code>?</code> type, as in <code>private static ?Logger logger = null;</code>.</li>
 </ul>
 
 <h2>Late static binding</h2>

@@ -27,11 +27,11 @@ Ada (36)
 ```
 
 <ul>
-<li>Properties without a default (see below) start at zero, <code>false</code>, or <code>null</code> until assigned.</li>
+<li>A property without a default (see below) starts at zero, <code>false</code>, <code>null</code>, or empty, or is set by the constructor: see <a href="#properties">Properties without a default</a>.</li>
 <li>A constructor has no return type. A class without a constructor is created with <code>new ClassName()</code>.</li>
 <li>Objects are references: assigning or passing one shares it.</li>
 <li>Printing an object prints its class name, unless the class has a <code>__toString</code> method (see below).</li>
-<li>Reading a property of <code>null</code>, assigning one, or calling a method on it throws <code>RuntimeException</code>; see <a href="#nullsafe">the nullsafe operator</a> for a way to skip <code>null</code>.</li>
+<li>A variable of a <code>?</code> type, such as <code>?Person</code>, may be <code>null</code>: check it before using <code>-&gt;</code> on it, or use <a href="#nullsafe">the nullsafe operator</a> (see <a href="types.html#null">null and ? types</a>).</li>
 </ul>
 
 <h3>Default values</h3>
@@ -59,7 +59,43 @@ println(mine->currency, mine->items, mine->quantities, yours->items);
 EUR ["tea", "tea"] {"tea" => 2} []
 ```
 
-<p>A default must be a constant: a literal, a class constant, <code>null</code>, or an array or map literal made of those. Set anything else, such as a value worked out from the constructor's arguments, in the constructor. Each object gets its own copy of a default array or map, so <code>yours</code> above has no items. Subclasses get their parents' defaults too.</p>
+<p>A default must be a constant: a literal, a class constant, <code>null</code> (for a <code>?</code> type), or an array or map literal made of those. Set anything else, such as a value worked out from the constructor's arguments, in the constructor. Each object gets its own copy of a default array or map, so <code>yours</code> above has no items. Subclasses get their parents' defaults too.</p>
+
+<h3 id="properties">Properties without a default</h3>
+<p>A property without a default starts as:</p>
+<ul>
+<li>zero or <code>false</code>, for a number or a <code>bool</code>;</li>
+<li><code>null</code>, for a <code>?</code> type such as <code>?string</code> or <code>?Person</code>;</li>
+<li>empty, for an array or a map.</li>
+</ul>
+<p>A <code>string</code>, <code>char</code>, object, tuple, function value, or value of a type parameter (see <a href="generics.html">Generics</a>) has nothing it could start as, so the constructor must set it, on every way through the constructor that doesn't throw. Otherwise it's a compile error: <code>property 'name' has no value until it's set, and a string can't be null: add a constructor that sets it, give it a default, or declare it ?string</code>. Setting it in a method that the constructor calls doesn't count, and neither does a parent's property, which is its own constructor's to set. A promoted constructor parameter is set before the constructor's body. A static property of one of these types needs a default.</p>
+<p>A property that gets its value later, after the object is made, can be declared <code>late</code>. It starts without a value, and reading it before it's set throws <code>RuntimeException</code>:</p>
+
+```qiq
+class Connection {
+    public late string host;
+    public int port = 80;
+
+    function open(string host): void {
+        this->host = host;
+    }
+}
+
+Connection c = new Connection();
+try {
+    println(c->host);
+} catch (RuntimeException e) {
+    println(e->getMessage());
+}
+c->open("example.com");
+println(c->host, c->port);
+```
+```output
+property 'host' is late and was read before it was set
+example.com 80
+```
+
+<p>A <code>late</code> property can't be <code>readonly</code>. A class that <code>json_decode</code> or <code>csv_decode</code> fills in, which has no constructor to set its properties, usually declares them <code>late</code>, or gives them defaults; a value that the text doesn't give, for a property that can't be null, is an error then.</p>
 
 <h2>Visibility</h2>
 <p>Each property and method is <code>public</code>, <code>protected</code>, or <code>private</code>:</p>
@@ -272,7 +308,7 @@ Shape Circle
 <ul>
 <li>Inside a class, <code>self::class</code> is that class, <code>parent::class</code> its parent, and <code>static::class</code> the class a method was called on (see <a href="static.html">late static binding</a>): in a method <code>Model</code> declares, called on a <code>Post</code>, <code>static::class</code> is <code>"Post"</code>.</li>
 <li><code>ClassName::class</code>, <code>self::class</code>, and <code>parent::class</code> are constants, worked out by the compiler; <code>value::class</code> and <code>static::class</code> look the name up when the program runs, which takes a load.</li>
-<li><code>::class</code> on a <code>null</code> object throws <code>RuntimeException</code>, and on a value that isn't an object (<code>5::class</code>) it's a compile error.</li>
+<li><code>::class</code> on a value that may be null (of a <code>?</code> type) or isn't an object (<code>5::class</code>) is a compile error: check a <code>?</code> value for null first.</li>
 <li>When a variable has the same name as a class, <code>Name::class</code> means the class.</li>
 <li>It gives a name only: there's no way to make an object from a string, as PHP's <code>new $name()</code> does.</li>
 </ul>
@@ -283,7 +319,7 @@ Shape Circle
 ```qiq
 class Node {
     public int value;
-    public Node next;
+    public ?Node next = null;
     function __construct(int value) { this->value = value; }
 }
 Node first = new Node(1);
@@ -297,26 +333,22 @@ true false true true
 ```
 
 <h2 id="nullsafe">The nullsafe operator ?-&gt;</h2>
-<p><code>object?-&gt;property</code> and <code>object?-&gt;method()</code> give <code>null</code> when <code>object</code> is <code>null</code>, instead of throwing, and skip the rest of the chain: in <code>user?-&gt;address-&gt;city</code>, nothing after <code>?-&gt;</code> runs when <code>user</code> is <code>null</code>. It's PHP's <code>?-&gt;</code>.</p>
+<p><code>object?-&gt;property</code> and <code>object?-&gt;method()</code>, on an object of a <code>?</code> type, give <code>null</code> when <code>object</code> is <code>null</code>, instead of reading the property or calling the method, and skip the rest of the chain: in <code>user?-&gt;address-&gt;city</code>, nothing after <code>?-&gt;</code> runs when <code>user</code> is <code>null</code>. It's PHP's <code>?-&gt;</code>.</p>
 
 ```qiq
 class Address {
-    public string city;
-    public int floor;
-    function __construct(string city, int floor) { this->city = city; this->floor = floor; }
+    function __construct(public string city, public int floor) {}
 }
 class User {
-    public string name;
-    public Address address;
-    function __construct(string name, Address address = null) { this->name = name; this->address = address; }
+    function __construct(public string name, public ?Address address = null) {}
     function greet(): void { println("hello,", this->name); }
 }
 User ada = new User("Ada", new Address("London", 3));
 User bob = new User("Bob");
-User nobody = null;
-println(ada?->address?->city, bob?->address?->city ?? "no address");
-println(ada?->address?->floor ?? 0, nobody?->address?->floor ?? 0);
-ada?->greet();
+?User nobody = null;
+println(ada->address?->city, bob->address?->city ?? "no address");
+println(ada->address?->floor ?? 0, nobody?->address?->floor ?? 0);
+ada->greet();
 nobody?->greet();
 ```
 ```output
@@ -326,8 +358,9 @@ hello, Ada
 ```
 
 <ul>
-<li>A number or bool can't be <code>null</code> in qiq, so <code>?-&gt;</code> to one needs a default with <code>??</code>: <code>user?-&gt;age ?? 0</code>. With <code>??</code>, the default is used when any <code>?-&gt;</code> in the chain meets <code>null</code>, or (for a string, array, map, or object) when the result is <code>null</code>.</li>
+<li>The result is a <code>?</code> type: <code>user?-&gt;name</code> is a <code>?string</code>, and <code>user?-&gt;age</code> a <code>?int</code>. With <code>??</code> after it, the default is used when any <code>?-&gt;</code> in the chain meets <code>null</code>, or when the result is <code>null</code>, so <code>user?-&gt;age ?? 0</code> is an <code>int</code>.</li>
 <li><code>object?-&gt;method();</code> on its own skips the call when <code>object</code> is <code>null</code>.</li>
+<li><code>?-&gt;</code> on an object that can't be null is a compile error: use <code>-&gt;</code>.</li>
 <li>You can't assign through <code>?-&gt;</code>: <code>user?-&gt;name = "x";</code> is a compile error.</li>
 </ul>
 
@@ -352,7 +385,7 @@ total: €12.50 €12.50 [€12.50]
 
 <ul>
 <li>A subclass can override <code>__toString</code>, and an interface can declare it, so a variable of the interface's type converts with the object's own method.</li>
-<li><code>print</code> writes a <code>null</code> object as <code>null</code>; <code>+</code>, <code>to_string</code>, and <code>sprintf</code> throw <code>RuntimeException</code> for one, as they do for a <code>null</code> string.</li>
+<li><code>print</code> and f-strings write a <code>?Money</code> that's <code>null</code> as <code>null</code>; <code>+</code>, <code>to_string</code>, and <code>sprintf</code> need a <code>Money</code>, so check a <code>?Money</code> for null first.</li>
 <li>Objects inside arrays and maps still print as their class name: <code>print([price])</code> shows <code>[Money]</code>.</li>
 </ul>
 

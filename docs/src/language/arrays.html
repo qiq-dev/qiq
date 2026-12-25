@@ -17,8 +17,9 @@ println(numbers, zeroes, lines, empty);
 
 <ul>
 <li>A literal's element type comes from its elements, which must all have the same type. An empty <code>[]</code> takes its type from where it's used: <code>int[] xs = [];</code>, <code>xs = [];</code>, or an argument of type <code>int[]</code>.</li>
-<li>The size is never part of the type. <code>new type[size]</code> is a convenience for <code>size</code> elements filled with zeros: numbers start at <code>0</code>, booleans at <code>false</code>, and strings, chars, arrays, maps, and objects at <code>null</code>. A negative size throws <code>InvalidArgumentException</code>.</li>
-<li>An array declared without a value starts empty, like a map. To have no array at all, assign <code>null</code>; using a null array throws <code>RuntimeException</code>.</li>
+<li>The size is never part of the type. <code>new type[size]</code> is a convenience for <code>size</code> elements filled with zeros: numbers start at <code>0</code>, booleans at <code>false</code>, <code>?</code> types at <code>null</code>, and arrays and maps empty. A negative size throws <code>InvalidArgumentException</code>.</li>
+<li>Strings, chars, and objects have no value to start as, so <code>new string[3]</code> is an error. Start with <code>[]</code> and append, fill the array with one value with <a href="function.array-repeat.html">array_repeat</a> (<code>array_repeat("", 3)</code>), or make an array whose elements can be null with <code>new ?string[3]</code>.</li>
+<li>An array declared without a value starts empty, like a map. For a variable that may have no array at all, declare it <code>?(int[])</code> (see <a href="types.html#null">null and ? types</a>).</li>
 </ul>
 
 <h2>Reading and changing elements</h2>
@@ -147,7 +148,7 @@ println(grid[1][0]);
 grid[2] = [7, 8, 9];
 println(grid);
 
-int[][] matrix = new int[][2];   // two rows, null until assigned
+int[][] matrix = new int[][2];   // two rows, empty until assigned
 matrix[0] = [1, 0];
 matrix[1] = [0, 1];
 println(matrix);

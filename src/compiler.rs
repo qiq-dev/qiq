@@ -7014,9 +7014,11 @@ impl Emitter {
                     }
                 }
                 StatementKind::Switch { subject, cases, default } => {
+                    let subject_expression = subject;
                     let subject = self.emit_expression(subject, &variables, &mut body)?;
                     // A `?Status` is switched on as a Status (its null goes
-                    // to the default, or throws without one).
+                    // to a `case null`, or the default, or throws without one).
+                    let may_be_null = matches!(subject.value_type, ValueType::OrNull(_));
                     let subject = Value { value_type: self.without_null(subject.value_type), ..subject };
                     // A switch on an enum: its cases are the enum's.
                     let enum_subject = match subject.value_type {
@@ -7033,15 +7035,21 @@ impl Emitter {
                     self.next_label += 1;
                     let end_label = format!("switch.end{id}");
                     let default_label = format!("switch.default{id}");
+                    // The case that `null` goes to, if one lists it.
+                    let null_case = cases.iter().position(|case| case.values.iter().any(|value| matches!(value, Expr::Null)));
+                    let enum_cases: Vec<SwitchCase> = cases
+                        .iter()
+                        .map(|case| SwitchCase { values: case.values.iter().filter(|value| !matches!(value, Expr::Null)).cloned().collect(), body: Vec::new() })
+                        .collect();
                     // Without a default, a switch on an enum must handle every
                     // case; then only null reaches the end, and it throws.
                     let exhaustive = match enum_subject {
                         Some(class_id) if default.is_none() => {
-                            self.check_enum_switch(class_id, cases)?;
+                            self.check_enum_switch(class_id, &enum_cases)?;
                             true
                         }
                         Some(class_id) => {
-                            self.check_enum_switch_values(class_id, cases)?;
+                            self.check_enum_switch_values(class_id, &enum_cases)?;
                             false
                         }
                         None => false,
@@ -7086,12 +7094,16 @@ impl Emitter {
                     for (case_index, case) in cases.iter().enumerate() {
                         for (value_index, value_expression) in case.values.iter().enumerate() {
                             self.open_scope();
-                            let value = self.emit_expecting(
-                                value_expression,
-                                Some(subject.value_type),
-                                &variables,
-                                &mut body,
-                            )?;
+                            let value = if matches!(value_expression, Expr::Null) {
+                                if !may_be_null {
+                                    let type_name = self.type_name(subject.value_type);
+                                    let article = if type_name.starts_with(['a', 'e', 'i', 'o', 'u', 'A', 'E', 'I', 'O']) { "an" } else { "a" };
+                                    return Err(format!("a case value can't be null here: {article} {type_name} can't be null"));
+                                }
+                                Value { value_type: subject.value_type, operand: "null".to_string(), slot: None }
+                            } else {
+                                self.emit_expecting(value_expression, Some(subject.value_type), &variables, &mut body)?
+                            };
                             if value.value_type != subject.value_type {
                                 return Err(format!(
                                     "case value must be {}, found {}",
@@ -7132,16 +7144,29 @@ impl Emitter {
                     let blocks = cases
                         .iter()
                         .enumerate()
-                        .map(|(index, case)| (format!("switch.case{id}.{index}"), &case.body))
-                        .chain(default.iter().map(|statements| (default_label.clone(), statements)));
-                    for (label, statements) in blocks.collect::<Vec<_>>() {
+                        .map(|(index, case)| (format!("switch.case{id}.{index}"), &case.body, null_case != Some(index)))
+                        .chain(default.iter().map(|statements| (default_label.clone(), statements, null_case.is_some())));
+                    for (label, statements, without_null) in blocks.collect::<Vec<_>>() {
                         body.push_str(&format!("{label}:\n"));
                         self.loop_targets.push(LoopTargets {
                             continue_label: None,
                             break_label: end_label.clone(),
                         });
+                        // A ? variable switched on is its type without the ?
+                        // in the cases null doesn't reach, unless they assign it.
+                        let mut case_variables = None;
+                        if let Expr::Variable(name) = subject_expression {
+                            if may_be_null && without_null && !self.boxed.contains(name) && !assigns(statements, name) {
+                                if let Some(variable) = variables.get(name).cloned() {
+                                    let mut scope = variables.clone();
+                                    scope.insert(declared_as(name), Value { value_type: variable.value_type, operand: "null".to_string(), slot: None });
+                                    scope.insert(name.clone(), Value { value_type: subject.value_type, ..variable });
+                                    case_variables = Some(scope);
+                                }
+                            }
+                        }
                         let (case_ir, case_terminated) =
-                            self.emit_block(statements, &variables, return_type, is_main)?;
+                            self.emit_block(statements, case_variables.as_ref().unwrap_or(&variables), return_type, is_main)?;
                         self.loop_targets.pop();
                         body.push_str(&case_ir);
                         if !case_terminated {
@@ -9113,13 +9138,13 @@ impl Emitter {
 
     /// When `value_type` is a type parameter without a bound (in generic
     /// code being checked), the error for treating it as able to be null:
-    /// it could be an int.
+    /// only a ?T can be.
     fn null_for_unbounded(&self, value_type: ValueType, doing: &str) -> Result<(), String> {
         match value_type {
             ValueType::Class(class_id) if self.unbounded_stand_ins.contains(&class_id) => {
                 let name = &self.classes[class_id as usize].name;
                 Err(format!(
-                    "a {name} can't {doing}: {name} could be a type that can't be null, such as int; if it's always an object, say so with a bound, as in {name}: object"
+                    "a {name} can't be null, so it can't {doing}; if it may be null, declare it ?{name}"
                 ))
             }
             _ => Ok(()),
@@ -12552,11 +12577,11 @@ impl Emitter {
                 subject = self.emit_unbox(&subject, body);
             }
         }
-        // A variable matched on is its scalar in the arms only a value
-        // reaches: all but the null arm, and the default when null has its
-        // own arm.
+        // A variable matched on is its scalar, or its type without the ?,
+        // in the arms only a value reaches: all but the null arm, and the
+        // default when null has its own arm.
         let mut narrowed = None;
-        if let (true, Expr::Variable(name)) = (nullable_scalar, subject_expression) {
+        if let (true, Expr::Variable(name)) = (nullable_scalar || may_be_null, subject_expression) {
             if !self.boxed.contains(name) {
                 let mut scope = variables.clone();
                 scope.insert(name.clone(), subject.clone());
@@ -23022,8 +23047,12 @@ mod tests {
             "?string s = \"ab\"; print(len(s)); ?U u = null; u = new U(\"a\"); print(u->name);",
             // ?-> on a scalar gives its ? form; a literal with null gives a ? element type.
             "class N { public int v = 1; } ?N n = null; ?int x = n?->v; print(x ?? 0); ?string[] xs = [\"a\", null]; ys = [null, \"b\"]; ?string y = ys[0]; print(len(xs), y ?? \"-\");",
-            // A match on a ? value can have a null arm.
+            // A match on a ? value can have a null arm, and so can a switch; the
+            // variable is its type without the ? where null can't reach.
             "enum E: string { case A = \"a\"; } ?E e = E::tryFrom(\"a\"); print(match (e) { E::A => 1, null => 0 });",
+            "function d(?string s): string { return match (s) { null => \"none\", \"a\" => \"A\", default => s + \"!\" }; } print(d(\"b\"));",
+            "enum E { case A; case B; } function k(?E v): string { switch (v) { case E::A: return \"A\"; case null: return \"none\"; default: return v->name; } } print(k(E::B));",
+            "function e(?string s): int { switch (s) { case null: return 0; default: return len(s); } } print(e(\"abc\"));",
             // A late property is set after the constructor.
             "class L { public late string s; public function set(): void { this->s = \"x\"; } } L l = new L(); l->set(); print(l->s);",
             "function g(?string x = null): void {} g();",
@@ -23080,6 +23109,9 @@ mod tests {
             ("function f(?U u): string { if (u != null) { return u?->name ?? \"\"; } return \"\"; }", "'u' is a ?U, but here it's been checked or set not to be null, so use -> rather than ?->"),
             ("string s = \"a\"; print(match (s) { null => 1, default => 2 });", "null"),
             ("class L { public readonly late string s; }", "late"),
+            ("string s = \"a\"; switch (s) { case null: print(1); }", "a case value can't be null here: a string can't be null"),
+            ("function e(?string s): int { switch (s) { case \"a\": return 1; default: return len(s); } }", "this ?string may be null, so it can't be measured with len()"),
+            ("function e(?string s): int { switch (s) { case null: return 0; default: s = null; return len(s); } }", "this ?string may be null"),
         ] {
             let source = format!("{class}{source}");
             let error = compile_source(&source).unwrap_err();
@@ -23218,11 +23250,11 @@ mod tests {
             ("interface Repo<T> { function find(): T; } class R implements Repo<string> { function find(): int { return 1; } }", "method 'R::find' does not match the signature declared by interface 'Repo<string>'"),
             ("interface Cmp<T> { function compareTo(T other): int; } function top<T: Cmp<T>>(T[] items): T { return items[0]; } print(top([new Plain()]));", "top's type parameter T must be a Cmp<Plain>, but Plain isn't one"),
             ("class B<T: Box<int>> {}", "a bound can't be a generic class; it can be a generic interface"),
-            // An unbounded T could be an int, so it can't be null.
-            ("function g<T>(T x): bool { return x == null; }", "function 'g<T>': a T can't be compared with null: T could be a type that can't be null, such as int"),
+            // A T can't be null; a ?T can.
+            ("function g<T>(T x): bool { return x == null; }", "function 'g<T>': a T can't be null, so it can't be compared with null; if it may be null, declare it ?T"),
             ("function g<T>(): T { return null; }", "a T can't be null"),
             ("function g<T>(T x): T { return true ? x : null; }", "a T can't be null"),
-            ("function g<T>(T x, T y): T { return x ?? y; }", "a T can't have a ?? fallback"),
+            ("function g<T>(T x, T y): T { return x ?? y; }", "a T can't be null, so it can't have a ?? fallback"),
             ("class B<T> { public T value = null; }", "1:180: a T can't be null"),
             ("print(1 instanceof Box);", "instanceof can't test for generic class Box"),
             ("function f<T, T>(T x): void {}", "type parameter 'T' is declared more than once"),

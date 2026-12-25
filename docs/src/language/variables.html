@@ -52,8 +52,8 @@ println(total, names);
 ```qiq
 class Node {
     public int value;
-    public Node next;
-    function __construct(int value, Node next = null) {
+    public ?Node next;
+    function __construct(int value, ?Node next = null) {
         this->value = value;
         this->next = next;
     }
@@ -61,7 +61,7 @@ class Node {
 
 Node list = new Node(1, new Node(2, new Node(3)));
 int total = 0;
-Node current = list;
+?Node current = list;
 while (current != null) {
     total += current->value;
     current = current->next;
@@ -107,7 +107,7 @@ println(scores, seen, greeting);
 <div class="note"><strong>Note:</strong> PHP's <code>++</code> and <code>--</code> can be used inside expressions, where <code>$i++</code> and <code>++$i</code> give different values; qiq allows them only as statements, which is where they're clear. PHP also treats a missing array key as 0 or <code>""</code> in <code>$counts[$word]++</code>, with a warning; qiq throws instead.</div>
 
 <h2>null</h2>
-<p>A string, char, array, map, or object variable can hold <code>null</code>, meaning no value: assign it with <code>name = null;</code> or declare <code>Node head = null;</code>. Properties, array elements, map values, arguments, and return values of those types can be <code>null</code> too. Test for it with <code>== null</code>; using a null value, such as calling a method on it, throws <code>RuntimeException</code>. Numbers and bools can't be <code>null</code>.</p>
+<p>A variable can hold <code>null</code>, meaning no value, only if its type is a <code>?</code> type: declare <code>?Node head = null;</code> or <code>?string name = null;</code>, then assign it a value later. A <code>Node</code> or <code>string</code> variable always has a value. Test a <code>?</code> variable with <code>== null</code> before using it; see <a href="types.html#null">null and ? types</a>.</p>
 
 <h2>Scope</h2>
 <p>A variable is visible from its declaration to the end of the block that contains it. An assignment inside an <code>if</code>, loop, or <code>switch</code> updates a variable declared outside it, while a variable declared inside a block is visible only within that block. Each function has its own variables; top-level variables aren't visible inside functions.</p>

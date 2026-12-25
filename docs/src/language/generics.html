@@ -351,7 +351,21 @@ println(groupBy([1, 2, 3, 4], fn(n) => n % 2 == 0));
 <p>The compiler makes a copy of a generic class or function for each set of type arguments the program uses, with the types filled in, so generic code runs exactly as fast as code written for those types: a <code>Stack&lt;int&gt;</code> stores plain ints. Generic code is also checked once on its own, even if nothing uses it, with each <code>T</code> standing for its bound, or for a type with no methods; a mistake shows up there rather than at some later use.</p>
 
 <h2>Type parameters and null</h2>
-<p>A <code>T</code> without a bound could be a type that can't be null, such as <code>int</code>, so generic code can't treat it as able to be null: comparing it with <code>null</code>, setting it to <code>null</code>, and giving it a <code>??</code> fallback are errors, such as <code>a T can't be compared with null: T could be a type that can't be null, such as int</code>. A <code>T</code> with a bound is always an object, so it can be <code>null</code>; when any object type will do, the bound <code>T: object</code> says so, and allows <code>null</code>. <code>??</code> on a map or array element of type <code>T</code> (<code>items[key] ?? fallback</code>) works either way, since it tests for a missing key or index.</p>
+<p>A <code>T</code>, like any other type, can't be null: comparing it with <code>null</code>, setting it to <code>null</code>, and giving it a <code>??</code> fallback are errors, such as <code>a T can't be null, so it can't be compared with null; if it may be null, declare it ?T</code>. Write <code>?T</code> for a value that may be null: a <code>?T</code> is a <code>T</code> or <code>null</code>, whatever <code>T</code> is, so a <code>?int</code> for a <code>Box&lt;int&gt;</code> and a <code>?User</code> for a <code>Box&lt;User&gt;</code>. A type argument can be a <code>?</code> type too, as in <code>Box&lt;?string&gt;</code>. <code>??</code> on a map or array element of type <code>T</code> (<code>items[key] ?? fallback</code>) works either way, since it tests for a missing key or index.</p>
+
+```qiq
+function first<T>(T[] items): ?T {
+    if (len(items) == 0) {
+        return null;
+    }
+    return items[0];
+}
+
+println(first([3, 4]) ?? 0, first<string>([]) ?? "none");
+```
+```output
+3 none
+```
 
 <h2>Reading rows and JSON into a type parameter</h2>
 <p><a href="function.json-decode.html">json_decode</a>, <a href="function.csv-decode.html">csv_decode</a>, and a database's <a href="class.database.html#objects">queryAs</a> and <code>queryOneAs</code> (and a cursor's <code>nextAs</code> and <code>fetchAs</code>) create objects of the class their result is used as, and in generic code that can be a type parameter: <code>T</code>, <code>T[]</code>, or <code>map[string, T]</code>. Each copy the compiler makes reads into its own class, so one generic class can load several; and with <a href="class.database.html#writing">insertAs and updateAs</a>, save them too:</p>
@@ -366,7 +380,7 @@ class User {
 class Repository<T: object> {
     function __construct(private Database db, private string table) {}
 
-    function find(int id): T {
+    function find(int id): ?T {
         return this->db->queryOneAs("select * from " + this->table + " where id = ?", id);
     }
 
@@ -388,7 +402,7 @@ db->execute("create table users (id integer primary key, name text)");
 Repository<User> users = new Repository<User>(db, "users");
 users->save(new User(0, "Ada"));
 users->save(new User(0, "Grace"));
-println(users->find(2)->name, len(users->all()));
+println(users->find(2)?->name, len(users->all()));
 println(decode<User>("[{\"id\": 3, \"name\": \"Linus\"}]")[0]->name);
 ```
 ```output
@@ -402,7 +416,7 @@ Linus
 <ul>
 <li>A generic class's static property can be read with its type arguments (<code>Box&lt;int&gt;::count</code>), but only assigned inside the class, with <code>self::</code>.</li>
 <li>A constructor's type parameters are its class's.</li>
-<li><code>?T</code> isn't allowed, since <code>T</code> may already be a type that can be null. <code>instanceof</code> can't test for a generic class.</li>
+<li><code>instanceof</code> can't test for a generic class.</li>
 <li>A generic function can't be used as a function value.</li>
 <li>Type arguments are exact: a <code>Stack&lt;Dog&gt;</code> isn't a <code>Stack&lt;Animal&gt;</code>, even when a <code>Dog</code> is an <code>Animal</code>.</li>
 </ul>

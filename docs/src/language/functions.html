@@ -22,6 +22,7 @@ announce("done");
 ```
 
 <ul>
+<li>A function that may have nothing to return returns a <a href="types.html#null"><code>?</code> type</a>, such as <code>?User</code>, and gives <code>null</code> for nothing; a function returning <code>User</code> can't return <code>null</code>.</li>
 <li>A non-void function must return a value on every path; the compiler checks this. A path may also end by throwing an exception, by an infinite <code>while (true)</code> loop, or by a <code>switch</code> whose every branch returns.</li>
 <li>A <code>void</code> function may use <code>return;</code> or simply reach the end of its body.</li>
 <li>Functions can be called before they're declared in the file.</li>
@@ -47,7 +48,7 @@ act returned null
 ```
 
 <h2>Optional parameters</h2>
-<p>A parameter with a default value is optional. Optional parameters come after the required ones. A default must be a literal of the parameter's type, <code>null</code> for a string, char, array, map, or object parameter, or an empty <code>[]</code> or <code>{}</code> for an array or map parameter. Each call that leaves out such an argument gets a new empty array or map, so a function that changes it doesn't affect later calls (unlike Python's mutable defaults).</p>
+<p>A parameter with a default value is optional. Optional parameters come after the required ones. A default must be a literal of the parameter's type, <code>null</code> for a parameter of a <code>?</code> type, or an empty <code>[]</code> or <code>{}</code> for an array or map parameter. Each call that leaves out such an argument gets a new empty array or map, so a function that changes it doesn't affect later calls (unlike Python's mutable defaults).</p>
 
 ```qiq
 function greet(string name, string greeting = "Hello", int times = 1): void {

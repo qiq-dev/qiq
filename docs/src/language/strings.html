@@ -54,7 +54,7 @@ Tea: 12 left, 40 sold
 TEA costs 7 for two
 ```
 
-<p>Values become text as <a href="function.to-string.html"><code>to_string</code></a> makes them: ints and doubles as <code>print</code> writes them, bools as <code>true</code> and <code>false</code>, and objects through their <code>__toString</code> method. A null string or object becomes <code>null</code>. An array, a map, or an object without <code>__toString</code> is a compile error; convert it first, with <code>implode</code> or <code>json_encode</code>.</p>
+<p>Values become text as <a href="function.to-string.html"><code>to_string</code></a> makes them: ints and doubles as <code>print</code> writes them, bools as <code>true</code> and <code>false</code>, and objects through their <code>__toString</code> method. A <code>?</code> value that's <code>null</code> becomes <code>null</code>. An array, a map, or an object without <code>__toString</code> is a compile error; convert it first, with <code>implode</code> or <code>json_encode</code>.</p>
 <p>After a <code>:</code>, a format spec says how to write the value, as in <a href="function.sprintf.html"><code>sprintf</code></a> without the <code>%</code>: <code>{price:.2f}</code> for two decimals, <code>{count:5d}</code> for a width of 5, <code>{name:-10s}</code> to pad on the right, <code>{n:x}</code> for hexadecimal. A spec that <code>sprintf</code> can't use is a compile error.</p>
 
 ```qiq

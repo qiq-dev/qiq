@@ -260,6 +260,7 @@ ok not found error
 <li>The value can be an <code>int</code>, <code>double</code>, <code>bool</code>, <code>byte</code>, <code>string</code>, <code>char</code>, or <a href="enums.html">enum</a>. Case values are expressions of the same type, tested in order; the switch value is evaluated once. For an enum, they must be its cases, and a switch without a <code>default</code> must handle all of them.</li>
 <li>Duplicate literal case values are an error, and so is a case with no statements, because it would silently do nothing (this catches PHP-style stacked <code>case 1: case 2:</code>). Write <code>break;</code> for a case that deliberately does nothing.</li>
 <li><code>default</code> can appear anywhere, at most once.</li>
+<li>The value can also be a <code>?string</code>, <code>?char</code>, or <code>?</code> enum. A <code>case null</code> handles null; without one, null goes to the <code>default</code>, or to nothing (for an enum, it throws). A variable switched on is its type without the <code>?</code> in the cases null can't reach, as for <a href="#match">match</a>, unless the case assigns to it.</li>
 <li>A switch with a <code>default</code> in which every branch returns or throws ends a function's code path, and so does such a switch on an enum that handles every case.</li>
 </ul>
 
@@ -297,8 +298,8 @@ off not found
 <li>The value can be an <code>int</code>, <code>double</code>, <code>bool</code>, <code>byte</code>, <code>string</code>, <code>char</code>, or <a href="enums.html">enum</a>, as for <code>switch</code>. It's evaluated once, and only the chosen arm's result is.</li>
 <li>The arms' results must have the same type. The match has the type it's used as, such as a variable's or a return type, or else its first arm's; an arm can be <code>null</code> where that type allows it.</li>
 <li>Without a <code>default</code>, a match on an enum must handle every case, as a switch must. Any other value that matches no arm throws <code>UnhandledMatchException</code>, as in <code>no match arm for 7</code>.</li>
-<li>The value can also be one that may be null: a <code>?int</code>, <code>?double</code>, <code>?bool</code> or <code>?byte</code>, or a <code>string</code> or enum, which can always be null. A <code>null</code> arm handles null; without one, null goes to the <code>default</code>, or throws <code>no match arm for null</code>.</li>
-<li>A <code>?int</code> (or other nullable scalar) variable matched on is its <code>int</code> in the arms null can't reach: every arm but the one listing <code>null</code>, and the <code>default</code> when there's a <code>null</code> arm. See the example below.</li>
+<li>The value can also be of a <code>?</code> type, such as <code>?int</code>, <code>?string</code>, or a <code>?</code> enum. A <code>null</code> arm handles null; without one, null goes to the <code>default</code>, or throws <code>no match arm for null</code>. A <code>null</code> arm on a value that can't be null is an error.</li>
+<li>A <code>?</code> variable matched on is its type without the <code>?</code> (a <code>?int</code> is its <code>int</code>) in the arms null can't reach: every arm but the one listing <code>null</code>, and the <code>default</code> when there's a <code>null</code> arm. See the example below.</li>
 <li><code>match</code> is a keyword only before <code>(...) {</code>, so it can still name a function or variable.</li>
 </ul>
 

@@ -15,8 +15,6 @@ def param(name, type_, description, default=None, variadic=False):
     return entry
 
 
-NULL_STRING = "<code>RuntimeException</code> if a string argument is <code>null</code> (for example an unset element of a <code>new string[n]</code> array)."
-
 _CTYPES = ["ctype_digit", "ctype_alpha", "ctype_alnum", "ctype_space", "ctype_upper", "ctype_lower", "ctype_xdigit", "ctype_punct"]
 
 
@@ -31,7 +29,7 @@ def _ctype(name, purpose, characters, code, output):
         "Like PHP's, it recognizes ASCII characters only, so any other character makes it <code>false</code>. "
         "It takes a <code>char</code> as well as a <code>string</code>.",
         "return_description": "<code>true</code> or <code>false</code>; <code>false</code> for <code>\"\"</code>.",
-        "errors": [NULL_STRING],
+        "errors": [],
         "examples": [{"title": "Example", "code": code, "output": output}],
         "see_also": [other for other in _CTYPES if other != name] + ["ord"],
     }
@@ -68,7 +66,7 @@ STRINGS = {
             "returns": "string",
             "description": "Returns the characters of <code>text</code> starting at <code>start</code>, at most <code>length</code> of them. Positions and lengths count characters, not bytes, following PHP's rules for negative values. <code>text[start:end]</code> is shorter for a slice by position (see <a href=\"strings.html#slicing\">Indexing and slicing</a>).",
             "return_description": "The extracted part, or an empty string when <code>start</code> is past the end or the range is empty.",
-            "errors": [NULL_STRING],
+            "errors": [],
             "examples": [
                 {
                     "title": "Positive and negative positions",
@@ -91,7 +89,6 @@ STRINGS = {
             "return_description": "The character position, counting from the start of <code>haystack</code> (not from <code>offset</code>), or <code>-1</code> if <code>needle</code> isn't found. An empty <code>needle</code> is found at <code>offset</code>.",
             "errors": [
                 "<code>InvalidArgumentException</code> if <code>offset</code> is outside the string.",
-                NULL_STRING,
             ],
             "examples": [
                 {
@@ -110,7 +107,7 @@ STRINGS = {
             "returns": "bool",
             "description": "Checks whether <code>needle</code> occurs anywhere in <code>haystack</code>. The comparison is case-sensitive.",
             "return_description": "<code>true</code> if <code>needle</code> occurs in <code>haystack</code>, otherwise <code>false</code>. An empty <code>needle</code> is always found.",
-            "errors": [NULL_STRING],
+            "errors": [],
             "examples": [
                 {
                     "title": "Basic use",
@@ -127,7 +124,7 @@ STRINGS = {
             "returns": "int",
             "description": "Returns -1 if <code>a</code> sorts before <code>b</code>, 0 if they're the same, and 1 if it sorts after, comparing by Unicode code point as <code>&lt;</code> does, like PHP 8.2's <code>strcmp</code>. It's what a <a href=\"function.usort.html\">usort</a> comparison returns to sort by a string.",
             "return_description": "-1, 0, or 1.",
-            "errors": [NULL_STRING],
+            "errors": [],
             "examples": [
                 {
                     "title": "Sorting by name",
@@ -144,7 +141,7 @@ STRINGS = {
             "returns": "bool",
             "description": "Checks whether <code>haystack</code> begins with <code>needle</code>. The comparison is case-sensitive.",
             "return_description": "<code>true</code> if <code>haystack</code> starts with <code>needle</code>, otherwise <code>false</code>. Every string starts with the empty string.",
-            "errors": [NULL_STRING],
+            "errors": [],
             "examples": [
                 {
                     "title": "Checking a prefix",
@@ -162,7 +159,7 @@ STRINGS = {
             "returns": "bool",
             "description": "Checks whether <code>haystack</code> ends with <code>needle</code>. The comparison is case-sensitive.",
             "return_description": "<code>true</code> if <code>haystack</code> ends with <code>needle</code>, otherwise <code>false</code>. Every string ends with the empty string.",
-            "errors": [NULL_STRING],
+            "errors": [],
             "examples": [
                 {
                     "title": "Checking a file extension",
@@ -183,7 +180,7 @@ STRINGS = {
             "returns": "string",
             "description": "Returns <code>subject</code> with every occurrence of <code>search</code> replaced by <code>replace</code>, scanning from left to right. The argument order is PHP's: what to find, what to put, where.",
             "return_description": "The resulting string. If <code>search</code> is empty, <code>subject</code> is returned unchanged.",
-            "errors": [NULL_STRING],
+            "errors": [],
             "examples": [
                 {
                     "title": "Replacing text",
@@ -243,7 +240,6 @@ STRINGS = {
             "errors": [
                 "When <code>format</code> is a string literal, the compiler checks it: an unknown specifier, or fewer values than the placeholders use, is a compile error. Values must be ints, doubles, bools, bytes, strings, or chars.",
                 "<code>InvalidArgumentException</code> for the same mistakes in a format that isn't a literal, and for <code>%c</code> with a number that isn't a Unicode code point.",
-                "<code>RuntimeException</code> if a string value or the format is <code>null</code>.",
             ],
             "examples": [
                 {
@@ -275,7 +271,7 @@ STRINGS = {
             "returns": "string",
             "description": "Returns <code>text</code> repeated <code>times</code> times.",
             "return_description": "The repeated string.",
-            "errors": ["<code>InvalidArgumentException</code> if <code>times</code> is negative.", NULL_STRING],
+            "errors": ["<code>InvalidArgumentException</code> if <code>times</code> is negative."],
             "examples": [
                 {
                     "title": "Drawing a line",
@@ -292,7 +288,7 @@ STRINGS = {
             "returns": "string",
             "description": "Returns <code>text</code> with its letters converted to uppercase. Latin (ASCII, Latin-1, and Latin Extended-A), Greek, and Cyrillic letters are converted; other characters are unchanged.",
             "return_description": "The uppercased string.",
-            "errors": [NULL_STRING],
+            "errors": [],
             "examples": [
                 {
                     "title": "Several scripts",
@@ -310,7 +306,7 @@ STRINGS = {
             "returns": "string",
             "description": "Returns <code>text</code> with its letters converted to lowercase. Latin, Greek, and Cyrillic letters are converted; other characters are unchanged.",
             "return_description": "The lowercased string.",
-            "errors": [NULL_STRING],
+            "errors": [],
             "examples": [
                 {
                     "title": "Basic use",
@@ -327,7 +323,7 @@ STRINGS = {
             "returns": "string",
             "description": "Returns <code>text</code> with its first character converted to uppercase, using the same rules as <code>strtoupper</code>.",
             "return_description": "The resulting string.",
-            "errors": [NULL_STRING],
+            "errors": [],
             "examples": [{"title": "Basic use", "code": 'println(ucfirst("élan"));\nprintln(ucfirst("hello world"));', "output": "Élan\nHello world"}],
             "see_also": ["strtoupper", "strtolower"],
         },
@@ -338,7 +334,7 @@ STRINGS = {
             "returns": "string",
             "description": "Returns the characters of <code>text</code> in reverse order. Unlike PHP's byte-wise <code>strrev</code>, multi-byte UTF-8 characters stay intact.",
             "return_description": "The reversed string.",
-            "errors": [NULL_STRING],
+            "errors": [],
             "examples": [{"title": "Basic use", "code": 'println(strrev("añb界"));', "output": "界bña"}],
             "see_also": ["substr"],
         },
@@ -352,7 +348,7 @@ STRINGS = {
             "returns": "string",
             "description": "Returns <code>text</code> with leading and trailing characters from <code>characters</code> removed.",
             "return_description": "The trimmed string.",
-            "errors": [NULL_STRING],
+            "errors": [],
             "examples": [
                 {
                     "title": "Whitespace and other characters",
@@ -374,7 +370,7 @@ STRINGS = {
             "returns": "string[]",
             "description": "Splits <code>text</code> at each occurrence of <code>separator</code>, following PHP's rules.",
             "return_description": "The pieces. A <code>text</code> without the separator gives a one-element array.",
-            "errors": ["<code>InvalidArgumentException</code> if <code>separator</code> is empty.", NULL_STRING],
+            "errors": ["<code>InvalidArgumentException</code> if <code>separator</code> is empty."],
             "examples": [
                 {
                     "title": "Splitting and limiting",
@@ -391,9 +387,7 @@ STRINGS = {
             "returns": "string",
             "description": "Joins the strings in <code>pieces</code> with <code>separator</code> between each pair.",
             "return_description": "The joined string; an empty string for an empty array.",
-            "errors": [
-                "<code>RuntimeException</code> if <code>pieces</code> or one of its elements is <code>null</code>.",
-            ],
+            "errors": [],
             "examples": [
                 {
                     "title": "Joining words",
@@ -414,7 +408,7 @@ STRINGS = {
             "returns": "string[]",
             "description": "Returns <code>text</code> in pieces of <code>length</code> characters, in order; the last piece holds what's left, so it may be shorter. Characters, not bytes, are counted, so <code>\"é\"</code> stays whole (PHP's <code>mb_str_split</code>). To go through a string one character at a time, <code>foreach</code> over it gives its <code>char</code>s without making an array.",
             "return_description": "The pieces; <code>[]</code> for <code>\"\"</code>.",
-            "errors": ["<code>InvalidArgumentException</code> if <code>length</code> is less than 1.", NULL_STRING],
+            "errors": ["<code>InvalidArgumentException</code> if <code>length</code> is less than 1."],
             "examples": [{"title": "Pieces of two, and of one", "code": 'println(str_split("abcde", 2));\nprintln(str_split("héllo"));', "output": '["ab", "cd", "e"]\n["h", "é", "l", "l", "o"]'}],
             "see_also": ["explode", "substr"],
         },
@@ -425,7 +419,7 @@ STRINGS = {
             "returns": "int",
             "description": "Returns the Unicode code point of <code>text</code>'s first character: <code>ord('a')</code> is <code>97</code> and <code>ord('é')</code> is <code>233</code>, as PHP's <code>mb_ord</code> gives (PHP's <code>ord</code> gives the first byte instead). It takes a <code>char</code> as well as a <code>string</code>. <code>to_int('7')</code> is the value of a digit, <code>7</code>; <code>ord('7')</code> is its code point, <code>55</code>.",
             "return_description": "The code point, from 1 to 1114111.",
-            "errors": ["<code>InvalidArgumentException</code> if <code>text</code> is <code>\"\"</code>.", NULL_STRING],
+            "errors": ["<code>InvalidArgumentException</code> if <code>text</code> is <code>\"\"</code>."],
             "examples": [
                 {
                     "title": "Code points, and a letter's place in the alphabet",
@@ -476,7 +470,7 @@ STRINGS = {
             "returns": "byte[]",
             "description": "Returns the UTF-8 encoding of <code>text</code>, one element per byte.",
             "return_description": "The bytes. A character outside ASCII takes two to four bytes.",
-            "errors": [NULL_STRING],
+            "errors": [],
             "examples": [{"title": "Encoding a string", "code": 'println(string_to_bytes("héllo"));', "output": "[104, 195, 169, 108, 108, 111]"}],
             "see_also": ["bytes_to_string", "file_put_bytes"],
         },
@@ -489,7 +483,6 @@ STRINGS = {
             "return_description": "The decoded string.",
             "errors": [
                 "<code>InvalidUtf8Exception</code> if the bytes aren't valid UTF-8 or contain a <code>0</code> byte (qiq strings can't hold one). Overlong forms, UTF-16 surrogates, and code points above U+10FFFF aren't valid.",
-                "<code>RuntimeException</code> if <code>bytes</code> is <code>null</code>.",
             ],
             "examples": [
                 {
@@ -596,7 +589,7 @@ no config file, using defaults
             "returns": "bool",
             "description": "Checks whether anything exists at <code>path</code>.",
             "return_description": "<code>true</code> if a file or directory exists at <code>path</code>, otherwise <code>false</code>. It never throws for a missing or inaccessible path.",
-            "errors": ["<code>RuntimeException</code> if <code>path</code> is <code>null</code>."],
+            "errors": [],
             "examples": [
                 {
                     "title": "Guarding a read",
@@ -613,7 +606,7 @@ no config file, using defaults
             "returns": "bool",
             "description": "Checks whether <code>path</code> exists and is a regular file.",
             "return_description": "<code>true</code> for a regular file; <code>false</code> for a directory or a missing path.",
-            "errors": ["<code>RuntimeException</code> if <code>path</code> is <code>null</code>."],
+            "errors": [],
             "examples": [
                 {
                     "title": "Files and directories",
@@ -630,7 +623,7 @@ no config file, using defaults
             "returns": "bool",
             "description": "Checks whether <code>path</code> exists and is a directory.",
             "return_description": "<code>true</code> for a directory; <code>false</code> for a file or a missing path.",
-            "errors": ["<code>RuntimeException</code> if <code>path</code> is <code>null</code>."],
+            "errors": [],
             "examples": [{"title": "Basic use", "code": 'println(is_dir("."), is_dir("missing"));', "output": "true false"}],
             "see_also": ["is_file", "scandir"],
         },
@@ -680,7 +673,7 @@ no config file, using defaults
             "returns": "int",
             "description": "Writes <code>data</code> to the file at <code>path</code> exactly as given.",
             "return_description": "The number of bytes written.",
-            "errors": FILE_ERRORS + ["<code>RuntimeException</code> if <code>data</code> is <code>null</code>."],
+            "errors": FILE_ERRORS,
             "examples": [
                 {
                     "title": "Copying a file byte for byte",
@@ -697,7 +690,7 @@ no config file, using defaults
             "returns": "string",
             "description": "Gives the name at the end of <code>path</code>, ignoring trailing slashes. It works on the text alone and doesn't look at the disk.",
             "return_description": "The last part: <code>c</code> for <code>/a/b/c/</code>. <code>/</code> for <code>/</code>, and <code>.</code> for an empty path.",
-            "errors": ["<code>RuntimeException</code> if <code>path</code> is <code>null</code>."],
+            "errors": [],
             "examples": [{"title": "Basic use", "code": 'println(basename("/home/ada/notes.txt"), basename("src/"), basename("/"));', "output": "notes.txt src /"}],
             "notes": ["Unlike PHP's <code>basename</code>, there's no suffix parameter; take the extension off with <code>path_ext</code>."],
             "see_also": ["dirname", "path_ext", "path_join"],
@@ -709,7 +702,7 @@ no config file, using defaults
             "returns": "string",
             "description": "Gives the directory part of <code>path</code>: everything before the last part, ignoring trailing slashes, cleaned as <code>path_clean</code> does. It works on the text alone.",
             "return_description": "The directory: <code>/a/b</code> for <code>/a/b/c/</code>, <code>/</code> for <code>/a</code>, and <code>.</code> for a path with one part. <code>path_join(dirname(p), basename(p))</code> is <code>path_clean(p)</code>.",
-            "errors": ["<code>RuntimeException</code> if <code>path</code> is <code>null</code>."],
+            "errors": [],
             "examples": [{"title": "Basic use", "code": 'println(dirname("/home/ada/notes.txt"), dirname("src/main.qiq"), dirname("main.qiq"));', "output": "/home/ada src ."}],
             "see_also": ["basename", "path_join", "path_clean"],
         },
@@ -720,7 +713,7 @@ no config file, using defaults
             "returns": "string",
             "description": "Gives the extension of the last part of <code>path</code>: from its last <code>.</code> to the end.",
             "return_description": "The extension with its dot, such as <code>.gz</code> for <code>backup.tar.gz</code>; <code>\"\"</code> when there's none, or when the name's only dot is its first character, as in <code>.bashrc</code>.",
-            "errors": ["<code>RuntimeException</code> if <code>path</code> is <code>null</code>."],
+            "errors": [],
             "examples": [
                 {
                     "title": "Basic use",
@@ -742,7 +735,7 @@ no config file, using defaults
             "returns": "string",
             "description": "Joins the parts with <code>/</code> and cleans the result as <code>path_clean</code> does. Empty parts are skipped. An absolute part doesn't start the path again: <code>path_join(\"a\", \"/b\")</code> is <code>a/b</code>.",
             "return_description": "The joined path, or <code>\"\"</code> when every part is empty (or there are none).",
-            "errors": ["<code>RuntimeException</code> if a part is <code>null</code>."],
+            "errors": [],
             "examples": [
                 {
                     "title": "Basic use",
@@ -760,7 +753,7 @@ no config file, using defaults
             "returns": "string",
             "description": "Gives the shortest path to the same place, by the text alone: one <code>/</code> between parts, no <code>.</code> parts, no trailing slash, and each <code>..</code> removed along with the part before it. At the root, <code>..</code> stays at the root; a relative path keeps the <code>..</code> parts it can't remove.",
             "return_description": "The cleaned path; <code>.</code> for an empty one.",
-            "errors": ["<code>RuntimeException</code> if <code>path</code> is <code>null</code>."],
+            "errors": [],
             "examples": [{"title": "Basic use", "code": 'println(path_clean("a//b/./../c/"), path_clean("/../x"), path_clean("../../a"), path_clean(""));', "output": "a/c /x ../../a ."}],
             "notes": ["The text alone decides, so <code>a/..</code> becomes <code>.</code> even when <code>a</code> is a symbolic link elsewhere. To resolve links, use <code>realpath</code>."],
             "see_also": ["path_join", "realpath", "path_rel"],
@@ -772,7 +765,7 @@ no config file, using defaults
             "returns": "bool",
             "description": "Checks whether <code>path</code> starts with <code>/</code>.",
             "return_description": "<code>true</code> for an absolute path; <code>false</code> for a relative one, which starts from the current directory.",
-            "errors": ["<code>RuntimeException</code> if <code>path</code> is <code>null</code>."],
+            "errors": [],
             "examples": [{"title": "Basic use", "code": 'println(path_is_absolute("/etc/hosts"), path_is_absolute("notes.txt"));', "output": "true false"}],
             "see_also": ["realpath", "getcwd"],
         },
@@ -785,7 +778,6 @@ no config file, using defaults
             "return_description": "The relative path, such as <code>../c</code> from <code>a/b</code> to <code>a/c</code>; <code>.</code> when they're the same.",
             "errors": [
                 "<code>InvalidArgumentException</code> if one path is absolute and the other relative, or if <code>base</code> climbs above where it starts (as <code>..</code> does), so no relative path leads from it.",
-                "<code>RuntimeException</code> if a path is <code>null</code>.",
             ],
             "examples": [{"title": "Basic use", "code": 'println(path_rel("/srv/app", "/srv/app/static/site.css"));\nprintln(path_rel("/srv/app/static", "/srv/data"));', "output": "static/site.css\n../../data"}],
             "see_also": ["path_join", "realpath"],
@@ -1088,7 +1080,7 @@ GENERAL = {
             "returns": "int",
             "description": "Returns the number of characters in a string, the number of elements in an array, or the number of entries in a map, like Python's <code>len</code>. For a string, characters are Unicode characters, not bytes, so <code>len(\"héllo\")</code> is <code>5</code>.",
             "return_description": "The length.",
-            "errors": ["<code>RuntimeException</code> if the value is <code>null</code>. Passing any other type, such as an <code>int</code>, is a compile error."],
+            "errors": ["Passing any other type, such as an <code>int</code>, is a compile error."],
             "examples": [
                 {
                     "title": "Strings, arrays, and maps",
@@ -1115,7 +1107,7 @@ GENERAL = {
             "examples": [
                 {
                     "title": "Freeing a cycle",
-                    "code": 'class Node {\n    public Node next;\n}\n\nfunction makeRing(): void {\n    Node a = new Node();\n    Node b = new Node();\n    a->next = b;\n    b->next = a;\n}\n\nmakeRing();\nprintln(gc_collect_cycles());\nprintln(gc_collect_cycles());',
+                    "code": 'class Node {\n    public ?Node next = null;\n}\n\nfunction makeRing(): void {\n    Node a = new Node();\n    Node b = new Node();\n    a->next = b;\n    b->next = a;\n}\n\nmakeRing();\nprintln(gc_collect_cycles());\nprintln(gc_collect_cycles());',
                     "output": "2\n0",
                 }
             ],
@@ -1267,7 +1259,7 @@ DATES = {
             "returns": "string",
             "description": "Formats <code>timestamp</code> as local time in the current timezone, using PHP's format letters. Characters that aren't format letters are copied unchanged.",
             "return_description": "The formatted date.",
-            "errors": ["<code>InvalidArgumentException</code> if the timestamp is outside the range the calendar can represent.", NULL_STRING],
+            "errors": ["<code>InvalidArgumentException</code> if the timestamp is outside the range the calendar can represent."],
             "examples": [
                 {
                     "title": "Common formats",
@@ -1292,7 +1284,7 @@ DATES = {
             "returns": "string",
             "description": "Like <code>date</code>, but always formats the time in UTC: <code>e</code> prints <code>UTC</code>, <code>T</code> prints <code>GMT</code>, and offsets are zero.",
             "return_description": "The formatted date.",
-            "errors": ["<code>InvalidArgumentException</code> if the timestamp is outside the range the calendar can represent.", NULL_STRING],
+            "errors": ["<code>InvalidArgumentException</code> if the timestamp is outside the range the calendar can represent."],
             "examples": [
                 {
                     "title": "Timestamps before and after 1970",
@@ -1374,7 +1366,7 @@ DATES = {
 </ul>
 <p>Without <code>Z</code> or an offset, the time is local, in the current timezone.</p>""",
             "return_description": "The timestamp.",
-            "errors": ["<code>InvalidArgumentException</code> if the text isn't one of the forms above, or names a date or time that doesn't exist (such as February 30 or 25:00).", NULL_STRING],
+            "errors": ["<code>InvalidArgumentException</code> if the text isn't one of the forms above, or names a date or time that doesn't exist (such as February 30 or 25:00)."],
             "examples": [
                 {
                     "title": "Dates with and without offsets",
@@ -1392,7 +1384,7 @@ DATES = {
             "returns": "void",
             "description": "Sets the timezone used by <code>date</code>, <code>mktime</code>, and <code>strtotime</code> for the rest of the program. Without a call, the system timezone is used.",
             "return_description": "Nothing.",
-            "errors": ["<code>InvalidArgumentException</code> if the zone isn't in the system's zoneinfo files.", NULL_STRING],
+            "errors": ["<code>InvalidArgumentException</code> if the zone isn't in the system's zoneinfo files."],
             "examples": [
                 {
                     "title": "The same moment in three zones",
@@ -1475,7 +1467,7 @@ JSON = {
 <tr><td>Arrays</td><td>An array</td></tr>
 <tr><td>Maps</td><td>An object, in insertion order. Keys are strings in JSON, so int, double, bool, and char keys are written as text and read back from it.</td></tr>
 <tr><td>Objects</td><td>An object with the class's public properties</td></tr>
-<tr><td><code>null</code> (a string, array, map, or object without a value)</td><td><code>null</code></td></tr>
+<tr><td><code>null</code> (a value of a <code>?</code> type, such as <code>?string</code> or <code>?User</code>, without a value)</td><td><code>null</code></td></tr>
 </tbody>
 </table>""",
     "functions": [
@@ -1495,7 +1487,7 @@ JSON = {
             "examples": [
                 {
                     "title": "Values and objects",
-                    "code": 'class Point {\n    public int x;\n    public int y;\n    private string label;\n}\n\nPoint p = new Point();\np->x = 3;\np->y = 4;\nprintln(json_encode(p));\nprintln(json_encode([1.5, 0.1]), json_encode("say \\"hi\\""), json_encode({"b" => true, "a" => false}));',
+                    "code": 'class Point {\n    public int x;\n    public int y;\n    private string label = \"\";\n}\n\nPoint p = new Point();\np->x = 3;\np->y = 4;\nprintln(json_encode(p));\nprintln(json_encode([1.5, 0.1]), json_encode("say \\"hi\\""), json_encode({"b" => true, "a" => false}));',
                     "output": '{"x":3,"y":4}\n[1.5,0.1] "say \\"hi\\"" {"b":true,"a":false}',
                 },
                 {
@@ -1517,8 +1509,8 @@ JSON = {
             "description": """<p>Parses <code>text</code> and builds a value of the type the result is used as, checking that the JSON matches it:</p>
 <ul>
 <li>The type comes from where the call is used: <code>User user = json_decode(text);</code>, an assignment, a property, an argument, or a return value. Without one, such as in <code>print(json_decode(text))</code>, it's a compile error. In generic code the type can be a type parameter (<code>T</code>, <code>T[]</code>, <code>map[string, T]</code>): each copy of the code decodes into its own class (see <a href="generics.html">Generics</a>).</li>
-<li>For a class, the JSON object's keys are matched to public properties by name. Keys the class doesn't have are ignored, and properties the JSON doesn't mention keep the default their class declares, as with <code>new</code> (<code>public int port = 80;</code> stays 80), or zero, <code>false</code>, or <code>null</code> for one without a default. The constructor isn't called. The class, and every class reachable through its public properties, must be concrete, which the compiler checks.</li>
-<li><code>null</code> is accepted wherever a string, char, array, map, or object is expected. If a key appears twice, the last value wins.</li>
+<li>For a class, the JSON object's keys are matched to public properties by name. Keys the class doesn't have are ignored, and properties the JSON doesn't mention keep the default their class declares, as with <code>new</code> (<code>public int port = 80;</code> stays 80). One without a default is zero, <code>false</code>, <code>null</code> (for a <code>?</code> type), or empty (for an array or map); a string, char, or object without a default, such as a <code>late</code> one, must be in the JSON, or it's an error. The constructor isn't called. The class, and every class reachable through its public properties, must be concrete, which the compiler checks.</li>
+<li><code>null</code> is accepted where a <code>?</code> type is expected, and is an error anywhere else. If a key appears twice, the last value wins.</li>
 </ul>""",
             "return_description": "The decoded value.",
             "errors": [
@@ -1527,7 +1519,7 @@ JSON = {
             "examples": [
                 {
                     "title": "Into a class",
-                    "code": 'class Address {\n    public string city;\n}\nclass User {\n    public string name;\n    public string[] tags;\n    public Address address;\n}\n\nUser user = json_decode("{\\"name\\": \\"Ada\\", \\"tags\\": [\\"math\\"], \\"address\\": {\\"city\\": \\"London\\"}, \\"extra\\": 1}");\nprintln(user->name, user->tags, user->address->city);',
+                    "code": 'class Address {\n    public late string city;\n}\nclass User {\n    public late string name;\n    public string[] tags;\n    public late Address address;\n}\n\nUser user = json_decode("{\\"name\\": \\"Ada\\", \\"tags\\": [\\"math\\"], \\"address\\": {\\"city\\": \\"London\\"}, \\"extra\\": 1}");\nprintln(user->name, user->tags, user->address->city);',
                     "output": 'Ada ["math"] London',
                 },
                 {
@@ -1568,7 +1560,7 @@ MAPS = {
             "returns": "bool",
             "description": "Returns whether <code>map</code> has an entry for <code>key</code>. An entry whose value is <code>null</code> still counts.",
             "return_description": "<code>true</code> if the key is present.",
-            "errors": ["<code>RuntimeException</code> if the map is <code>null</code>. A key of the wrong type is a compile error."],
+            "errors": ["A key of the wrong type is a compile error."],
             "examples": [
                 {
                     "title": "Before reading a key",
@@ -1586,7 +1578,7 @@ MAPS = {
             "returns": "K[]",
             "description": "Returns a new array of the map's keys, in the order they were added.",
             "return_description": "The keys.",
-            "errors": ["<code>RuntimeException</code> if the map is <code>null</code>."],
+            "errors": [],
             "examples": [
                 {
                     "title": "Keys in insertion order",
@@ -1603,7 +1595,7 @@ MAPS = {
             "returns": "V[]",
             "description": "Returns a new array of the map's values, in the order their keys were added. The array refers to the same arrays, maps, and objects as the map; it doesn't copy them.",
             "return_description": "The values.",
-            "errors": ["<code>RuntimeException</code> if the map is <code>null</code>."],
+            "errors": [],
             "examples": [
                 {
                     "title": "Summing values",
@@ -1620,7 +1612,7 @@ MAPS = {
             "returns": "bool",
             "description": "Returns whether any entry of <code>map</code> has <code>value</code>. Values compare as <code>==</code> compares them: numbers and bools by value, strings and chars by content, and arrays and maps by contents (the same elements in order, or the same keys and values in any order). Objects and functions compare by identity: the same instance, not an equal one.",
             "return_description": "<code>true</code> if the value is present.",
-            "errors": ["<code>RuntimeException</code> if the map is <code>null</code>. A value of the wrong type is a compile error."],
+            "errors": ["A value of the wrong type is a compile error."],
             "examples": [
                 {
                     "title": "Looking for a value",
@@ -1638,7 +1630,7 @@ MAPS = {
             "returns": "map[K, V]",
             "description": "Returns a new map with every entry of every map. For a key in more than one, the value from the last map wins, in the place the key first appeared, as with PHP's <code>array_merge</code> for string keys (and unlike it for int keys, which keep their values rather than being renumbered). The maps aren't changed.",
             "return_description": "The combined map.",
-            "errors": ["<code>RuntimeException</code> if a map is <code>null</code>. Maps of different types are a compile error."],
+            "errors": ["Maps of different types are a compile error."],
             "examples": [{"title": "Settings over defaults", "code": 'map[string, int] defaults = {"port" => 80, "workers" => 4};\nmap[string, int] config = map_merge(defaults, {"port" => 8080});\nprintln(config, defaults);',
                           "output": '{"port" => 8080, "workers" => 4} {"port" => 80, "workers" => 4}'}],
             "see_also": ["map_diff", "map_intersect_keys"],
@@ -1650,7 +1642,7 @@ MAPS = {
             "returns": "map[K, V]",
             "description": "Returns a new map with the entries of <code>map</code> whose key isn't in <code>other</code>, in <code>map</code>'s order, like PHP's <code>array_diff_key</code>. Only keys are compared, so the two maps need the same key type but not the same value type.",
             "return_description": "The entries left.",
-            "errors": ["<code>RuntimeException</code> if a map is <code>null</code>. Maps with different key types are a compile error."],
+            "errors": ["Maps with different key types are a compile error."],
             "examples": [{"title": "Removing fields", "code": 'map[string, string] user = {"name" => "Ada", "password" => "secret", "email" => "ada@example.com"};\nmap[string, bool] hidden = {"password" => true};\nprintln(map_diff_keys(user, hidden));',
                           "output": '{"name" => "Ada", "email" => "ada@example.com"}'}],
             "see_also": ["map_intersect_keys", "map_diff"],
@@ -1662,7 +1654,7 @@ MAPS = {
             "returns": "map[K, V]",
             "description": "Returns a new map with the entries of <code>map</code> whose key is also in <code>other</code>, in <code>map</code>'s order, with <code>map</code>'s values, like PHP's <code>array_intersect_key</code>. Only keys are compared, so the two maps need the same key type but not the same value type.",
             "return_description": "The entries kept.",
-            "errors": ["<code>RuntimeException</code> if a map is <code>null</code>. Maps with different key types are a compile error."],
+            "errors": ["Maps with different key types are a compile error."],
             "examples": [{"title": "Only the fields allowed", "code": 'map[string, string] form = {"name" => "Ada", "email" => "ada@example.com", "admin" => "1"};\nmap[string, bool] allowed = {"name" => true, "email" => true};\nprintln(map_intersect_keys(form, allowed));',
                           "output": '{"name" => "Ada", "email" => "ada@example.com"}'}],
             "see_also": ["map_diff_keys", "map_intersect"],
@@ -1674,7 +1666,7 @@ MAPS = {
             "returns": "map[K, V]",
             "description": "Returns a new map with the entries of <code>map</code> that <code>other</code> doesn't have: whose key isn't in <code>other</code>, or is with a different value. Like PHP's <code>array_diff_assoc</code>. Values compare as <code>==</code> compares them, as in <a href=\"function.in-map.html\">in_map</a>.",
             "return_description": "The entries that differ.",
-            "errors": ["<code>RuntimeException</code> if a map is <code>null</code>. Maps of different types are a compile error."],
+            "errors": ["Maps of different types are a compile error."],
             "examples": [{"title": "What changed", "code": 'map[string, int] before = {"tea" => 3, "cake" => 1, "jam" => 2};\nmap[string, int] after = {"tea" => 3, "cake" => 5, "bread" => 1};\nprintln(map_diff(after, before));',
                           "output": '{"cake" => 5, "bread" => 1}'}],
             "see_also": ["map_intersect", "map_diff_keys"],
@@ -1686,7 +1678,7 @@ MAPS = {
             "returns": "map[K, V]",
             "description": "Returns a new map with the entries of <code>map</code> that <code>other</code> also has, with the same key and an equal value. Like PHP's <code>array_intersect_assoc</code>. Values compare as <code>==</code> compares them.",
             "return_description": "The entries in both.",
-            "errors": ["<code>RuntimeException</code> if a map is <code>null</code>. Maps of different types are a compile error."],
+            "errors": ["Maps of different types are a compile error."],
             "examples": [{"title": "What stayed the same", "code": 'map[string, int] before = {"tea" => 3, "cake" => 1};\nmap[string, int] after = {"tea" => 3, "cake" => 5};\nprintln(map_intersect(before, after));',
                           "output": '{"tea" => 3}'}],
             "see_also": ["map_diff", "map_intersect_keys"],
@@ -1698,7 +1690,7 @@ MAPS = {
             "returns": "map[V, K]",
             "description": "Returns a new map whose keys are <code>map</code>'s values and whose values are its keys, like PHP's <code>array_flip</code>. A value that appears more than once becomes one key, with the last key it had.",
             "return_description": "The flipped map.",
-            "errors": ["<code>RuntimeException</code> if the map is <code>null</code> or has a null string value. A value type that can't be a key, such as an array, is a compile error."],
+            "errors": ["A value type that can't be a key, such as an array, is a compile error."],
             "examples": [{"title": "A reverse lookup", "code": 'map[string, int] statuses = {"OK" => 200, "Not Found" => 404};\nmap[int, string] names = map_flip(statuses);\nprintln(names[404], map_flip({"a" => 1, "b" => 1}));',
                           "output": 'Not Found {1 => "b"}'}],
             "see_also": ["map_keys", "map_values"],
@@ -1734,7 +1726,7 @@ MAPS = {
             "returns": "void",
             "description": "Removes the entry for the key, if there is one; removing a key that isn't there does nothing, as in PHP. The other entries keep their order. For arrays, use <a href=\"function.array-splice.html\">array_splice</a>, which moves the later elements down.",
             "return_description": "Nothing.",
-            "errors": ["<code>RuntimeException</code> if the map is <code>null</code>. Using <code>unset</code> on an array element, or on anything other than a map entry, is a compile error."],
+            "errors": ["Using <code>unset</code> on an array element, or on anything other than a map entry, is a compile error."],
             "examples": [
                 {
                     "title": "Removing entries",
@@ -1809,13 +1801,25 @@ ARRAYS = {
             "see_also": ["array_push", "len"],
         },
         {
+            "name": "array_repeat",
+            "purpose": "An array of one value, repeated",
+            "params": [param("value", "T", "The value of every element."), param("count", "int", "How many elements.")],
+            "returns": "T[]",
+            "description": "Returns a new array of <code>count</code> elements, each <code>value</code>, like PHP's <code>array_fill(0, count, value)</code>. It's how to start an array of strings or objects at a size, which <code>new string[count]</code> can't do, since a string can't be <code>null</code>. An object, array, or map <code>value</code> is the same one in every element: for an array of arrays of their own, use <code>new int[][count]</code>, and for objects of their own, start with <code>[]</code> and append each.",
+            "return_description": "The new array; <code>[]</code> when <code>count</code> is 0.",
+            "errors": ["<code>InvalidArgumentException</code> if <code>count</code> is negative."],
+            "examples": [{"title": "Blank names and zero counts", "code": 'string[] names = array_repeat("", 3);\nnames[1] = "Ada";\nprintln(names, array_repeat(0, 2));',
+                          "output": '["", "Ada", ""] [0, 0]'}],
+            "see_also": ["range", "array_push"],
+        },
+        {
             "name": "array_push",
             "purpose": "Add values to the end of an array",
             "params": [param("array", "T[]", "The array to change."), param("values", "T...", "One or more values to add, in order.")],
             "returns": "void",
             "description": "Appends the values to the end of the array. Appending is fast: the array keeps spare room, doubling it when it runs out.",
             "return_description": "Nothing. (PHP's returns the new length; use <code>len(array)</code>.)",
-            "errors": ["<code>RuntimeException</code> if the array is <code>null</code>. A value of the wrong type is a compile error."],
+            "errors": ["A value of the wrong type is a compile error."],
             "examples": [
                 {
                     "title": "Building a list",
@@ -1832,7 +1836,7 @@ ARRAYS = {
             "returns": "T",
             "description": "Removes the last element and returns it.",
             "return_description": "The element that was last.",
-            "errors": ["<code>OutOfRangeException</code> if the array is empty, and <code>RuntimeException</code> if it's <code>null</code>."],
+            "errors": ["<code>OutOfRangeException</code> if the array is empty."],
             "examples": [
                 {
                     "title": "A stack",
@@ -1850,7 +1854,7 @@ ARRAYS = {
             "returns": "T",
             "description": "Removes the first element and returns it. The other elements move down one place, so the old element 1 becomes element 0. This takes time proportional to the array's length.",
             "return_description": "The element that was first.",
-            "errors": ["<code>OutOfRangeException</code> if the array is empty, and <code>RuntimeException</code> if it's <code>null</code>."],
+            "errors": ["<code>OutOfRangeException</code> if the array is empty."],
             "examples": [
                 {
                     "title": "A queue",
@@ -1867,7 +1871,7 @@ ARRAYS = {
             "returns": "void",
             "description": "Inserts the values at the front of the array, moving the existing elements up. This takes time proportional to the array's length.",
             "return_description": "Nothing. (PHP's returns the new length; use <code>len(array)</code>.)",
-            "errors": ["<code>RuntimeException</code> if the array is <code>null</code>. A value of the wrong type is a compile error."],
+            "errors": ["A value of the wrong type is a compile error."],
             "examples": [
                 {
                     "title": "Adding to the front",
@@ -1889,7 +1893,7 @@ ARRAYS = {
             "returns": "T[]",
             "description": "Removes <code>length</code> elements starting at <code>offset</code>, inserts the elements of <code>replacement</code> in their place, and moves the rest of the array to close or open the gap, as PHP's <code>array_splice</code> does. Offsets and lengths beyond the array's ends are clipped rather than errors. With a length of <code>0</code>, it only inserts.",
             "return_description": "The removed elements, as a new array.",
-            "errors": ["<code>RuntimeException</code> if the array is <code>null</code>."],
+            "errors": [],
             "examples": [
                 {
                     "title": "Removing, replacing, and inserting",
@@ -1947,7 +1951,7 @@ ARRAYS = {
             "returns": "bool",
             "description": "Returns whether any element equals <code>value</code>, as <code>==</code> compares them: numbers and strings by value, arrays and maps by their contents, and objects by identity. A value of another type is a compile error, so <code>in_array(\"1\", [1, 2])</code> can't quietly match, as PHP's non-strict mode would.",
             "return_description": "<code>true</code> if it's there.",
-            "errors": ["<code>RuntimeException</code> if the array is <code>null</code>."],
+            "errors": [],
             "examples": [{"title": "Looking for a value", "code": 'string[] allowed = ["png", "jpg", "gif"];\nprintln(in_array("jpg", allowed), in_array("exe", allowed));',
                           "output": "true false"}],
             "see_also": ["array_search", "array_any", "in_map"],
@@ -1959,7 +1963,7 @@ ARRAYS = {
             "returns": "int",
             "description": "Returns the index of the first element equal to <code>value</code>, as <code>==</code> compares them, or -1 if there is none. PHP's <code>array_search</code> returns <code>false</code> instead, which is easy to mistake for index 0.",
             "return_description": "The index, or -1.",
-            "errors": ["<code>RuntimeException</code> if the array is <code>null</code>."],
+            "errors": [],
             "examples": [{"title": "Where it is", "code": 'string[] steps = ["cart", "address", "payment"];\nprintln(array_search("payment", steps), array_search("done", steps));',
                           "output": "2 -1"}],
             "see_also": ["in_array", "array_find_index"],
@@ -1972,7 +1976,7 @@ ARRAYS = {
             "returns": "T[]",
             "description": "Returns a new array of the elements from <code>offset</code>, as PHP's <code>array_slice</code>. Offsets and lengths beyond the array are clamped to it, so the result can be empty but there's no error. <code>array[start:end]</code> slices by position instead (see <a href=\"arrays.html#slicing\">Slicing</a>).",
             "return_description": "The elements taken.",
-            "errors": ["<code>RuntimeException</code> if the array is <code>null</code>."],
+            "errors": [],
             "examples": [{"title": "Pages and ends", "code": 'int[] numbers = [10, 20, 30, 40, 50];\nprintln(array_slice(numbers, 1, 2), array_slice(numbers, -2), array_slice(numbers, 1, -1), array_slice(numbers, 9));',
                           "output": "[20, 30] [40, 50] [20, 30, 40] []"}],
             "see_also": ["array_splice", "array_reverse"],
@@ -1984,7 +1988,7 @@ ARRAYS = {
             "returns": "T[]",
             "description": "Returns a new array with the elements in the opposite order.",
             "return_description": "The elements, last first.",
-            "errors": ["<code>RuntimeException</code> if the array is <code>null</code>."],
+            "errors": [],
             "examples": [{"title": "Newest first", "code": 'println(array_reverse(["mon", "tue", "wed"]));', "output": '["wed", "tue", "mon"]'}],
             "see_also": ["rsort"],
         },
@@ -1995,7 +1999,7 @@ ARRAYS = {
             "returns": "T[]",
             "description": "Returns a new array with each value once, where it first appears, comparing as <code>==</code> does. Unlike PHP's <code>array_unique</code>, the result's indexes are 0, 1, 2, ..., as an array's always are.",
             "return_description": "The distinct values, in order.",
-            "errors": ["<code>RuntimeException</code> if the array is <code>null</code>."],
+            "errors": [],
             "examples": [{"title": "Distinct tags", "code": 'println(array_unique(["php", "qiq", "php", "go", "qiq"]));', "output": '["php", "qiq", "go"]'}],
             "see_also": ["map_flip"],
         },
@@ -2053,8 +2057,8 @@ ARRAYS = {
             "name": "array_find",
             "purpose": "The first element a callback accepts",
             "params": [param("array", "T[]", "An array of strings, arrays, maps, or objects."), param("callback", "function(T): bool", "Called with each element until it returns true.")],
-            "returns": "T",
-            "description": "Returns the first element for which <code>callback</code> returns <code>true</code>, or <code>null</code> if there is none, like PHP 8.4's <code>array_find</code>. The rest of the elements aren't looked at. Ints, doubles, bools, bytes, and chars can't be <code>null</code>, so for arrays of them, use <a href=\"function.array-find-index.html\">array_find_index</a>.",
+            "returns": "?T",
+            "description": "Returns the first element for which <code>callback</code> returns <code>true</code>, or <code>null</code> if there is none, like PHP 8.4's <code>array_find</code>. The rest of the elements aren't looked at. For arrays of ints, doubles, bools, bytes, and chars, use <a href=\"function.array-find-index.html\">array_find_index</a>.",
             "return_description": "The element, or <code>null</code>.",
             "errors": ["Whatever <code>callback</code> throws. An array of ints or other values that can't be <code>null</code> is a compile error."],
             "examples": [{"title": "The first match", "code": 'string[] words = ["tea", "jam", "cake"];\nprintln(array_find(words, fn(w) => len(w) > 3), array_find(words, fn(w) => len(w) > 9) ?? "none");',
@@ -2158,10 +2162,10 @@ hello, Ada</pre>""",
             "name": "getenv",
             "purpose": "Read an environment variable",
             "params": [param("name", "string", "The variable's name, such as <code>HOME</code>.")],
-            "returns": "string",
+            "returns": "?string",
             "description": "Returns the value of the environment variable <code>name</code>, or <code>null</code> if it isn't set. An empty value is an empty string, not <code>null</code>.",
             "return_description": "The value, or <code>null</code>.",
-            "errors": ["<code>InvalidUtf8Exception</code> if the value isn't valid UTF-8, and <code>RuntimeException</code> if <code>name</code> is <code>null</code>."],
+            "errors": ["<code>InvalidUtf8Exception</code> if the value isn't valid UTF-8."],
             "examples": [
                 {
                     "title": "With a default",
@@ -2182,7 +2186,7 @@ hello, Ada</pre>""",
             "returns": "void",
             "description": "Sets the environment variable <code>name</code> to <code>value</code> for the rest of the program, replacing any value it had. Like PHP's <code>putenv(\"NAME=value\")</code>, with the name and value apart. It affects what <code>getenv</code> returns and what the standard library reads from the environment: <code>TZ</code> sets the default time zone for <code>date</code> and <a href=\"class.datetime.html\">DateTime</a> (unless <code>date_default_timezone_set</code> chose one), <code>PGPASSWORD</code> and <code>MYSQL_PWD</code> are read when a <a href=\"class.database.html\">Database</a> opens without a password in its URL, and <code>SSL_CERT_FILE</code> and <code>SSL_CERT_DIR</code> when the first TLS connection is made.",
             "return_description": "Nothing.",
-            "errors": ["<code>InvalidArgumentException</code> if <code>name</code> is empty or contains <code>=</code>, and <code>RuntimeException</code> if either argument is <code>null</code> (use <code>unsetenv</code> to remove a variable)."],
+            "errors": ["<code>InvalidArgumentException</code> if <code>name</code> is empty or contains <code>=</code> (use <code>unsetenv</code> to remove a variable)."],
             "examples": [
                 {
                     "title": "Setting and removing a variable",
@@ -2200,7 +2204,7 @@ hello, Ada</pre>""",
             "returns": "void",
             "description": "Removes the environment variable <code>name</code>, so <code>getenv</code> returns <code>null</code> for it. Removing one that isn't set does nothing.",
             "return_description": "Nothing.",
-            "errors": ["<code>InvalidArgumentException</code> if <code>name</code> is empty or contains <code>=</code>, and <code>RuntimeException</code> if it's <code>null</code>."],
+            "errors": ["<code>InvalidArgumentException</code> if <code>name</code> is empty or contains <code>=</code>."],
             "examples": [
                 {
                     "title": "Basic use",
@@ -2232,9 +2236,9 @@ hello, Ada</pre>""",
             "purpose": "Run a program and wait for it",
             "params": [
                 param("command", "string[]", "The program followed by its arguments, such as <code>[\"git\", \"status\"]</code>. The program is looked up on <code>PATH</code> unless it contains a <code>/</code>."),
-                param("input", "string", "Text written to the command's standard input. Without it, the command's standard input is empty.", "null"),
-                param("cwd", "string", "The directory the command runs in; the program's own by default.", "null"),
-                param("env", "map[string, string]", "Environment variables to add or replace for the command. It also gets the program's other variables.", "null"),
+                param("input", "?string", "Text written to the command's standard input. Without it, the command's standard input is empty.", "null"),
+                param("cwd", "?string", "The directory the command runs in; the program's own by default.", "null"),
+                param("env", "map[string, string]", "Environment variables to add or replace for the command. It also gets the program's other variables.", "{}"),
                 param("timeout", "int", "Seconds the command may run before it's killed; 0 for no limit.", "0"),
             ],
             "returns": "ProcessResult",
@@ -2279,9 +2283,9 @@ hello, Ada</pre>""",
             "purpose": "Run a command with the system shell",
             "params": [
                 param("command", "string", "A shell command line, such as <code>ls *.qiq | wc -l</code>."),
-                param("input", "string", "Text written to the command's standard input.", "null"),
-                param("cwd", "string", "The directory the command runs in.", "null"),
-                param("env", "map[string, string]", "Environment variables to add or replace.", "null"),
+                param("input", "?string", "Text written to the command's standard input.", "null"),
+                param("cwd", "?string", "The directory the command runs in.", "null"),
+                param("env", "map[string, string]", "Environment variables to add or replace.", "{}"),
                 param("timeout", "int", "Seconds before the command is killed; 0 for no limit.", "0"),
             ],
             "returns": "ProcessResult",
@@ -2319,7 +2323,7 @@ HTTP = {
     ),
     "details": """<h2>Example</h2>
 <pre class="code"><span class="kw">class</span> <span class="cls">Repository</span> {
-    <span class="kw">public</span> <span class="type">string</span> full_name;
+    <span class="kw">public</span> <span class="kw">late</span> <span class="type">string</span> full_name;
     <span class="kw">public</span> <span class="type">int</span> stargazers_count;
 }
 
@@ -2345,8 +2349,8 @@ r-&gt;<span class="fn">raiseForStatus</span>();
             "params": [
                 param("method", "string", "The method, such as <code>GET</code>, <code>POST</code>, <code>PUT</code>, <code>PATCH</code>, <code>DELETE</code>, or <code>HEAD</code>; any case."),
                 param("url", "string", "An <code>http://</code> or <code>https://</code> URL."),
-                param("body", "string", "The request body, sent as is; <code>null</code> for none.", "null"),
-                param("headers", "map[string, string]", "Headers to send, added to the defaults.", "null"),
+                param("body", "?string", "The request body, sent as is; <code>null</code> for none.", "null"),
+                param("headers", "map[string, string]", "Headers to send, added to the defaults.", "{}"),
                 param("timeout", "int", "Seconds to wait for each connect, read, and write.", "30"),
             ],
             "returns": "Response",
@@ -2370,7 +2374,7 @@ r-&gt;<span class="fn">raiseForStatus</span>();
             "purpose": "Send a GET request",
             "params": [
                 param("url", "string", "An <code>http://</code> or <code>https://</code> URL."),
-                param("headers", "map[string, string]", "Headers to send.", "null"),
+                param("headers", "map[string, string]", "Headers to send.", "{}"),
                 param("timeout", "int", "Seconds to wait for each connect, read, and write.", "30"),
             ],
             "returns": "Response",
@@ -2395,7 +2399,7 @@ r-&gt;<span class="fn">raiseForStatus</span>();
             "params": [
                 param("url", "string", "An <code>http://</code> or <code>https://</code> URL."),
                 param("body", "string", "The request body.", '""'),
-                param("headers", "map[string, string]", "Headers to send.", "null"),
+                param("headers", "map[string, string]", "Headers to send.", "{}"),
                 param("timeout", "int", "Seconds to wait for each connect, read, and write.", "30"),
             ],
             "returns": "Response",
@@ -2485,7 +2489,7 @@ HTTP_SERVER = {
     ),
     "details": """<h2>Example</h2>
 <pre class="code">class Item {
-    public string name;
+    public late string name;
     public int price;
 }
 
@@ -2493,7 +2497,7 @@ Router router = new Router();
 router-&gt;handle("GET /{$}", fn(Request r, ResponseWriter w) =&gt; w-&gt;write("Welcome!\\n"));
 
 router-&gt;handle("GET /hello/{name}", function(Request r, ResponseWriter w): void {
-    w-&gt;write("Hello, " + r-&gt;pathValue("name") + "!\\n");
+    w-&gt;write(f"Hello, {r-&gt;pathValue("name")}!\\n");
 });
 
 router-&gt;handle("POST /items", function(Request r, ResponseWriter w): void {
@@ -2699,7 +2703,7 @@ RESPONSE_CLASS = """<h1>The Response class</h1>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">public</span> <span class="type">byte[]</span> bytes;<br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">public</span> <span class="type">string</span> url;<br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">text</span>(): <span class="type">string</span><br>
-&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">header</span>(<span class="type">string</span> name): <span class="type">string</span><br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">header</span>(<span class="type">string</span> name): <span class="type">?string</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">ok</span>(): <span class="type">bool</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">raiseForStatus</span>(): <span class="type">void</span><br>
 }</code></div>
@@ -2735,7 +2739,7 @@ SOCKET_CLASS = """<h1>The Socket class</h1>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">setTimeout</span>(<span class="type">int</span> timeout): <span class="type">void</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">write</span>(<span class="type">string</span> text): <span class="type">void</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">writeBytes</span>(<span class="type">byte[]</span> data): <span class="type">void</span><br>
-&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">readLine</span>(): <span class="type">string</span><br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">readLine</span>(): <span class="type">?string</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">read</span>(<span class="type">int</span> length): <span class="type">byte[]</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">readExactly</span>(<span class="type">int</span> length): <span class="type">byte[]</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">readAll</span>(): <span class="type">byte[]</span><br>
@@ -2766,11 +2770,11 @@ SOCKET_CLASS = """<h1>The Socket class</h1>
 <div class="note"><strong>Note:</strong> A program that uses <code>Socket</code> includes the TLS library (Mbed TLS), so its executable is about 750 KB rather than about 10 KB. Programs that don't use the network aren't affected.</div>
 """
 
-REQUEST_CLASS = '<h1>The Request class</h1>\n<p>A request received by the <a href="ref.http-server.html">HTTP server</a>, passed to every handler, like Go\'s <code>*http.Request</code>.</p>\n<h2>Class synopsis</h2>\n<div class="synopsis"><code><span class="kw">class</span> <span class="cls">Request</span> {<br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">public</span> <span class="type">string</span> method;<br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">public</span> <span class="type">string</span> path;<br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">public</span> <span class="type">string</span> rawPath;<br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">public</span> <span class="type">string</span> rawQuery;<br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">public</span> <span class="type">string</span> protocol;<br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">public</span> <span class="type">string</span> scheme;<br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">public</span> <span class="type">map[string, string]</span> headers;<br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">public</span> <span class="type">byte[]</span> bytes;<br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">public</span> <span class="type">string</span> remoteAddress;<br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">public</span> <span class="type">map[string, string]</span> params;<br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">text</span>(): <span class="type">string</span><br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">header</span>(<span class="type">string</span> name): <span class="type">string</span><br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">query</span>(<span class="type">string</span> name): <span class="type">string</span><br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">form</span>(<span class="type">string</span> name): <span class="type">string</span><br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">pathValue</span>(<span class="type">string</span> name): <span class="type">string</span><br>\n}</code></div>\n<table>\n<thead><tr><th>Member</th><th>Description</th></tr></thead>\n<tbody>\n<tr><td><code>method</code></td><td>The method in upper case: <code>GET</code>, <code>POST</code>, ...</td></tr>\n<tr><td><code>path</code></td><td>The URL path, percent-decoded: <code>/files/a b.txt</code></td></tr>\n<tr><td><code>rawPath</code></td><td>The path as the client sent it: <code>/files/a%20b.txt</code></td></tr>\n<tr><td><code>rawQuery</code></td><td>What follows <code>?</code> in the URL, or an empty string</td></tr>\n<tr><td><code>protocol</code></td><td><code>HTTP/1.1</code> or <code>HTTP/1.0</code></td></tr>\n<tr><td><code>scheme</code></td><td><code>http</code>, or <code>https</code> when a trusted proxy reports that the client used HTTPS (see <code>trustProxy</code> in <a href="function.http-serve.html">http_serve</a>)</td></tr>\n<tr><td><code>headers</code></td><td>The request headers, with lowercase names; a header sent more than once has its values joined with <code>, </code></td></tr>\n<tr><td><code>bytes</code></td><td>The body, empty when there is none</td></tr>\n<tr><td><code>remoteAddress</code></td><td>The client\'s address and port, such as <code>127.0.0.1:51234</code> or <code>[::1]:51234</code>; <code>unix</code> on a Unix socket. With <code>trustProxy</code>, the client address the proxy forwarded, such as <code>203.0.113.9</code></td></tr>\n<tr><td><code>params</code></td><td>The values of the wildcards in the <a href="class.router.html">Router</a> pattern that matched</td></tr>\n<tr><td><code>text()</code></td><td>The body as a string; throws <code>InvalidUtf8Exception</code> if it isn\'t UTF-8</td></tr>\n<tr><td><code>header(name)</code></td><td>One header, by name in any case, or <code>null</code></td></tr>\n<tr><td><code>query(name)</code></td><td>A field of the query string (<code>?page=2</code>), decoded, or <code>null</code>; the first one if it\'s repeated</td></tr>\n<tr><td><code>form(name)</code></td><td>A field of a form posted as <code>application/x-www-form-urlencoded</code>, or else of the query string, or <code>null</code></td></tr>\n<tr><td><code>pathValue(name)</code></td><td>A wildcard\'s value, such as <code>id</code> in <code>/items/{id}</code>, or <code>null</code></td></tr>\n<tr><td><code>url()</code></td><td>The full <a href="class.url.html">Url</a> the client asked for, from the scheme, the <code>Host</code> header, the path, and the query, such as <code>https://shop.example.com/items/7?page=2</code></td></tr>\n</tbody>\n</table>\n<p>For a JSON body, decode the text into the type you expect: <code>Item item = json_decode(r-&gt;text());</code>.</p>\n<h2>Example</h2>\n<pre class="code">router-&gt;handle("POST /login", function(Request r, ResponseWriter w): void {\n    string user = r-&gt;form("user");\n    if (user == null) {\n        w-&gt;error(400, "missing user");\n        return;\n    }\n    w-&gt;write("Welcome, " + user + " (from " + r-&gt;remoteAddress + ")\\n");\n});</pre>\n'
+REQUEST_CLASS = '<h1>The Request class</h1>\n<p>A request received by the <a href="ref.http-server.html">HTTP server</a>, passed to every handler, like Go\'s <code>*http.Request</code>.</p>\n<h2>Class synopsis</h2>\n<div class="synopsis"><code><span class="kw">class</span> <span class="cls">Request</span> {<br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">public</span> <span class="type">string</span> method;<br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">public</span> <span class="type">string</span> path;<br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">public</span> <span class="type">string</span> rawPath;<br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">public</span> <span class="type">string</span> rawQuery;<br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">public</span> <span class="type">string</span> protocol;<br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">public</span> <span class="type">string</span> scheme;<br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">public</span> <span class="type">map[string, string]</span> headers;<br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">public</span> <span class="type">byte[]</span> bytes;<br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">public</span> <span class="type">string</span> remoteAddress;<br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">public</span> <span class="type">map[string, string]</span> params;<br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">text</span>(): <span class="type">string</span><br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">header</span>(<span class="type">string</span> name): <span class="type">?string</span><br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">query</span>(<span class="type">string</span> name): <span class="type">?string</span><br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">form</span>(<span class="type">string</span> name): <span class="type">?string</span><br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">pathValue</span>(<span class="type">string</span> name): <span class="type">?string</span><br>\n}</code></div>\n<table>\n<thead><tr><th>Member</th><th>Description</th></tr></thead>\n<tbody>\n<tr><td><code>method</code></td><td>The method in upper case: <code>GET</code>, <code>POST</code>, ...</td></tr>\n<tr><td><code>path</code></td><td>The URL path, percent-decoded: <code>/files/a b.txt</code></td></tr>\n<tr><td><code>rawPath</code></td><td>The path as the client sent it: <code>/files/a%20b.txt</code></td></tr>\n<tr><td><code>rawQuery</code></td><td>What follows <code>?</code> in the URL, or an empty string</td></tr>\n<tr><td><code>protocol</code></td><td><code>HTTP/1.1</code> or <code>HTTP/1.0</code></td></tr>\n<tr><td><code>scheme</code></td><td><code>http</code>, or <code>https</code> when a trusted proxy reports that the client used HTTPS (see <code>trustProxy</code> in <a href="function.http-serve.html">http_serve</a>)</td></tr>\n<tr><td><code>headers</code></td><td>The request headers, with lowercase names; a header sent more than once has its values joined with <code>, </code></td></tr>\n<tr><td><code>bytes</code></td><td>The body, empty when there is none</td></tr>\n<tr><td><code>remoteAddress</code></td><td>The client\'s address and port, such as <code>127.0.0.1:51234</code> or <code>[::1]:51234</code>; <code>unix</code> on a Unix socket. With <code>trustProxy</code>, the client address the proxy forwarded, such as <code>203.0.113.9</code></td></tr>\n<tr><td><code>params</code></td><td>The values of the wildcards in the <a href="class.router.html">Router</a> pattern that matched</td></tr>\n<tr><td><code>text()</code></td><td>The body as a string; throws <code>InvalidUtf8Exception</code> if it isn\'t UTF-8</td></tr>\n<tr><td><code>header(name)</code></td><td>One header, by name in any case, or <code>null</code></td></tr>\n<tr><td><code>query(name)</code></td><td>A field of the query string (<code>?page=2</code>), decoded, or <code>null</code>; the first one if it\'s repeated</td></tr>\n<tr><td><code>form(name)</code></td><td>A field of a form posted as <code>application/x-www-form-urlencoded</code>, or else of the query string, or <code>null</code></td></tr>\n<tr><td><code>pathValue(name)</code></td><td>A wildcard\'s value, such as <code>id</code> in <code>/items/{id}</code>, or <code>null</code></td></tr>\n<tr><td><code>url()</code></td><td>The full <a href="class.url.html">Url</a> the client asked for, from the scheme, the <code>Host</code> header, the path, and the query, such as <code>https://shop.example.com/items/7?page=2</code></td></tr>\n</tbody>\n</table>\n<p>For a JSON body, decode the text into the type you expect: <code>Item item = json_decode(r-&gt;text());</code>.</p>\n<h2>Example</h2>\n<pre class="code">router-&gt;handle("POST /login", function(Request r, ResponseWriter w): void {\n    string user = r-&gt;form("user");\n    if (user == null) {\n        w-&gt;error(400, "missing user");\n        return;\n    }\n    w-&gt;write("Welcome, " + user + " (from " + r-&gt;remoteAddress + ")\\n");\n});</pre>\n'
 
-RESPONSEWRITER_CLASS = '<h1>The ResponseWriter class</h1>\n<p>Builds the response to a request, like Go\'s <code>http.ResponseWriter</code>. The server creates one for each request and sends the response when the handler returns, so the status and headers can be changed at any point until then.</p>\n<h2>Class synopsis</h2>\n<div class="synopsis"><code><span class="kw">final class</span> <span class="cls">ResponseWriter</span> {<br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">status</span>(<span class="type">int</span> code): <span class="type">void</span><br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">statusCode</span>(): <span class="type">int</span><br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">header</span>(<span class="type">string</span> name, <span class="type">string</span> value): <span class="type">void</span><br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">getHeader</span>(<span class="type">string</span> name): <span class="type">string</span><br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">write</span>(<span class="type">string</span> text): <span class="type">void</span><br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">writeBytes</span>(<span class="type">byte[]</span> data): <span class="type">void</span><br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">redirect</span>(<span class="type">string</span> url, <span class="type">int</span> code = <span class="default">302</span>): <span class="type">void</span><br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">error</span>(<span class="type">int</span> code, <span class="type">string</span> message = <span class="default">null</span>): <span class="type">void</span><br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">flush</span>(): <span class="type">void</span><br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">bytes</span>(): <span class="type">byte[]</span><br>\n}</code></div>\n<table>\n<thead><tr><th>Method</th><th>Description</th></tr></thead>\n<tbody>\n<tr><td><code>status(code)</code></td><td>Sets the status code; 200 by default. Throws <code>InvalidArgumentException</code> for a code outside 100–999.</td></tr>\n<tr><td><code>statusCode()</code></td><td>The status code set so far</td></tr>\n<tr><td><code>header(name, value)</code></td><td>Sets a header, replacing one with the same name in any case. <code>Content-Length</code>, <code>Connection</code>, and <code>Transfer-Encoding</code> are set by the server. Throws <code>InvalidArgumentException</code> if the name or value contains a line break.</td></tr>\n<tr><td><code>getHeader(name)</code></td><td>A header set so far, or <code>null</code></td></tr>\n<tr><td><code>write(text)</code>, <code>writeBytes(data)</code></td><td>Appends to the body</td></tr>\n<tr><td><code>redirect(url, code)</code></td><td>Replies with a redirect: sets the status (302 Found by default; 301, 303, 307, and 308 are the others), the <code>Location</code> header, and a short HTML body</td></tr>\n<tr><td><code>error(code, message)</code></td><td>Replaces the body with a plain-text error, by default the status and its reason (<code>404 Not Found</code>), like Go\'s <code>http.Error</code></td></tr>\n<tr><td><code>flush()</code></td><td>Sends the response so far: the status and headers the first time, then what\'s been written since the last flush, so the client gets it now rather than when the handler returns. See <a href="ref.http-server.html#streaming">Streaming responses</a>. Afterwards, <code>status</code>, <code>header</code>, <code>redirect</code>, and <code>error</code> throw <code>RuntimeException</code>. Throws <code>NetworkException</code> if the client has gone away. With a <code>ResponseWriter</code> made by hand, it does nothing.</td></tr>\n<tr><td><code>bytes()</code></td><td>The body written so far (since the last <code>flush</code>), for middleware and tests</td></tr>\n</tbody>\n</table>\n<p>Unless the handler sets a <code>Content-Type</code>, the response is sent as <code>text/plain; charset=utf-8</code>.</p>\n<h2>Example</h2>\n<pre class="code">router-&gt;handle("GET /items/{id}", function(Request r, ResponseWriter w): void {\n    Item item = find_item(r-&gt;pathValue("id"));\n    if (item == null) {\n        w-&gt;error(404);\n        return;\n    }\n    w-&gt;header("Content-Type", "application/json");\n    w-&gt;write(json_encode(item));\n});</pre>\n'
+RESPONSEWRITER_CLASS = '<h1>The ResponseWriter class</h1>\n<p>Builds the response to a request, like Go\'s <code>http.ResponseWriter</code>. The server creates one for each request and sends the response when the handler returns, so the status and headers can be changed at any point until then.</p>\n<h2>Class synopsis</h2>\n<div class="synopsis"><code><span class="kw">final class</span> <span class="cls">ResponseWriter</span> {<br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">status</span>(<span class="type">int</span> code): <span class="type">void</span><br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">statusCode</span>(): <span class="type">int</span><br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">header</span>(<span class="type">string</span> name, <span class="type">string</span> value): <span class="type">void</span><br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">getHeader</span>(<span class="type">string</span> name): <span class="type">?string</span><br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">write</span>(<span class="type">string</span> text): <span class="type">void</span><br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">writeBytes</span>(<span class="type">byte[]</span> data): <span class="type">void</span><br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">redirect</span>(<span class="type">string</span> url, <span class="type">int</span> code = <span class="default">302</span>): <span class="type">void</span><br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">error</span>(<span class="type">int</span> code, <span class="type">?string</span> message = <span class="default">null</span>): <span class="type">void</span><br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">flush</span>(): <span class="type">void</span><br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">bytes</span>(): <span class="type">byte[]</span><br>\n}</code></div>\n<table>\n<thead><tr><th>Method</th><th>Description</th></tr></thead>\n<tbody>\n<tr><td><code>status(code)</code></td><td>Sets the status code; 200 by default. Throws <code>InvalidArgumentException</code> for a code outside 100–999.</td></tr>\n<tr><td><code>statusCode()</code></td><td>The status code set so far</td></tr>\n<tr><td><code>header(name, value)</code></td><td>Sets a header, replacing one with the same name in any case. <code>Content-Length</code>, <code>Connection</code>, and <code>Transfer-Encoding</code> are set by the server. Throws <code>InvalidArgumentException</code> if the name or value contains a line break.</td></tr>\n<tr><td><code>getHeader(name)</code></td><td>A header set so far, or <code>null</code></td></tr>\n<tr><td><code>write(text)</code>, <code>writeBytes(data)</code></td><td>Appends to the body</td></tr>\n<tr><td><code>redirect(url, code)</code></td><td>Replies with a redirect: sets the status (302 Found by default; 301, 303, 307, and 308 are the others), the <code>Location</code> header, and a short HTML body</td></tr>\n<tr><td><code>error(code, message)</code></td><td>Replaces the body with a plain-text error, by default the status and its reason (<code>404 Not Found</code>), like Go\'s <code>http.Error</code></td></tr>\n<tr><td><code>flush()</code></td><td>Sends the response so far: the status and headers the first time, then what\'s been written since the last flush, so the client gets it now rather than when the handler returns. See <a href="ref.http-server.html#streaming">Streaming responses</a>. Afterwards, <code>status</code>, <code>header</code>, <code>redirect</code>, and <code>error</code> throw <code>RuntimeException</code>. Throws <code>NetworkException</code> if the client has gone away. With a <code>ResponseWriter</code> made by hand, it does nothing.</td></tr>\n<tr><td><code>bytes()</code></td><td>The body written so far (since the last <code>flush</code>), for middleware and tests</td></tr>\n</tbody>\n</table>\n<p>Unless the handler sets a <code>Content-Type</code>, the response is sent as <code>text/plain; charset=utf-8</code>.</p>\n<h2>Example</h2>\n<pre class="code">router-&gt;handle("GET /items/{id}", function(Request r, ResponseWriter w): void {\n    ?Item item = find_item(r-&gt;pathValue("id") ?? "");\n    if (item == null) {\n        w-&gt;error(404);\n        return;\n    }\n    w-&gt;header("Content-Type", "application/json");\n    w-&gt;write(json_encode(item));\n});</pre>\n'
 
-ROUTER_CLASS = '<h1>The Router class</h1>\n<p>Sends each request to a handler chosen by its method and path, like Go\'s <code>http.ServeMux</code> (with the patterns of Go 1.22).</p>\n<h2>Class synopsis</h2>\n<div class="synopsis"><code><span class="kw">final class</span> <span class="cls">Router</span> {<br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">handle</span>(<span class="type">string</span> pattern, <span class="kw">function</span>(<span class="cls">Request</span>, <span class="cls">ResponseWriter</span>): <span class="type">void</span> handler): <span class="type">void</span><br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">notFound</span>(<span class="kw">function</span>(<span class="cls">Request</span>, <span class="cls">ResponseWriter</span>): <span class="type">void</span> handler): <span class="type">void</span><br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">serve</span>(<span class="cls">Request</span> r, <span class="cls">ResponseWriter</span> w): <span class="type">void</span><br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">handler</span>(): <span class="kw">function</span>(<span class="cls">Request</span>, <span class="cls">ResponseWriter</span>): <span class="type">void</span><br>\n}</code></div>\n<h2>Patterns</h2>\n<p>A pattern is an optional method and a path: <code>[METHOD ]/path</code>.</p>\n<table>\n<thead><tr><th>Pattern</th><th>Matches</th></tr></thead>\n<tbody>\n<tr><td><code>/about</code></td><td>Only <code>/about</code>, with any method</td></tr>\n<tr><td><code>GET /about</code></td><td>Only <code>/about</code>, with <code>GET</code> or <code>HEAD</code></td></tr>\n<tr><td><code>/static/</code></td><td><code>/static/</code> and every path below it; <code>/static</code> is redirected to <code>/static/</code></td></tr>\n<tr><td><code>/</code></td><td>Every path: what no other pattern matches</td></tr>\n<tr><td><code>/{$}</code></td><td>Only <code>/</code> itself</td></tr>\n<tr><td><code>/items/{id}</code></td><td><code>/items/7</code>, with <code>r-&gt;pathValue("id")</code> = <code>7</code>; a wildcard matches one non-empty segment, decoded</td></tr>\n<tr><td><code>/files/{path...}</code></td><td><code>/files/a/b.txt</code>, with <code>path</code> = <code>a/b.txt</code>; only as the last segment</td></tr>\n</tbody>\n</table>\n<p>When several patterns match, the most specific wins: at the first segment where they differ, a fixed name beats <code>{name}</code>, which beats <code>{name...}</code> or a trailing <code>/</code>; then the longer pattern wins, then the one with a method. So <code>/items/new</code> beats <code>/items/{id}</code>, whatever the order they were added in. A path that only matches patterns for other methods gets <code>405 Method Not Allowed</code> with an <code>Allow</code> header; one that matches nothing gets <code>404 Not Found</code>, or the <code>notFound</code> handler.</p>\n<p><code>handle</code> throws <code>InvalidArgumentException</code> for a malformed pattern or one that duplicates an earlier pattern.</p>\n<table>\n<thead><tr><th>Method</th><th>Description</th></tr></thead>\n<tbody>\n<tr><td><code>handle(pattern, handler)</code></td><td>Adds a route</td></tr>\n<tr><td><code>notFound(handler)</code></td><td>Sets the handler for requests that match no pattern</td></tr>\n<tr><td><code>serve(r, w)</code></td><td>Handles a request: finds the route, sets <code>r-&gt;params</code>, and calls its handler. Useful in tests, with a <code>Request</code> built by hand.</td></tr>\n<tr><td><code>handler()</code></td><td>The router as a handler, for <a href="function.http-serve.html">http_serve</a> and middleware such as <a href="function.http-log.html">http_log</a></td></tr>\n</tbody>\n</table>\n<h2>Example</h2>\n<pre class="code">Router router = new Router();\nrouter-&gt;handle("GET /{$}", fn(Request r, ResponseWriter w) =&gt; w-&gt;write("home\\n"));\nrouter-&gt;handle("GET /items/{id}", fn(Request r, ResponseWriter w) =&gt; w-&gt;write("item " + r-&gt;pathValue("id") + "\\n"));\nrouter-&gt;handle("GET /items/new", fn(Request r, ResponseWriter w) =&gt; w-&gt;write("new item form\\n"));\nrouter-&gt;handle("DELETE /items/{id}", function(Request r, ResponseWriter w): void {\n    w-&gt;status(204);\n});\n\n// Without a server: build a request and call serve().\nRequest request = new Request("GET", "/items/42", "", "HTTP/1.1", {"host" =&gt; "example.com"}, [], "127.0.0.1:5000");\nResponseWriter writer = new ResponseWriter();\nrouter-&gt;serve(request, writer);\nprintln(writer-&gt;statusCode(), bytes_to_string(writer-&gt;bytes()));   // 200 item 42\n\nhttp_serve(":8080", router-&gt;handler());</pre>\n'
+ROUTER_CLASS = '<h1>The Router class</h1>\n<p>Sends each request to a handler chosen by its method and path, like Go\'s <code>http.ServeMux</code> (with the patterns of Go 1.22).</p>\n<h2>Class synopsis</h2>\n<div class="synopsis"><code><span class="kw">final class</span> <span class="cls">Router</span> {<br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">handle</span>(<span class="type">string</span> pattern, <span class="kw">function</span>(<span class="cls">Request</span>, <span class="cls">ResponseWriter</span>): <span class="type">void</span> handler): <span class="type">void</span><br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">notFound</span>(<span class="kw">function</span>(<span class="cls">Request</span>, <span class="cls">ResponseWriter</span>): <span class="type">void</span> handler): <span class="type">void</span><br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">serve</span>(<span class="cls">Request</span> r, <span class="cls">ResponseWriter</span> w): <span class="type">void</span><br>\n&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">handler</span>(): <span class="kw">function</span>(<span class="cls">Request</span>, <span class="cls">ResponseWriter</span>): <span class="type">void</span><br>\n}</code></div>\n<h2>Patterns</h2>\n<p>A pattern is an optional method and a path: <code>[METHOD ]/path</code>.</p>\n<table>\n<thead><tr><th>Pattern</th><th>Matches</th></tr></thead>\n<tbody>\n<tr><td><code>/about</code></td><td>Only <code>/about</code>, with any method</td></tr>\n<tr><td><code>GET /about</code></td><td>Only <code>/about</code>, with <code>GET</code> or <code>HEAD</code></td></tr>\n<tr><td><code>/static/</code></td><td><code>/static/</code> and every path below it; <code>/static</code> is redirected to <code>/static/</code></td></tr>\n<tr><td><code>/</code></td><td>Every path: what no other pattern matches</td></tr>\n<tr><td><code>/{$}</code></td><td>Only <code>/</code> itself</td></tr>\n<tr><td><code>/items/{id}</code></td><td><code>/items/7</code>, with <code>r-&gt;pathValue("id")</code> = <code>7</code>; a wildcard matches one non-empty segment, decoded</td></tr>\n<tr><td><code>/files/{path...}</code></td><td><code>/files/a/b.txt</code>, with <code>path</code> = <code>a/b.txt</code>; only as the last segment</td></tr>\n</tbody>\n</table>\n<p>When several patterns match, the most specific wins: at the first segment where they differ, a fixed name beats <code>{name}</code>, which beats <code>{name...}</code> or a trailing <code>/</code>; then the longer pattern wins, then the one with a method. So <code>/items/new</code> beats <code>/items/{id}</code>, whatever the order they were added in. A path that only matches patterns for other methods gets <code>405 Method Not Allowed</code> with an <code>Allow</code> header; one that matches nothing gets <code>404 Not Found</code>, or the <code>notFound</code> handler.</p>\n<p><code>handle</code> throws <code>InvalidArgumentException</code> for a malformed pattern or one that duplicates an earlier pattern.</p>\n<table>\n<thead><tr><th>Method</th><th>Description</th></tr></thead>\n<tbody>\n<tr><td><code>handle(pattern, handler)</code></td><td>Adds a route</td></tr>\n<tr><td><code>notFound(handler)</code></td><td>Sets the handler for requests that match no pattern</td></tr>\n<tr><td><code>serve(r, w)</code></td><td>Handles a request: finds the route, sets <code>r-&gt;params</code>, and calls its handler. Useful in tests, with a <code>Request</code> built by hand.</td></tr>\n<tr><td><code>handler()</code></td><td>The router as a handler, for <a href="function.http-serve.html">http_serve</a> and middleware such as <a href="function.http-log.html">http_log</a></td></tr>\n</tbody>\n</table>\n<h2>Example</h2>\n<pre class="code">Router router = new Router();\nrouter-&gt;handle("GET /{$}", fn(Request r, ResponseWriter w) =&gt; w-&gt;write("home\\n"));\nrouter-&gt;handle("GET /items/{id}", fn(Request r, ResponseWriter w) =&gt; w-&gt;write(f"item {r-&gt;pathValue("id")}\\n"));\nrouter-&gt;handle("GET /items/new", fn(Request r, ResponseWriter w) =&gt; w-&gt;write("new item form\\n"));\nrouter-&gt;handle("DELETE /items/{id}", function(Request r, ResponseWriter w): void {\n    w-&gt;status(204);\n});\n\n// Without a server: build a request and call serve().\nRequest request = new Request("GET", "/items/42", "", "HTTP/1.1", {"host" =&gt; "example.com"}, [], "127.0.0.1:5000");\nResponseWriter writer = new ResponseWriter();\nrouter-&gt;serve(request, writer);\nprintln(writer-&gt;statusCode(), bytes_to_string(writer-&gt;bytes()));   // 200 item 42\n\nhttp_serve(":8080", router-&gt;handler());</pre>\n'
 
 ALGORITHMS = "<code>\"md5\"</code>, <code>\"sha1\"</code>, <code>\"sha224\"</code>, <code>\"sha256\"</code>, <code>\"sha384\"</code>, or <code>\"sha512\"</code>, in any case"
 UNKNOWN_ALGORITHM = "<code>InvalidArgumentException</code> for an unknown algorithm."
@@ -2809,7 +2813,7 @@ CRYPTO = {
             "returns": "string",
             "description": "Returns the MD5 digest of <code>text</code> as 32 lowercase hex digits, like PHP's <code>md5</code>. The same as <code>hash(\"md5\", text)</code>.",
             "return_description": "The digest, in hex.",
-            "errors": [NULL_STRING],
+            "errors": [],
             "examples": [{"title": "Basic use", "code": 'println(md5("abc"));', "output": "900150983cd24fb0d6963f7d28e17f72"}],
             "notes": ["MD5 isn't safe where someone could try to make two inputs with the same digest; use <code>hash(\"sha256\", text)</code> there."],
             "see_also": ["sha1", "hash", "hash_bytes"],
@@ -2821,7 +2825,7 @@ CRYPTO = {
             "returns": "string",
             "description": "Returns the SHA-1 digest of <code>text</code> as 40 lowercase hex digits, like PHP's <code>sha1</code>. The same as <code>hash(\"sha1\", text)</code>.",
             "return_description": "The digest, in hex.",
-            "errors": [NULL_STRING],
+            "errors": [],
             "examples": [{"title": "Basic use", "code": 'println(sha1("abc"));', "output": "a9993e364706816aba3e25717850c26c9cd0d89d"}],
             "notes": ["Like MD5, SHA-1 is broken for security uses; prefer SHA-256 for anything new."],
             "see_also": ["md5", "hash", "hash_hmac"],
@@ -2836,7 +2840,7 @@ CRYPTO = {
             "returns": "string",
             "description": "Returns the digest of <code>text</code> as lowercase hex, like PHP's <code>hash</code>.",
             "return_description": "The digest, in hex: twice as many digits as the digest has bytes.",
-            "errors": [UNKNOWN_ALGORITHM, NULL_STRING],
+            "errors": [UNKNOWN_ALGORITHM],
             "examples": [
                 {
                     "title": "SHA-256",
@@ -2858,7 +2862,7 @@ CRYPTO = {
             "returns": "string",
             "description": "Returns the HMAC of <code>text</code> with <code>key</code> as lowercase hex, like PHP's <code>hash_hmac</code>, with the arguments in the same order. An HMAC shows that a message came from someone who knows the key and wasn't changed on the way, which is how webhooks and many APIs sign requests.",
             "return_description": "The HMAC, in hex.",
-            "errors": [UNKNOWN_ALGORITHM, NULL_STRING],
+            "errors": [UNKNOWN_ALGORITHM],
             "examples": [
                 {
                     "title": "Signing a message",
@@ -2879,7 +2883,7 @@ CRYPTO = {
             "returns": "byte[]",
             "description": "Returns the digest of <code>data</code> as bytes, like PHP's <code>hash</code> with <code>binary</code> set. Use it for data that isn't text, such as a file read with <code>file_get_bytes</code>, and where a raw digest is needed; <a href=\"function.bin2hex.html\">bin2hex</a> turns it into hex.",
             "return_description": "The digest: 16 bytes for MD5, 20 for SHA-1, 28, 32, 48, or 64 for SHA-2.",
-            "errors": [UNKNOWN_ALGORITHM, "<code>RuntimeException</code> if <code>data</code> is <code>null</code>."],
+            "errors": [UNKNOWN_ALGORITHM],
             "examples": [
                 {
                     "title": "Hashing bytes",
@@ -2897,7 +2901,7 @@ CRYPTO = {
             "returns": "string",
             "description": "Returns <code>data</code> as lowercase hex, two digits per byte, like PHP's <code>bin2hex</code>.",
             "return_description": "The hex text; <code>\"\"</code> for no bytes.",
-            "errors": ["<code>RuntimeException</code> if <code>data</code> is <code>null</code>."],
+            "errors": [],
             "examples": [{"title": "Basic use", "code": 'println(bin2hex([1, 171, 255]));', "output": "01abff"}],
             "see_also": ["hash_bytes", "string_to_bytes", "base64_encode_bytes"],
         },
@@ -2908,7 +2912,7 @@ CRYPTO = {
             "returns": "string",
             "description": "Returns <code>text</code> in base64 (RFC 4648), with the standard alphabet and <code>=</code> padding, like PHP's <code>base64_encode</code>.",
             "return_description": "The base64 text: 4 characters for every 3 bytes, rounded up.",
-            "errors": [NULL_STRING],
+            "errors": [],
             "examples": [{"title": "Basic use", "code": 'println(base64_encode("user:secret"));\nprintln(base64_encode("héllo"));', "output": "dXNlcjpzZWNyZXQ=\naMOpbGxv"}],
             "notes": ["For an HTTP Basic <code>Authorization</code> header: <code>\"Basic \" + base64_encode(user + \":\" + password)</code>."],
             "see_also": ["base64_decode", "base64_encode_bytes"],
@@ -2920,7 +2924,7 @@ CRYPTO = {
             "returns": "string",
             "description": "Returns <code>data</code> in base64, as <code>base64_encode</code> does for text. Use it for binary data such as images, keys, and digests.",
             "return_description": "The base64 text.",
-            "errors": ["<code>RuntimeException</code> if <code>data</code> is <code>null</code>."],
+            "errors": [],
             "examples": [{"title": "Encoding bytes", "code": 'println(base64_encode_bytes([0, 255, 16]));\nprintln(base64_encode_bytes(hash_bytes("md5", string_to_bytes("abc"))));', "output": "AP8Q\nkAFQmDzST7DWlj99KOF/cg=="}],
             "see_also": ["base64_decode_bytes", "base64_encode", "hash_bytes"],
         },
@@ -2934,7 +2938,6 @@ CRYPTO = {
             "errors": [
                 "<code>InvalidArgumentException</code> for anything else: a character that isn't base64, <code>=</code> in the wrong place, or text that ends partway through a byte. The message gives the position.",
                 "<code>InvalidUtf8Exception</code> if the decoded bytes aren't UTF-8 text (or contain a NUL byte); use <a href=\"function.base64-decode-bytes.html\">base64_decode_bytes</a> for binary data.",
-                NULL_STRING,
             ],
             "examples": [
                 {
@@ -2953,7 +2956,7 @@ CRYPTO = {
             "returns": "byte[]",
             "description": "Returns the bytes that <code>text</code> encodes, accepting what <code>base64_decode</code> accepts. Use it for binary data, and for the parts of a JWT, which use the URL-safe alphabet without padding.",
             "return_description": "The decoded bytes.",
-            "errors": ["<code>InvalidArgumentException</code> as for <code>base64_decode</code>.", NULL_STRING],
+            "errors": ["<code>InvalidArgumentException</code> as for <code>base64_decode</code>."],
             "examples": [{"title": "Decoding bytes", "code": 'println(base64_decode_bytes("AP8Q"), base64_decode_bytes("-_8"));', "output": "[0, 255, 16] [251, 255]"}],
             "see_also": ["base64_encode_bytes", "base64_decode", "bin2hex"],
         },
@@ -2969,7 +2972,6 @@ CRYPTO = {
             "return_description": "The hash, 60 characters.",
             "errors": [
                 "<code>InvalidArgumentException</code> if the cost isn't 4 to 31, or the password is longer than 72 bytes. bcrypt only uses the first 72 bytes; PHP ignores the rest without saying so, which makes passwords that differ only after 72 bytes match.",
-                NULL_STRING,
             ],
             "examples": [
                 {
@@ -2995,7 +2997,7 @@ CRYPTO = {
             "returns": "bool",
             "description": "Returns whether <code>password</code> is the password <code>hash</code> was made from, like PHP's <code>password_verify</code>. It hashes <code>password</code> again with the hash's salt and cost, so it takes as long as <code>bcrypt_hash</code> did, and compares the results in a way that takes the same time however much of them matches.",
             "return_description": "<code>true</code> if the password matches; <code>false</code> if it doesn't, or if <code>hash</code> isn't a bcrypt hash.",
-            "errors": [NULL_STRING],
+            "errors": [],
             "examples": [
                 {
                     "title": "Checking a hash made by PHP",
@@ -3037,7 +3039,7 @@ CRYPTO = {
             "returns": "bool",
             "description": "Returns whether <code>known</code> and <code>given</code> are equal, like PHP's <code>hash_equals</code>, taking the same time however much of them matches. <code>==</code> stops at the first difference, so someone who can time the answers could guess a signature or token a character at a time. The time depends only on the length of <code>given</code>.",
             "return_description": "<code>true</code> if they're equal.",
-            "errors": [NULL_STRING],
+            "errors": [],
             "examples": [
                 {
                     "title": "Checking a webhook's signature",
@@ -3101,7 +3103,7 @@ CRYPTO = {
             "returns": "string",
             "description": "Returns <code>text</code> encrypted with <a href=\"function.encrypt.html\">encrypt</a>, as URL-safe base64 without padding (<code>-</code> and <code>_</code> instead of <code>+</code> and <code>/</code>), so it can go in a cookie, a URL, or a form field as it is. <a href=\"function.decrypt-text.html\">decrypt_text</a> turns it back into the text.",
             "return_description": "The encrypted text, in base64.",
-            "errors": ["<code>InvalidArgumentException</code> if the key isn't 32 bytes.", NULL_STRING],
+            "errors": ["<code>InvalidArgumentException</code> if the key isn't 32 bytes."],
             "examples": [
                 {
                     "title": "A value for a cookie",
@@ -3124,7 +3126,6 @@ CRYPTO = {
             "errors": [
                 "<code>CryptoException</code> if the key is wrong or <code>sealed</code> was changed.",
                 "<code>InvalidArgumentException</code> if <code>sealed</code> isn't base64, or the key isn't 32 bytes.",
-                NULL_STRING,
             ],
             "examples": [
                 {
@@ -3184,7 +3185,7 @@ REGEX = {
                 param("subject", "string", "The text to search."),
                 param("offset", "int", "The character to start searching from.", "0"),
             ],
-            "returns": "RegexMatch",
+            "returns": "?RegexMatch",
             "description": "Searches <code>subject</code> for <code>pattern</code> and returns the first match as a <a href=\"class.regexmatch.html\">RegexMatch</a>, with its text, position, and groups. Like PHP's <code>preg_match($pattern, $subject, $matches)</code>, but the match is returned rather than written into <code>$matches</code>.",
             "return_description": "The first match, or <code>null</code> if there is none.",
             "errors": [
@@ -3194,7 +3195,7 @@ REGEX = {
             "examples": [
                 {
                     "title": "Groups",
-                    "code": r"""RegexMatch m = preg_match(`/(\d{4})-(\d{2})-(\d{2})/`, "Released on 2026-11-23.");
+                    "code": r"""?RegexMatch m = preg_match(`/(\d{4})-(\d{2})-(\d{2})/`, "Released on 2026-11-23.");
 if (m != null) {
     println(m->text, m->group(1), m->group(2), m->start);
 }""",
@@ -3202,9 +3203,11 @@ if (m != null) {
                 },
                 {
                     "title": "Named groups",
-                    "code": r"""RegexMatch m = preg_match(`/(?<user>[\w.]+)@(?<host>[\w.]+)/`, "mail ada@example.com");
-println(m->named("user"), m->named("host"));
-println(m->namedGroups());""",
+                    "code": r"""?RegexMatch m = preg_match(`/(?<user>[\w.]+)@(?<host>[\w.]+)/`, "mail ada@example.com");
+if (m != null) {
+    println(m->named("user"), m->named("host"));
+    println(m->namedGroups());
+}""",
                     "output": "ada example.com\n{\"user\" => \"ada\", \"host\" => \"example.com\"}",
                 },
                 {
@@ -3349,7 +3352,7 @@ println(preg_split(`/=/`, "key=value=more", 2));""",
             "purpose": "Escape text for use in a pattern",
             "params": [
                 param("text", "string", "The text to match literally."),
-                param("delimiter", "string", "The pattern's delimiter, if it isn't one of the characters escaped anyway.", "null"),
+                param("delimiter", "?string", "The pattern's delimiter, if it isn't one of the characters escaped anyway.", "null"),
             ],
             "returns": "string",
             "description": "Returns <code>text</code> with a backslash before each character that has a meaning in a pattern (<code>. \\ + * ? [ ^ ] $ ( ) { } = ! &lt; &gt; | : - #</code>) and before <code>delimiter</code>, so text from a user or a file can go inside a pattern and match only itself.",
@@ -3377,9 +3380,9 @@ REGEXMATCH_CLASS = r"""<h1>The RegexMatch class</h1>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">public readonly</span> <span class="type">int</span> start;<br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">public readonly</span> <span class="type">int</span> end;<br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">public readonly</span> <span class="type">string[]</span> groups;<br>
-&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">group</span>(<span class="type">int</span> number): <span class="type">string</span><br>
-&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">named</span>(<span class="type">string</span> name): <span class="type">string</span><br>
-&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">namedGroups</span>(): <span class="type">map[string, string]</span><br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">group</span>(<span class="type">int</span> number): <span class="type">?string</span><br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">named</span>(<span class="type">string</span> name): <span class="type">?string</span><br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">namedGroups</span>(): <span class="type">map[string, ?string]</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">groupStart</span>(<span class="type">int</span> number): <span class="type">int</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">groupEnd</span>(<span class="type">int</span> number): <span class="type">int</span><br>
 }</code></div>
@@ -3397,8 +3400,10 @@ REGEXMATCH_CLASS = r"""<h1>The RegexMatch class</h1>
 </table>
 <p>Positions count characters, not bytes, as everywhere in qiq.</p>
 <h2>Example</h2>
-<pre class="code">RegexMatch m = preg_match(`/(\w+)=(\d+)?/`, "width= height=40");
-println(m-&gt;text, m-&gt;group(1), m-&gt;group(2) ?? "none", m-&gt;start, m-&gt;end);   // width= width none 0 6</pre>
+<pre class="code">?RegexMatch m = preg_match(`/(\w+)=(\d+)?/`, "width= height=40");
+if (m != null) {
+    println(m-&gt;text, m-&gt;group(1), m-&gt;group(2) ?? "none", m-&gt;start, m-&gt;end);   // width= width none 0 6
+}</pre>
 """
 
 def _simple(name, purpose, params, returns, description, code, output, see_also, errors=None, notes=None):
@@ -3508,7 +3513,7 @@ MATH = {
             "returns": "double",
             "description": "Returns the sum of <code>a[i] * b[i]</code>, the dot product. It's much faster than a loop that adds into one sum, which can't use the CPU's vector instructions, because changing the order of the additions would change the result. <code>dot</code> adds in a different order, in eight sums at once, so its result can differ from such a loop's in the last bits, as numpy's <code>dot</code> can. It's the same on every computer, at every <code>--cpu</code> level.",
             "return_description": "The dot product; 0.0 for two empty arrays.",
-            "errors": ["<code>InvalidArgumentException</code> if the arrays' lengths differ.", "<code>RuntimeException</code> if an array is null."],
+            "errors": ["<code>InvalidArgumentException</code> if the arrays' lengths differ."],
             "examples": [{"title": "Lengths and angles", "code": "double[] a = [1.0, 2.0, 3.0];\ndouble[] b = [4.0, 5.0, 6.0];\nprintln(dot(a, b), sqrt(dot(a, a)));", "output": "32 3.74166"}],
             "see_also": ["hypot", "array_sum"],
         },
@@ -3611,7 +3616,7 @@ CSV = {
             "return_description": "The objects, one for each record after the header.",
             "errors": ["<code>CsvException</code> if a column a property needs is missing, a record has more or fewer fields than the header, or a field doesn't fit its property, such as <code>abc</code> for an int; the message names the line and column.",
                        "A compile error if the result isn't used as an array of objects, or the class has a public property that isn't an int, double, bool (or their ? forms), or string."],
-            "examples": [{"title": "Typed rows", "code": 'class Product {\n    public string name;\n    public double price;\n    public int stock;\n}\n\nstring text = "name,stock,price\\nTea,12,3.50\\n\\"Cake, large\\",0,12\\n";\nProduct[] products = csv_decode(text);\nforeach (products as product) {\n    println(product->name, product->price * 2.0, product->stock + 1);\n}',
+            "examples": [{"title": "Typed rows", "code": 'class Product {\n    public late string name;\n    public double price;\n    public int stock;\n}\n\nstring text = "name,stock,price\\nTea,12,3.50\\n\\"Cake, large\\",0,12\\n";\nProduct[] products = csv_decode(text);\nforeach (products as product) {\n    println(product->name, product->price * 2.0, product->stock + 1);\n}',
                           "output": "Tea 7 13\nCake, large 24 1"}],
             "see_also": ["csv_encode", "json_decode"],
         },
@@ -3621,7 +3626,7 @@ CSV = {
             "returns": "string",
             "description": "Writes a header of the class's public property names, then a row for each object, with each property as <code>print</code> would write it (bools as <code>true</code> and <code>false</code>, and a null string as an empty field). What it writes, <a href=\"function.csv-decode.html\">csv_decode</a> reads back.",
             "return_description": "The CSV text.",
-            "errors": ["<code>RuntimeException</code> if an element is null.", "A compile error if the class has a public property that isn't an int, double, bool, or string."],
+            "errors": ["A compile error if the class has a public property that isn't an int, double, bool, or string."],
             "examples": [{"title": "A report", "code": 'class Line {\n    function __construct(public string item, public int quantity, public bool paid) {}\n}\n\nLine[] lines = [new Line("Tea", 2, true), new Line("Cake, large", 1, false)];\nprintln(csv_encode(lines));',
                           "output": 'item,quantity,paid\nTea,2,true\n"Cake, large",1,false\n'}],
             "see_also": ["csv_decode", "csv_format"],
@@ -3688,7 +3693,7 @@ CSVREADER_CLASS = r"""<h1>The CsvReader class</h1>
 <thead><tr><th>Method</th><th>Description</th></tr></thead>
 <tbody>
 <tr><td><code>CsvReader::open(path, delimiter)</code></td><td>Opens the file. Throws <code>FileNotFoundException</code>, <code>PermissionDeniedException</code>, or <code>IOException</code> if it can't.</td></tr>
-<tr><td><code>next()</code></td><td>The next record's fields, or <code>null</code> at the end of the file. Throws <code>CsvException</code> for malformed CSV.</td></tr>
+<tr><td><code>next()</code></td><td>The next record's fields. Throws <code>OutOfRangeException</code> at the end of the file, so check <code>hasNext()</code> first, and <code>CsvException</code> for malformed CSV.</td></tr>
 <tr><td><code>hasNext()</code></td><td>Whether there's another record. A <code>CsvReader</code> is an <code>Iterator&lt;string[]&gt;</code>, so <code>foreach (reader as record)</code> reads it record by record.</td></tr>
 <tr><td><code>line()</code></td><td>The line the last record starts on, for messages about it. A record with a quoted line break spans several lines.</td></tr>
 <tr><td><code>close()</code></td><td>Closes the file; closing twice does nothing.</td></tr>
@@ -3697,12 +3702,10 @@ CSVREADER_CLASS = r"""<h1>The CsvReader class</h1>
 <h2>Example</h2>
 <pre class="code">CsvReader reader = CsvReader::open("orders.csv");
 string[] header = reader-&gt;next();
-string[] order = reader-&gt;next();
-while (order != null) {
+foreach (reader as order) {
     if (len(order) != len(header)) {
         println(f"line {reader-&gt;line()}: expected {len(header)} fields");
     }
-    order = reader-&gt;next();
 }
 reader-&gt;close();</pre>
 """
@@ -3848,7 +3851,7 @@ import WebSocket, websocket_accept from "std/net/websocket";
 
 Router router = new Router();
 router-&gt;handle("GET /echo", function(Request r, ResponseWriter w): void {
-    WebSocket ws = websocket_accept(r, w);
+    ?WebSocket ws = websocket_accept(r, w);
     if (ws == null) {
         return;   // not a WebSocket request: w has the error response
     }
@@ -3922,11 +3925,12 @@ router-&gt;handle("GET /{$}", function(Request r, ResponseWriter w): void {
     w-&gt;write(page());
 });
 router-&gt;handle("GET /chat", function(Request r, ResponseWriter w): void {
-    WebSocket ws = websocket_accept(r, w);
+    ?WebSocket ws = websocket_accept(r, w);
     if (ws == null) {
         return;
     }
-    Member member = new Member(ws, trim(r-&gt;query("name") ?? "") == "" ? "someone" : trim(r-&gt;query("name")));
+    string name = trim(r-&gt;query("name") ?? "");
+    Member member = new Member(ws, name == "" ? "someone" : name);
     int id = nextId;
     nextId++;
     members[id] = member;
@@ -4061,19 +4065,19 @@ http_serve(":8080", router-&gt;handler(), concurrency: 100);</pre>
             "params": [
                 param("r", "Request", "The request, from <code>http_serve</code>."),
                 param("w", "ResponseWriter", "Its ResponseWriter. Headers set on it before the call, such as <code>Set-Cookie</code>, are sent with the handshake."),
-                param("protocols", "string[]", "The subprotocols this server speaks. Of those the client offers, the first that's in this list is chosen, and <code>protocol()</code> says which. By default, none is chosen.", "null"),
+                param("protocols", "?(string[])", "The subprotocols this server speaks. Of those the client offers, the first that's in this list is chosen, and <code>protocol()</code> says which. By default, none is chosen.", "null"),
                 param("maxMessageSize", "int", "The largest message to accept, in bytes. A larger one closes the connection with code 1009.", "1048576"),
                 param("pingInterval", "int", "After how many quiet seconds to ping the client, which is then closed as lost if nothing comes back in as long again. <code>0</code> never pings.", "30"),
                 param("compression", "bool", "Whether to agree to compress messages (permessage-deflate) when the client offers it; see <a href=\"ref.websocket.html\">How it works</a>.", "false"),
             ],
-            "returns": "WebSocket",
+            "returns": "?WebSocket",
             "description": "Checks that <code>r</code> is a WebSocket handshake, sends <code>101 Switching Protocols</code>, and returns the <a href=\"class.websocket.html\">WebSocket</a>, which owns the connection from then on: the server sends no response of its own, and the WebSocket stays open after the handler returns, until one end closes it. The request gives its <code>concurrency</code> slot back, and the WebSocket counts against <code>http_serve</code>'s <code>maxWebSockets</code> instead.",
             "return_description": "The WebSocket, or <code>null</code> with an error response in <code>w</code>: <code>400 Bad Request</code> for a request that isn't a WebSocket handshake, <code>426 Upgrade Required</code> for a WebSocket version other than 13, or <code>503 Service Unavailable</code> when the worker already has <code>maxWebSockets</code> open.",
             "errors": ["<code>RuntimeException</code> if <code>http_serve</code> doesn't run requests as tasks (its <code>concurrency</code> is 1), or <code>w</code> isn't from <code>http_serve</code>.", "<code>InvalidArgumentException</code> if <code>maxMessageSize</code> is less than 1, or <code>pingInterval</code> is negative."],
             "examples": [
                 {
                     "title": "Choosing a subprotocol",
-                    "code": 'router->handle("GET /live", function(Request r, ResponseWriter w): void {\n    WebSocket ws = websocket_accept(r, w, ["chat.v2", "chat.v1"]);\n    if (ws == null) {\n        return;\n    }\n    println("speaking", ws->protocol());\n    foreach (ws as message) {\n        ws->send(message->text());\n    }\n    println("closed:", ws->closeCode(), ws->closeReason());\n});',
+                    "code": 'router->handle("GET /live", function(Request r, ResponseWriter w): void {\n    ?WebSocket ws = websocket_accept(r, w, ["chat.v2", "chat.v1"]);\n    if (ws == null) {\n        return;\n    }\n    println("speaking", ws->protocol());\n    foreach (ws as message) {\n        ws->send(message->text());\n    }\n    println("closed:", ws->closeCode(), ws->closeReason());\n});',
                 }
             ],
             "notes": ["The handler can return while the WebSocket stays open, for example after handing it to another task. Close it with <code>close()</code> when you're done with it."],
@@ -4218,7 +4222,7 @@ FILE_CLASS = """<h1>The File class</h1>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">static function</span> <span class="fn">stdin</span>(): <span class="cls">File</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">static function</span> <span class="fn">stdout</span>(): <span class="cls">File</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">static function</span> <span class="fn">stderr</span>(): <span class="cls">File</span><br>
-&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">readLine</span>(): <span class="type">string</span><br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">readLine</span>(): <span class="type">?string</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">read</span>(<span class="type">int</span> length): <span class="type">byte[]</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">write</span>(<span class="type">string</span> text): <span class="type">void</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">writeBytes</span>(<span class="type">byte[]</span> data): <span class="type">void</span><br>
@@ -4269,7 +4273,7 @@ int written = file_put_contents("app.log", "INFO started\\nERROR disk full\\r\\n
 
 File log = File::open("app.log");
 try {
-    string line = log->readLine();
+    ?string line = log->readLine();
     while (line != null) {
         if (str_starts_with(line, "ERROR")) {
             println(line);
@@ -4435,9 +4439,9 @@ DATABASE_CLASS = """<h1>The Database class</h1>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">static function</span> <span class="fn">open</span>(<span class="type">string</span> dsn): <span class="cls">Database</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">execute</span>(<span class="type">string</span> sql, ...values): <span class="type">int</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">query</span>(<span class="type">string</span> sql, ...values): <span class="cls">Row</span>[]<br>
-&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">queryOne</span>(<span class="type">string</span> sql, ...values): <span class="cls">Row</span><br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">queryOne</span>(<span class="type">string</span> sql, ...values): <span class="cls">?Row</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">queryAs</span>(<span class="type">string</span> sql, ...values): <span class="cls">T</span>[]<br>
-&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">queryOneAs</span>(<span class="type">string</span> sql, ...values): <span class="cls">T</span><br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">queryOneAs</span>(<span class="type">string</span> sql, ...values): <span class="cls">?T</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">insertAs</span>(<span class="type">string</span> table, <span class="cls">T</span> object, <span class="type">string</span> key = <span class="default">"id"</span>): <span class="type">void</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">updateAs</span>(<span class="type">string</span> table, <span class="cls">T</span> object, <span class="type">string</span> key = <span class="default">"id"</span>): <span class="type">int</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">cursor</span>(<span class="type">string</span> sql, ...values): <span class="cls">Cursor</span><br>
@@ -4462,7 +4466,7 @@ println("new id:", db->lastInsertId());
 foreach (db->query("select id, name, age from users where age > ? order by name", 30) as row) {
     println(row->getInt("id"), row->getString("name"), row->getInt("age"));
 }
-Row ada = db->queryOne("select age from users where name = ?", "Ada");
+?Row ada = db->queryOne("select age from users where name = ?", "Ada");
 if (ada != null) {
     println("Ada is", ada->getInt("age"));
 }
@@ -4521,8 +4525,8 @@ User[] users = db->queryAs("select * from users order by name");
 foreach (users as user) {
     println(user->id, user->name, user->email, user->admin);
 }
-User lin = db->queryOneAs("select id, name from users where name = ?", "Lin");
-println(lin->name, lin->email == "");
+?User lin = db->queryOneAs("select id, name from users where name = ?", "Lin");
+println(lin?->name, lin?->email == "");
 ```
 ```output
 1 Ada ada@example.com true
@@ -4553,8 +4557,8 @@ println(ada->id);
 
 ada->age = 36;
 println(db->updateAs("users", ada));
-User again = db->queryOneAs("select * from users where id = ?", ada->id);
-println(again->name, again->age);
+?User again = db->queryOneAs("select * from users where id = ?", ada->id);
+println(again?->name, again?->age);
 ```
 ```output
 1
@@ -4617,7 +4621,7 @@ function addOrder(Database db, string item): bool {
 db->transaction(function(): void {
     println(addOrder(db, "pen"), addOrder(db, "ink"), addOrder(db, "pen"));
 });
-println(db->queryOne("select count(*) as n from orders")->getInt("n"));
+println(db->query("select count(*) as n from orders")[0]->getInt("n"));
 ```
 ```output
 true true false
@@ -4637,7 +4641,7 @@ Database db = Database::open("sqlite::memory:");
 db->execute("create table users (email text unique not null)");
 db->execute("insert into users values (?)", "ada@example.com");
 
-function register(Database db, string email): string {
+function register(Database db, ?string email): string {
     try {
         db->execute("insert into users values (?)", email);
         return "welcome";
@@ -4649,8 +4653,7 @@ function register(Database db, string email): string {
 }
 println(register(db, "lin@example.com"));
 println(register(db, "ada@example.com"));
-string none = null;
-println(register(db, none));
+println(register(db, null));
 ```
 ```output
 welcome
@@ -4679,7 +4682,7 @@ query: the SQL has 1 placeholder (?), but 0 values were given
 
 <h2 id="postgres">PostgreSQL</h2>
 <pre class="code">Database db = Database::open("postgres://app:secret@db.example.com:5432/shop");
-Row order = db->queryOne("insert into orders (customer, total) values (?, ?) returning id", customer, total);
+Row order = db->query("insert into orders (customer, total) values (?, ?) returning id", customer, total)[0];
 println("order", order->getInt("id"));</pre>
 <p>The URL is <code>postgres://user:password@host:port/database</code> (or <code>postgresql://</code>), as libpq writes it. Everything after <code>postgres://</code> is optional: the user defaults to <code>postgres</code>, the host to <code>localhost</code>, the port to 5432, and the database to the user's name. Percent-encode characters such as <code>@</code>, <code>:</code>, and <code>/</code> in the user and password (<code>p%40ss</code> for <code>p@ss</code>). Without a password in the URL, the <code>PGPASSWORD</code> environment variable is used, which keeps it out of your code. Logins use SCRAM-SHA-256 (PostgreSQL's default), MD5, or a plain password.</p>
 <table>
@@ -4739,17 +4742,20 @@ ROW_CLASS = """<h1>The Row class</h1>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">getBool</span>(<span class="type">string</span> column): <span class="type">bool</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">getString</span>(<span class="type">string</span> column): <span class="type">string</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">getBytes</span>(<span class="type">string</span> column): <span class="type">byte[]</span><br>
-&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">getDateTime</span>(<span class="type">string</span> column, <span class="type">string</span> zone = <span class="default">null</span>): <span class="cls">DateTime</span><br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">getDateTime</span>(<span class="type">string</span> column, <span class="type">?string</span> zone = <span class="default">null</span>): <span class="cls">DateTime</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">getIntOr</span>(<span class="type">string</span> column, <span class="type">int</span> fallback): <span class="type">int</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">getDoubleOr</span>(<span class="type">string</span> column, <span class="type">double</span> fallback): <span class="type">double</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">getBoolOr</span>(<span class="type">string</span> column, <span class="type">bool</span> fallback): <span class="type">bool</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">getIntOrNull</span>(<span class="type">string</span> column): <span class="type">?int</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">getDoubleOrNull</span>(<span class="type">string</span> column): <span class="type">?double</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">getBoolOrNull</span>(<span class="type">string</span> column): <span class="type">?bool</span><br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">getStringOrNull</span>(<span class="type">string</span> column): <span class="type">?string</span><br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">getBytesOrNull</span>(<span class="type">string</span> column): <span class="type">?(byte[])</span><br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">getDateTimeOrNull</span>(<span class="type">string</span> column, <span class="type">?string</span> zone = <span class="default">null</span>): <span class="cls">?DateTime</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">isNull</span>(<span class="type">string</span> column): <span class="type">bool</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">has</span>(<span class="type">string</span> column): <span class="type">bool</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">columns</span>(): <span class="type">string[]</span><br>
-&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">toMap</span>(): <span class="type">map[string, string]</span><br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">toMap</span>(): <span class="type">map[string, ?string]</span><br>
 }</code></div>
 
 <h2>Methods</h2>
@@ -4759,11 +4765,11 @@ ROW_CLASS = """<h1>The Row class</h1>
 <tr><td><code>getInt(column)</code></td><td>An <code>INTEGER</code></td><td>Throws</td></tr>
 <tr><td><code>getDouble(column)</code></td><td>A <code>REAL</code>, or an <code>INTEGER</code> as a double (<code>SUM</code> and <code>AVG</code> can give either), or a PostgreSQL <code>numeric</code> or MySQL <code>DECIMAL</code></td><td>Throws</td></tr>
 <tr><td><code>getBool(column)</code></td><td>An <code>INTEGER</code> that is 0 or 1, as SQLite stores booleans</td><td>Throws</td></tr>
-<tr><td><code>getString(column)</code></td><td><code>TEXT</code>, or a PostgreSQL <code>numeric</code> or MySQL <code>DECIMAL</code> as its exact digits</td><td>Returns <code>null</code>, so <code>?? ""</code> gives a default</td></tr>
-<tr><td><code>getBytes(column)</code></td><td>A <code>BLOB</code>, or text that isn't valid UTF-8</td><td>Returns <code>null</code></td></tr>
-<tr><td><code>getDateTime(column, zone)</code></td><td>A <a href="class.datetime.html">DateTime</a>: text such as a PostgreSQL <code>timestamptz</code> or a MySQL <code>DATETIME</code>, read as <code>DateTime::parse</code> reads it (a time without an offset is in <code>zone</code>, or the default zone), or an <code>INTEGER</code> Unix timestamp</td><td>Returns <code>null</code></td></tr>
+<tr><td><code>getString(column)</code></td><td><code>TEXT</code>, or a PostgreSQL <code>numeric</code> or MySQL <code>DECIMAL</code> as its exact digits</td><td>Throws</td></tr>
+<tr><td><code>getBytes(column)</code></td><td>A <code>BLOB</code>, or text that isn't valid UTF-8</td><td>Throws</td></tr>
+<tr><td><code>getDateTime(column, zone)</code></td><td>A <a href="class.datetime.html">DateTime</a>: text such as a PostgreSQL <code>timestamptz</code> or a MySQL <code>DATETIME</code>, read as <code>DateTime::parse</code> reads it (a time without an offset is in <code>zone</code>, or the default zone), or an <code>INTEGER</code> Unix timestamp</td><td>Throws</td></tr>
 <tr><td><code>getIntOr</code>, <code>getDoubleOr</code>, <code>getBoolOr(column, fallback)</code></td><td>The same as the getter</td><td>Returns <code>fallback</code></td></tr>
-<tr><td><code>getIntOrNull</code>, <code>getDoubleOrNull</code>, <code>getBoolOrNull(column)</code></td><td>The same as the getter, as a <a href="types.html#nullable">nullable scalar</a> (<code>?int</code>, <code>?double</code>, <code>?bool</code>)</td><td>Returns <code>null</code></td></tr>
+<tr><td><code>getIntOrNull</code>, <code>getDoubleOrNull</code>, <code>getBoolOrNull</code>, <code>getStringOrNull</code>, <code>getBytesOrNull(column)</code>, <code>getDateTimeOrNull(column, zone)</code></td><td>The same as the getter, as its <a href="types.html#null"><code>?</code> type</a> (<code>?int</code>, <code>?string</code>, <code>?DateTime</code>, ...), so <code>?? fallback</code> gives a default</td><td>Returns <code>null</code></td></tr>
 <tr><td><code>isNull(column)</code></td><td colspan="2">Whether the column is NULL</td></tr>
 <tr><td><code>has(column)</code></td><td colspan="2">Whether the result has a column with that name</td></tr>
 <tr><td><code>columns()</code></td><td colspan="2">The column names, in the order the query gives them</td></tr>
@@ -4781,16 +4787,18 @@ db->execute("insert into items values (?, ?, ?, ?, ?)", "pen", 1.5, 10, null, tr
 db->execute("insert into items values (?, ?, ?, ?, ?)", "ink", 7.25, null, "refill", false);
 
 foreach (db->query("select * from items order by name") as row) {
-    println(row->getString("name"), row->getDouble("price"), row->getIntOr("stock", 0), row->getString("note") ?? "-", row->getBool("active"));
+    println(row->getString("name"), row->getDouble("price"), row->getIntOr("stock", 0), row->getStringOrNull("note") ?? "-", row->getBool("active"));
 }
-Row totals = db->queryOne("select count(*) as n, sum(price) as total from items");
+Row totals = db->query("select count(*) as n, sum(price) as total from items")[0];
 println(totals->getInt("n"), totals->getDouble("total"), totals->toMap());
 
-Row ink = db->queryOne("select * from items where name = ?", "ink");
-try {
-    println(ink->getInt("stock"));
-} catch (DatabaseException e) {
-    println(e->getMessage());
+?Row ink = db->queryOne("select * from items where name = ?", "ink");
+if (ink != null) {
+    try {
+        println(ink->getInt("stock"));
+    } catch (DatabaseException e) {
+        println(e->getMessage());
+    }
 }
 ```
 ```output
@@ -4808,17 +4816,17 @@ CURSOR_CLASS = """<h1>The Cursor class</h1>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">hasNext</span>(): <span class="type">bool</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">next</span>(): <span class="cls">Row</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">fetch</span>(<span class="type">int</span> count): <span class="cls">Row</span>[]<br>
-&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">nextAs</span>(): <span class="cls">T</span><br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">nextAs</span>(): <span class="cls">?T</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">fetchAs</span>(<span class="type">int</span> count): <span class="cls">T</span>[]<br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">close</span>(): <span class="type">void</span><br>
 }</code></div>
 <table>
 <thead><tr><th>Method</th><th>Description</th></tr></thead>
 <tbody>
-<tr><td><code>next()</code></td><td>The next <a href="class.row.html">Row</a>, or <code>null</code> after the last. It reads ahead 256 rows at a time, so each call is quick.</td></tr>
+<tr><td><code>next()</code></td><td>The next <a href="class.row.html">Row</a>. It reads ahead 256 rows at a time, so each call is quick. Throws <code>OutOfRangeException</code> after the last, so check <code>hasNext()</code> first, or use <code>foreach</code>.</td></tr>
 <tr><td><code>hasNext()</code></td><td>Whether there's another row. A <code>Cursor</code> is an <code>Iterator&lt;Row&gt;</code>, so <code>foreach (cursor as row)</code> reads it.</td></tr>
 <tr><td><code>fetch(count)</code></td><td>Up to <code>count</code> more rows: fewer only at the end, and an empty array after it. Throws <code>InvalidArgumentException</code> for a count below 1.</td></tr>
-<tr><td><code>nextAs()</code>, <code>fetchAs(count)</code></td><td>Like <code>next</code> and <code>fetch</code>, with each row read into an object of the class the result is used as, as <a href="class.database.html#objects">queryAs</a> does: <code>Event event = rows-&gt;nextAs();</code>, <code>Event[] batch = rows-&gt;fetchAs(500);</code>.</td></tr>
+<tr><td><code>nextAs()</code>, <code>fetchAs(count)</code></td><td>Like <code>next</code> and <code>fetch</code>, with each row read into an object of the class the result is used as, as <a href="class.database.html#objects">queryAs</a> does: <code>?Event event = rows-&gt;nextAs();</code>, <code>Event[] batch = rows-&gt;fetchAs(500);</code>. <code>nextAs</code> gives <code>null</code> after the last row.</td></tr>
 <tr><td><code>close()</code></td><td>Stops reading; the rest of the rows are skipped. A cursor closes itself after its last row, and closing twice does nothing.</td></tr>
 </tbody>
 </table>
@@ -4871,7 +4879,7 @@ db->execute("create table events (id integer primary key, kind text, note text)"
 db->execute("insert into events (kind, note) values (?, ?), (?, ?), (?, ?)", "click", "home", "view", null, "click", null);
 
 Cursor rows = db->cursor("select * from events where kind = ? order by id", "click");
-Event event = rows->nextAs();
+?Event event = rows->nextAs();
 while (event != null) {
     println(event->id, event->kind, event->note);
     event = rows->nextAs();
@@ -4906,15 +4914,15 @@ Thursday 3 December 2026, 2:30 pm GMT
 ```
 <h2>Class synopsis</h2>
 <div class="synopsis"><code><span class="kw">final class</span> <span class="cls">DateTime</span> {<br>
-&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">static function</span> <span class="fn">now</span>(<span class="type">string</span> zone = <span class="default">null</span>): <span class="cls">DateTime</span><br>
-&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">static function</span> <span class="fn">of</span>(<span class="type">int</span> year, <span class="type">int</span> month, <span class="type">int</span> day, <span class="type">int</span> hour = <span class="default">0</span>, <span class="type">int</span> minute = <span class="default">0</span>, <span class="type">int</span> second = <span class="default">0</span>, <span class="type">int</span> microsecond = <span class="default">0</span>, <span class="type">string</span> zone = <span class="default">null</span>): <span class="cls">DateTime</span><br>
-&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">static function</span> <span class="fn">parse</span>(<span class="type">string</span> text, <span class="type">string</span> format = <span class="default">null</span>, <span class="type">string</span> zone = <span class="default">null</span>): <span class="cls">DateTime</span><br>
-&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">static function</span> <span class="fn">fromTimestamp</span>(<span class="type">int</span> seconds, <span class="type">string</span> zone = <span class="default">null</span>): <span class="cls">DateTime</span><br>
-&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">static function</span> <span class="fn">fromTimestampMicros</span>(<span class="type">int</span> microseconds, <span class="type">string</span> zone = <span class="default">null</span>): <span class="cls">DateTime</span><br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">static function</span> <span class="fn">now</span>(<span class="type">?string</span> zone = <span class="default">null</span>): <span class="cls">DateTime</span><br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">static function</span> <span class="fn">of</span>(<span class="type">int</span> year, <span class="type">int</span> month, <span class="type">int</span> day, <span class="type">int</span> hour = <span class="default">0</span>, <span class="type">int</span> minute = <span class="default">0</span>, <span class="type">int</span> second = <span class="default">0</span>, <span class="type">int</span> microsecond = <span class="default">0</span>, <span class="type">?string</span> zone = <span class="default">null</span>): <span class="cls">DateTime</span><br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">static function</span> <span class="fn">parse</span>(<span class="type">string</span> text, <span class="type">?string</span> format = <span class="default">null</span>, <span class="type">?string</span> zone = <span class="default">null</span>): <span class="cls">DateTime</span><br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">static function</span> <span class="fn">fromTimestamp</span>(<span class="type">int</span> seconds, <span class="type">?string</span> zone = <span class="default">null</span>): <span class="cls">DateTime</span><br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">static function</span> <span class="fn">fromTimestampMicros</span>(<span class="type">int</span> microseconds, <span class="type">?string</span> zone = <span class="default">null</span>): <span class="cls">DateTime</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">year</span>(), <span class="fn">month</span>(), <span class="fn">day</span>(), <span class="fn">hour</span>(), <span class="fn">minute</span>(), <span class="fn">second</span>(), <span class="fn">microsecond</span>(): <span class="type">int</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">dayOfWeek</span>(), <span class="fn">dayOfYear</span>(), <span class="fn">daysInMonth</span>(), <span class="fn">timestamp</span>(), <span class="fn">timestampMicros</span>(), <span class="fn">offset</span>(): <span class="type">int</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">zone</span>(): <span class="type">string</span><br>
-&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">withZone</span>(<span class="type">string</span> zone), <span class="fn">withDate</span>(<span class="type">int</span> year, <span class="type">int</span> month, <span class="type">int</span> day), <span class="fn">withTime</span>(<span class="type">int</span> hour, <span class="type">int</span> minute, <span class="type">int</span> second = <span class="default">0</span>, <span class="type">int</span> microsecond = <span class="default">0</span>): <span class="cls">DateTime</span><br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">withZone</span>(<span class="type">?string</span> zone), <span class="fn">withDate</span>(<span class="type">int</span> year, <span class="type">int</span> month, <span class="type">int</span> day), <span class="fn">withTime</span>(<span class="type">int</span> hour, <span class="type">int</span> minute, <span class="type">int</span> second = <span class="default">0</span>, <span class="type">int</span> microsecond = <span class="default">0</span>): <span class="cls">DateTime</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">addYears</span>(<span class="type">int</span> n), <span class="fn">addMonths</span>, <span class="fn">addWeeks</span>, <span class="fn">addDays</span>, <span class="fn">addHours</span>, <span class="fn">addMinutes</span>, <span class="fn">addSeconds</span>: <span class="cls">DateTime</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">add</span>(<span class="cls">Duration</span> d), <span class="fn">sub</span>(<span class="cls">Duration</span> d): <span class="cls">DateTime</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">startOfDay</span>(), <span class="fn">endOfDay</span>(), <span class="fn">startOfMonth</span>(), <span class="fn">endOfMonth</span>(): <span class="cls">DateTime</span><br>
@@ -5029,13 +5037,14 @@ x ["x", "y"] https://ada@[2001:db8::1]:8443/img/logo.png
 <h2>Class synopsis</h2>
 <div class="synopsis"><code><span class="kw">final class</span> <span class="cls">Url</span> {<br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">static function</span> <span class="fn">parse</span>(<span class="type">string</span> text): <span class="cls">Url</span><br>
-&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">scheme</span>(), <span class="fn">user</span>(), <span class="fn">password</span>(), <span class="fn">host</span>(), <span class="fn">path</span>(), <span class="fn">rawPath</span>(), <span class="fn">rawQuery</span>(), <span class="fn">fragment</span>(): <span class="type">string</span><br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">scheme</span>(), <span class="fn">user</span>(), <span class="fn">password</span>(), <span class="fn">host</span>(), <span class="fn">rawQuery</span>(), <span class="fn">fragment</span>(): <span class="type">?string</span><br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">path</span>(), <span class="fn">rawPath</span>(): <span class="type">string</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">port</span>(): <span class="type">int</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">isAbsolute</span>(): <span class="type">bool</span><br>
-&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">query</span>(<span class="type">string</span> name): <span class="type">string</span><br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">query</span>(<span class="type">string</span> name): <span class="type">?string</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">queryAll</span>(<span class="type">string</span> name), <span class="fn">queryNames</span>(): <span class="type">string[]</span><br>
-&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">withQuery</span>(<span class="type">string</span> name, <span class="type">string</span> value), <span class="fn">withAddedQuery</span>(<span class="type">string</span> name, <span class="type">string</span> value), <span class="fn">withoutQuery</span>(<span class="type">string</span> name), <span class="fn">withRawQuery</span>(<span class="type">string</span> raw): <span class="cls">Url</span><br>
-&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">withScheme</span>(<span class="type">string</span> scheme), <span class="fn">withUser</span>(<span class="type">string</span> user, <span class="type">string</span> password = <span class="default">null</span>), <span class="fn">withHost</span>(<span class="type">string</span> host), <span class="fn">withPort</span>(<span class="type">int</span> port), <span class="fn">withPath</span>(<span class="type">string</span> path), <span class="fn">withFragment</span>(<span class="type">string</span> fragment): <span class="cls">Url</span><br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">withQuery</span>(<span class="type">string</span> name, <span class="type">string</span> value), <span class="fn">withAddedQuery</span>(<span class="type">string</span> name, <span class="type">string</span> value), <span class="fn">withoutQuery</span>(<span class="type">string</span> name), <span class="fn">withRawQuery</span>(<span class="type">?string</span> raw): <span class="cls">Url</span><br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">withScheme</span>(<span class="type">?string</span> scheme), <span class="fn">withUser</span>(<span class="type">?string</span> user, <span class="type">?string</span> password = <span class="default">null</span>), <span class="fn">withHost</span>(<span class="type">?string</span> host), <span class="fn">withPort</span>(<span class="type">int</span> port), <span class="fn">withPath</span>(<span class="type">string</span> path), <span class="fn">withFragment</span>(<span class="type">?string</span> fragment): <span class="cls">Url</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">resolve</span>(<span class="type">string</span> reference): <span class="cls">Url</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">equals</span>(<span class="cls">Url</span> other): <span class="type">bool</span><br>
 }</code></div>
@@ -5792,11 +5801,11 @@ WEBSOCKET_CLASS = r"""<h1>The WebSocket and WebSocketMessage classes</h1>
 <p>A <code>WebSocket</code> is an open WebSocket connection: from <code>WebSocket::connect</code> as a client, or from <a href="function.websocket-accept.html">websocket_accept</a> in a server's handler. It's an <a href="class.iterator.html">Iterator</a> of the messages it receives, so <code>foreach</code> reads them until the connection closes. Each message is a <code>WebSocketMessage</code>: text or binary. Import them from <code>std/net/websocket</code>.</p>
 <h2>Class synopsis</h2>
 """ + _synopsis("final class WebSocket implements Iterator<WebSocketMessage>", [
-    "static function connect(string url, map[string, string] headers = null, string[] protocols = null, int timeout = 30, int maxMessageSize = 1048576, int pingInterval = 30, bool compression = false): WebSocket",
+    "static function connect(string url, map[string, string] headers = {}, ?(string[]) protocols = null, int timeout = 30, int maxMessageSize = 1048576, int pingInterval = 30, bool compression = false): WebSocket",
     "function send(string text): void",
     "function sendBytes(byte[] data): void",
     "function sendMessage(WebSocketMessage message): void",
-    "function receive(): WebSocketMessage",
+    "function receive(): ?WebSocketMessage",
     "function close(int code = 1000, string reason = \"\"): void",
     "function isOpen(): bool",
     "function protocol(): string",

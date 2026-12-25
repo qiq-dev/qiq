@@ -328,15 +328,11 @@ struct LineState {
     after_slice: bool,
 }
 
-/// The space to put between two tokens on a line. `before_previous` is the
-/// token before `previous` (for unary operators), `brace_is_block` whether a
-/// `{` or `}` here is a block's (not a map literal's), and `angles` what
-/// `previous` and `current` are as angle brackets.
 /// Whether `mark` is a `?` that makes the type after it allow null (`?int`,
 /// `?User`, `?map[...]`, `?(int[])`), rather than a ternary's: written
 /// against the type, which is a built-in one or a name with a capital (or,
-/// for `?(`, where a type goes, after `(`, `,`, `:`, `<`, a modifier, or at
-/// a statement's start).
+/// for `?(`, where a type goes, after `(`, `,`, `:`, `<`, a modifier, `new`,
+/// or at a statement's start).
 fn marks_null(before: Option<&Token>, mark: &Token, next: &Token) -> bool {
     if !mark.is("?") || !next.space_before.is_empty() {
         return false;
@@ -347,12 +343,16 @@ fn marks_null(before: Option<&Token>, mark: &Token, next: &Token) -> bool {
                 || next.text.starts_with(|c: char| c.is_ascii_uppercase())
         }
         Kind::Punct if next.is("(") => before.is_none_or(|before| {
-            matches!(before.text.as_str(), "(" | "," | ":" | "<" | ";" | "{" | "}" | "public" | "private" | "protected" | "static" | "readonly" | "final")
+            matches!(before.text.as_str(), "(" | "," | ":" | "<" | ";" | "{" | "}" | "public" | "private" | "protected" | "static" | "readonly" | "final" | "late" | "new")
         }),
         _ => false,
     }
 }
 
+/// The space to put between two tokens on a line. `before_previous` is the
+/// token before `previous` (for unary operators), `brace_is_block` whether a
+/// `{` or `}` here is a block's (not a map literal's), and `angles` what
+/// `previous` and `current` are as angle brackets.
 fn space(
     previous: &Token,
     before_previous: Option<&Token>,
@@ -917,6 +917,7 @@ mod tests {
         check("function f(?User a,?string b,?map[string, int] m):?User { return a; }\n", "function f(?User a, ?string b, ?map[string, int] m): ?User { return a; }\n");
         check("?(int[])  a = null;\nfunction g(?(int, string) t):?(int[]) { return null; }\n", "?(int[]) a = null;\nfunction g(?(int, string) t): ?(int[]) { return null; }\n");
         check("int y = ok ?(1) : 2;\nBox<?User> b = null;\n", "int y = ok ? (1) : 2;\nBox<?User> b = null;\n");
+        check("class A { public late  ?(int[]) xs; }\nxs = new ?(int[])[2];\n", "class A { public late ?(int[]) xs; }\nxs = new ?(int[])[2];\n");
         check("f(times:2);\n", "f(times: 2);\n");
         check("if(x){y();}else{z();}\n", "if (x) { y(); } else { z(); }\n");
         check("foreach(xs as k=>v){}\n", "foreach (xs as k => v) {}\n");

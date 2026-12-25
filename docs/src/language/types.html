@@ -60,37 +60,53 @@ PNG signature
 <h2>string and char</h2>
 <p>A <code>string</code> is UTF-8 text and a <code>char</code> is one Unicode character. See <a href="strings.html">Strings and chars</a>.</p>
 
-<h2>null</h2>
-<p><code>null</code> is what a <code>void</code> function call evaluates to (see <a href="functions.html">Functions</a>). It can be stored wherever a string, char, array, map, or object is expected, meaning "no value", but not in an <code>int</code>, <code>double</code>, <code>bool</code>, or <code>byte</code>: for those, use their <a href="#nullable">nullable forms</a>, such as <code>?int</code>. Strings, arrays, maps, and objects that haven't been given a value, such as the elements of <code>new string[3]</code>, are null too. Using a null value throws <code>RuntimeException</code>; test for it with <code>== null</code> (see <a href="operators.html">Operators</a> and <a href="variables.html">Variables</a>).</p>
-
-<h2 id="nullable">Nullable scalars: ?int, ?double, ?bool, ?byte</h2>
-<p>Writing <code>?</code> before <code>int</code>, <code>double</code>, <code>bool</code>, or <code>byte</code> makes a type that holds that scalar or <code>null</code>: an optional field, a lookup that may find nothing, or a number from JSON or a database that may be missing. A plain value converts to its nullable type automatically, so an <code>int</code> can be assigned or passed wherever an <code>?int</code> is expected.</p>
+<h2 id="null">null and ? types</h2>
+<p>No value can be <code>null</code> unless its type says so. Writing <code>?</code> before a type makes one that holds that type's values or <code>null</code>: an optional field, a lookup that may find nothing, or a value from JSON or a database that may be missing. Any type can have one:</p>
+<ul>
+<li><code>?int</code>, <code>?double</code>, <code>?bool</code>, <code>?byte</code>, <code>?string</code>, <code>?char</code>;</li>
+<li><code>?User</code>, <code>?map[string, int]</code>, <code>?function(int): int</code>, <code>?(int, string)</code>;</li>
+<li>for an array, the parentheses say which part may be null: <code>?(int[])</code> is an array or <code>null</code>, while <code>?int[]</code> is an array whose elements may be null.</li>
+</ul>
+<p>A value converts to its <code>?</code> type automatically, so a <code>User</code> can be assigned or passed wherever a <code>?User</code> is expected. <code>null</code> is also what a <code>void</code> function call evaluates to (see <a href="functions.html">Functions</a>).</p>
 
 ```qiq
+class User {
+    function __construct(public string name) {}
+}
+
+?User nobody = null;
+?string nickname = null;
 ?int age = null;
-?double score = 9.5;
-println(age, score, age == null, score == 9.5);
+println(nobody == null, nickname ?? "none", age ?? 0);
 
 age = 41;
 int next = (age ?? 0) + 1;
 println(next);
 ```
 ```output
-null 9.5 true true
+true none 0
 42
 ```
 
-<p>A nullable value can be compared with <code>==</code> and <code>!=</code> (with <code>null</code>, with its scalar, or with another value of the same nullable type), printed, put in strings and f-strings (as <code>null</code> when it's null), and stored in arrays, maps, and properties. <code>json_encode</code> writes it as its value or <code>null</code>, and <code>json_decode</code> accepts either. Everything else, such as arithmetic and <code>&lt;</code>, needs the scalar: give a fallback with <code>??</code>, or check for null first.</p>
+<p>Null where it isn't allowed is a compile error that says how to allow it: <code>string s = null;</code> is <code>a string can't be null; write ?string to allow it</code>. So is comparing a value that can't be null with <code>null</code>, which would always give the same answer. Map keys can't be <code>?</code> types.</p>
+<p>A <code>?</code> value can be compared with <code>==</code> and <code>!=</code> (with <code>null</code>, or with a value of its type), printed, put in strings and f-strings (as <code>null</code> when it's null), and stored in arrays, maps, and properties. <code>json_encode</code> writes <code>null</code> for it when it's null, and <code>json_decode</code> accepts <code>null</code> for it. Everything else needs the value itself: reading a property or calling a method with <code>-&gt;</code>, indexing, <code>len</code>, <code>foreach</code>, calling a function value, and operators such as <code>+</code> and <code>&lt;</code>. For those, give a fallback with <code>??</code>, use <code>?-&gt;</code> (see <a href="operators.html">Operators</a>), or check for null first.</p>
 
 <h3>Checking for null</h3>
-<p>After a check, the compiler knows the variable isn't null, and treats it as its scalar where the check holds:</p>
+<p>After a check, the compiler knows the variable isn't null, and treats it as its type without the <code>?</code> where the check holds:</p>
 <ul>
 <li>inside <code>if (x != null) { ... }</code>, and in the <code>else</code> of <code>if (x == null)</code>;</li>
 <li>after <code>if (x == null) { return; }</code> (or <code>throw</code>, <code>break</code>, or <code>continue</code>), for the rest of the block;</li>
-<li>on the right of <code>x != null &amp;&amp; ...</code> and <code>x == null || ...</code>, and in the branches of <code>x != null ? ... : ...</code>.</li>
+<li>on the right of <code>x != null &amp;&amp; ...</code> and <code>x == null || ...</code>, and in the branches of <code>x != null ? ... : ...</code>;</li>
+<li>in the body of <code>while (x != null) { ... }</code>;</li>
+<li>after <code>x = value</code>, when the value isn't null, until <code>x</code> is assigned again. A <code>?</code> variable given a value that isn't null, and never assigned after, isn't null at all.</li>
 </ul>
 
 ```qiq
+class Node {
+    public ?Node next = null;
+    function __construct(public int value) {}
+}
+
 function describe(?int age): string {
     if (age == null) {
         return "unknown";
@@ -98,21 +114,26 @@ function describe(?int age): string {
     return to_string(age + 1);
 }
 
-?int[] readings = [3, null, 7];
-int total = 0;
-foreach (readings as reading) {
-    if (reading != null && reading > 2) {
-        total += reading;
+function total(?Node head): int {
+    int sum = 0;
+    ?Node node = head;
+    while (node != null) {
+        sum += node->value;
+        node = node->next;
     }
+    return sum;
 }
-println(describe(null), describe(41), total);
+
+Node list = new Node(3);
+list->next = new Node(7);
+println(describe(null), describe(41), total(list), total(null));
 ```
 ```output
-unknown 42 10
+unknown 42 10 0
 ```
 
-<p>This works for local variables and parameters that the checked code doesn't assign to, and that no anonymous function captures (either could make them null again). A property checked the same way, such as <code>this-&gt;age</code> or <code>user-&gt;age</code>, is its scalar there too; since something else could set a property to <code>null</code> in the meantime, each read of it there checks, and throws <code>RuntimeException</code> if that happened. Using a nullable value unchecked is a compile error that says how to fix it: <code>'+' requires two ints or two doubles, or strings and chars to concatenate; found ?int and int; a ?int may be null: check it with != null first (then it's int there), or give a fallback with ??</code>.</p>
-<p>Strings, chars, arrays, maps, and objects can already be null, so <code>?string</code> and <code>?User</code> are errors: write <code>string</code> and <code>User</code>. Map keys can't be nullable.</p>
+<p>This works for local variables and parameters, except where an anonymous function captures them (it could make them null again). A property checked the same way, such as <code>this-&gt;next</code> or <code>user-&gt;age</code>, is its type without the <code>?</code> there too. Since something else could set a property to <code>null</code> in the meantime, each read of it there checks, and throws <code>RuntimeException</code> if that happened. Using a <code>?</code> value unchecked is a compile error that says how to fix it: <code>this ?User may be null, so it can't be read with -&gt;; check it with != null first, or use ?-&gt; or ?? to handle null</code>.</p>
+<p>A property whose type can't be null needs a value before it's read: see <a href="classes.html#properties">Properties</a>. So do the elements of a new array: see <a href="arrays.html">Arrays</a>.</p>
 
 <h2>Arrays, maps, objects, and functions</h2>
 <p>Arrays, maps, objects, and function values are references: assigning one to another variable, or passing it to a function, shares the same underlying value rather than copying it.</p>
