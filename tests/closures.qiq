@@ -104,3 +104,41 @@ function log(string s): void {
 function(string): void say = fn(string s) => log(s);
 say("hi");
 println((fn(int x) => x + 1)(41));
+
+// Whether a variable is shared with closures is decided per declaration, not
+// per name: here only the second n is captured, so the first is still
+// narrowed to a Node in the while loop, and each foreach's x is its own.
+class Link {
+    public int value;
+    public ?Link next;
+    function __construct(int value, ?Link next) {
+        this->value = value;
+        this->next = next;
+    }
+}
+function sum(?Link list): int {
+    int total = 0;
+    if (true) {
+        ?Link n = list;
+        while (n != null) {
+            total += n->value;
+            n = n->next;
+        }
+    }
+    if (true) {
+        int n = 3;
+        function(): int reader = fn() => n;
+        n = 4;
+        total += reader();
+    }
+    return total;
+}
+println(sum(new Link(1, new Link(2, null))));
+(function(): int)[] seen = [];
+foreach ([1, 2] as x) {
+    print(x);
+}
+foreach ([3, 4] as x) {
+    seen[] = fn() => x;
+}
+println(" ", seen[0](), seen[1]());

@@ -5542,6 +5542,11 @@ struct Emitter {
     /// Variables of the current function that its anonymous functions
     /// capture: they live in cells shared with the closures.
     boxed: std::collections::BTreeSet<String>,
+    /// For each statement list being emitted, innermost last: the last
+    /// statement in it to capture each of `boxed`, and the statement being
+    /// emitted. A variable declared there needs a cell only if a closure at
+    /// or after its declaration captures it (see captured_here).
+    capture_scopes: Vec<(HashMap<String, usize>, usize)>,
     /// Set while starting to emit an anonymous function: what it captures.
     closure_context: Option<ClosureContext>,
     /// Whether the current function is an anonymous function, and whether it
@@ -5867,6 +5872,7 @@ impl Emitter {
             called_functions: Vec::new(),
             used_classes: Vec::new(),
             boxed: std::collections::BTreeSet::new(),
+            capture_scopes: Vec::new(),
             closure_context: None,
             in_closure: false,
             declaring: Vec::new(),
@@ -6481,6 +6487,45 @@ impl Emitter {
         return_type: ValueType,
         is_main: bool,
     ) -> Result<(String, bool), String> {
+        let mut last_capture = HashMap::new();
+        if !self.boxed.is_empty() {
+            for (index, statement) in statements.iter().enumerate() {
+                for name in captured_names(std::slice::from_ref(statement)) {
+                    if self.boxed.contains(&name) {
+                        last_capture.insert(name, index);
+                    }
+                }
+            }
+        }
+        self.capture_scopes.push((last_capture, 0));
+        let result = self.emit_statement_list(statements, initial_variables, return_type, is_main);
+        self.capture_scopes.pop();
+        result
+    }
+
+    /// Whether a variable named `name` declared by the statement being
+    /// emitted is captured by an anonymous function, so it lives in a cell.
+    /// Names are per declaration: no variable can be declared while one of
+    /// its name is in scope, so a closure in the rest of the declaration's
+    /// statement list that captures `name` captures this variable.
+    fn captured_here(&self, name: &str) -> bool {
+        self.boxed.contains(name)
+            && self.capture_scopes.last().is_none_or(|(last_capture, index)| last_capture.get(name).is_some_and(|last| last >= index))
+    }
+
+    /// Whether a closure in `scope`, the only statements that can see a
+    /// foreach or catch variable named `name`, captures it.
+    fn captured_in(&self, name: &str, scope: &[Statement]) -> bool {
+        self.boxed.contains(name) && captured_names(scope).contains(name)
+    }
+
+    fn emit_statement_list(
+        &mut self,
+        statements: &[Statement],
+        initial_variables: &HashMap<String, Value>,
+        return_type: ValueType,
+        is_main: bool,
+    ) -> Result<(String, bool), String> {
         let mut body = String::new();
         let mut variables = initial_variables.clone();
         let mut terminated = false;
@@ -6499,6 +6544,9 @@ impl Emitter {
             }
             self.array_cache.truncate(cache_level);
             self.position = Some((statement.line, statement.column));
+            if let Some(scope) = self.capture_scopes.last_mut() {
+                scope.1 = statement_index;
+            }
             if terminated {
                 return Err("unreachable statement after return, throw, break, continue, or a call to a never function such as exit()".to_string());
             }
@@ -6570,7 +6618,7 @@ impl Emitter {
                         ..value
                     };
                     let mut bound = if borrow { self.bind_borrowed(name, value, &mut body) } else { self.bind_name(name, value, &mut body) };
-                    if narrowed && !self.boxed.contains(name) && bound.slot.as_deref().is_none_or(|slot| !slot.starts_with("cell")) {
+                    if narrowed && !is_cell(&bound) {
                         variables.insert(declared_as(name), Value { value_type: *declared_type, operand: "null".to_string(), slot: None });
                         bound.value_type = self.without_null(*declared_type);
                     }
@@ -6596,7 +6644,7 @@ impl Emitter {
                     // ?User again only there).
                     let declared = variables.get(&declared_as(name)).map(|declared| declared.value_type).or(
                         (matches!(target.value_type, ValueType::OrNull(_))
-                            && !self.boxed.contains(name)
+                            && !is_cell(&target)
                             && !assigns_within(&statements[statement_index + 1..], name))
                         .then_some(target.value_type),
                     );
@@ -7197,7 +7245,7 @@ impl Emitter {
                             slot: None,
                         });
                         let caught = self.hold(caught, &mut body);
-                        let caught = self.bind_read_only(&clause.name, caught, &mut body);
+                        let caught = self.bind_read_only(&clause.name, &clause.body, caught, &mut body);
                         catch_variables.insert(clause.name.clone(), caught);
                         if finally.is_some() {
                             self.handlers.push(rethrow_label.clone());
@@ -7448,7 +7496,7 @@ impl Emitter {
                         // in the cases null doesn't reach, unless they assign it.
                         let mut case_variables = None;
                         if let Expr::Variable(name) = subject_expression {
-                            if may_be_null && without_null && !self.boxed.contains(name) && !assigns(statements, name) {
+                            if may_be_null && without_null && !variables.get(name).is_some_and(is_cell) && !assigns(statements, name) {
                                 if let Some(variable) = variables.get(name).cloned() {
                                     let mut scope = variables.clone();
                                     scope.insert(declared_as(name), Value { value_type: variable.value_type, operand: "null".to_string(), slot: None });
@@ -7639,11 +7687,11 @@ impl Emitter {
                         let mut loop_variables = variables.clone();
                         if let Some(key_name) = key_name {
                             let key = Value { value_type: ValueType::Int, operand: index.clone(), slot: None };
-                            let key = self.bind_read_only(key_name, key, &mut body);
+                            let key = self.bind_read_only(key_name, loop_body, key, &mut body);
                             loop_variables.insert(key_name.clone(), key);
                         }
                         let value = Value { value_type: ValueType::Int, operand: value, slot: None };
-                        let value = self.bind_read_only(value_name, value, &mut body);
+                        let value = self.bind_read_only(value_name, loop_body, value, &mut body);
                         loop_variables.insert(value_name.clone(), value);
                         self.loop_targets.push(LoopTargets {
                             continue_label: Some(increment_label.clone()),
@@ -7776,8 +7824,8 @@ impl Emitter {
                     // (see can_borrow_local). Not a string's characters, which
                     // are made as the loop goes.
                     let borrow_entries = iterator_kind != 1
-                        && !self.boxed.contains(value_name)
-                        && key_name.as_ref().is_none_or(|key_name| !self.boxed.contains(key_name))
+                        && !self.captured_in(value_name, loop_body)
+                        && key_name.as_ref().is_none_or(|key_name| !self.captured_in(key_name, loop_body))
                         && {
                             let mut types: HashMap<String, ValueType> =
                                 variables.iter().map(|(name, value)| (name.clone(), value.value_type)).collect();
@@ -7808,7 +7856,7 @@ impl Emitter {
                                 if borrow_entries { key } else { self.hold(key, &mut body) }
                             }
                         };
-                        let key_value = self.bind_read_only(key_name, key_value, &mut body);
+                        let key_value = self.bind_read_only(key_name, loop_body, key_value, &mut body);
                         loop_variables.insert(key_name.clone(), key_value);
                     }
 
@@ -7858,7 +7906,7 @@ impl Emitter {
                             if borrow_entries { value } else { self.hold(value, &mut body) }
                         }
                     };
-                    let loop_value = self.bind_read_only(value_name, loop_value, &mut body);
+                    let loop_value = self.bind_read_only(value_name, loop_body, loop_value, &mut body);
                     loop_variables.insert(value_name.clone(), loop_value);
                     self.loop_targets.push(LoopTargets {
                         continue_label: Some(increment_label.clone()),
@@ -8637,7 +8685,7 @@ impl Emitter {
     /// For a declaration of `name` with `expression`, followed in its block
     /// by `rest`: whether it can borrow its value (see above).
     fn can_borrow_local(&self, name: &str, declared_type: ValueType, expression: &Expr, rest: &[Statement], variables: &HashMap<String, Value>) -> bool {
-        if !is_reference(declared_type) || self.boxed.contains(name) {
+        if !is_reference(declared_type) || self.captured_here(name) {
             return false;
         }
         let Some(root) = Self::borrow_root(expression) else { return false };
@@ -9159,7 +9207,7 @@ impl Emitter {
     /// Binds a named variable: in a cell when an anonymous function captures
     /// it, otherwise in a stack slot.
     fn bind_name(&mut self, name: &str, value: Value, body: &mut String) -> Value {
-        if self.boxed.contains(name) && value.value_type != ValueType::Null {
+        if self.captured_here(name) && value.value_type != ValueType::Null {
             return self.new_cell(value, false, body);
         }
         self.bind_variable(value, body)
@@ -9167,8 +9215,8 @@ impl Emitter {
 
     /// For foreach and catch variables (which can't be reassigned): a
     /// read-only cell when captured, otherwise the value as bound.
-    fn bind_read_only(&mut self, name: &str, value: Value, body: &mut String) -> Value {
-        if self.boxed.contains(name) {
+    fn bind_read_only(&mut self, name: &str, scope: &[Statement], value: Value, body: &mut String) -> Value {
+        if self.captured_in(name, scope) {
             return self.new_cell(value, true, body);
         }
         value
@@ -10041,7 +10089,7 @@ impl Emitter {
             // can change, so each read checks it's still set.
             if let Some((owner, property)) = name.split_once("->") {
                 let Some(variable) = variables.get(owner) else { continue };
-                if self.boxed.contains(owner) || (owner != "this" && regions.iter().any(|statements| assigns(statements, owner))) {
+                if is_cell(variable) || (owner != "this" && regions.iter().any(|statements| assigns(statements, owner))) {
                     continue;
                 }
                 let ValueType::Class(class_id) = self.without_null(variable.value_type) else { continue };
@@ -10057,14 +10105,14 @@ impl Emitter {
                 let assigned = regions.iter().enumerate().any(|(index, statements)| {
                     if flows && index + 1 == regions.len() { assigns_within(statements, &name) } else { assigns(statements, &name) }
                 });
-                if !self.boxed.contains(&name) && !assigned {
+                if !is_cell(&variable) && !assigned {
                     let value_type = self.without_null(variable.value_type);
                     narrowed.insert(declared_as(&name), Value { value_type: variable.value_type, operand: "null".to_string(), slot: None });
                     narrowed.insert(name, Value { value_type, ..variable.clone() });
                 }
                 continue;
             }
-            if variable.value_type.non_null().is_none() || self.boxed.contains(&name) {
+            if variable.value_type.non_null().is_none() || is_cell(&variable) {
                 continue;
             }
             if regions.iter().any(|statements| assigns(statements, &name)) {
@@ -13071,7 +13119,7 @@ impl Emitter {
         // default when null has its own arm.
         let mut narrowed = None;
         if let (true, Expr::Variable(name)) = (nullable_scalar || may_be_null, subject_expression) {
-            if !self.boxed.contains(name) {
+            if !variables.get(name).is_some_and(is_cell) {
                 let mut scope = variables.clone();
                 scope.insert(name.clone(), subject.clone());
                 narrowed = Some(scope);
@@ -15392,7 +15440,7 @@ impl Emitter {
     fn emit_swap(&mut self, statements: &[Statement], variables: &HashMap<String, Value>, body: &mut String) -> Result<bool, String> {
         let Some((name, held_type, held, i, j)) = swap_of(statements) else { return Ok(false) };
         let Some(array) = variables.get(name).cloned() else { return Ok(false) };
-        if variables.contains_key(held) || self.boxed.contains(held) || self.element_of(array.value_type) != Some(held_type) {
+        if variables.contains_key(held) || self.captured_here(held) || self.element_of(array.value_type) != Some(held_type) {
             return Ok(false);
         }
         // Nothing after it may use or declare `held`.
@@ -19037,6 +19085,12 @@ fn closure_free_names(closure: &Closure) -> std::collections::BTreeSet<String> {
         statement_names(statement, &mut used, &mut declared);
     }
     used.difference(&declared).cloned().collect()
+}
+
+/// Whether a variable lives in a cell, shared with the closures that
+/// capture it (see bind_name).
+fn is_cell(variable: &Value) -> bool {
+    variable.slot.as_deref().is_some_and(|slot| slot.starts_with("cell"))
 }
 
 /// The variables a function body's anonymous functions capture, which must
