@@ -603,6 +603,10 @@ void qiq_pg_close(QiqPostgres *pg) {
     if (pg->socket >= 0) {
         if (pg->fork_count == qiq_sql_forks) {
             // Terminate, ignoring a connection that's already gone.
+            // An exception already pending (a cancelled task's) is kept; one
+            // thrown here, by a connection that's already gone, is dropped,
+            // or close() would throw it.
+            bool pending = qiq_pending_exception != NULL;
             jmp_buf environment;
             jmp_buf *previous = qiq_guard_enter(&environment);
             if (!setjmp(environment)) {
@@ -611,6 +615,7 @@ void qiq_pg_close(QiqPostgres *pg) {
                 pg_flush(pg);
                 qiq_net_close(pg->socket);
             } else {
+                if (!pending) qiq_discard_exception();
                 qiq_net_abandon(pg->socket);
             }
             qiq_guard_leave(previous);

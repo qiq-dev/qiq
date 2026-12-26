@@ -864,6 +864,10 @@ static void *qiq_my_open(const char *dsn) {
 static void qiq_my_close(QiqMysql *my) {
     if (my->socket >= 0) {
         if (my->fork_count == qiq_sql_forks) {
+            // An exception already pending (a cancelled task's) is kept; one
+            // thrown here, by a connection that's already gone, is dropped,
+            // or close() would throw it.
+            bool pending = qiq_pending_exception != NULL;
             jmp_buf environment;
             jmp_buf *previous = qiq_guard_enter(&environment);
             if (!setjmp(environment)) {
@@ -871,6 +875,7 @@ static void qiq_my_close(QiqMysql *my) {
                 my_send(my);
                 qiq_net_close(my->socket);
             } else {
+                if (!pending) qiq_discard_exception();
                 qiq_net_abandon(my->socket);
             }
             qiq_guard_leave(previous);
