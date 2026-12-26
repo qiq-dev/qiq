@@ -378,6 +378,10 @@ fn space(
     if cp && matches!(c, "," | ";") {
         return none;
     }
+    // `for (;;)` and `for (int i = 0; ; i++)`: nothing between the parts.
+    if pp && p == ";" && cp && c == ")" {
+        return none;
+    }
     if pp && matches!(p, "," | ";") {
         return one;
     }

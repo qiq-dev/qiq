@@ -37,7 +37,7 @@ A B C
 <p>PHP's one-word <code>elseif</code> isn't supported; write <code>else if</code>. To compare one value against several constants, <a href="#switch">switch</a> is clearer.</p>
 
 <h3 id="bodies-without-braces">Bodies without braces</h3>
-<p>The body of an <code>if</code>, an <code>else</code>, a <code>while</code>, or a <code>foreach</code> can be a single statement without braces. It's the same as that statement in braces, so a variable it declares stays inside it.</p>
+<p>The body of an <code>if</code>, an <code>else</code>, a <code>while</code>, a <code>for</code>, or a <code>foreach</code> can be a single statement without braces. It's the same as that statement in braces, so a variable it declares stays inside it.</p>
 
 ```qiq
 function first_negative(int[] numbers): int {
@@ -103,7 +103,57 @@ runs once
 
 <p><code>do</code> is a keyword only before <code>{</code>, so it can still name a function or variable.</p>
 
-<h2>foreach</h2>
+<h2 id="for">for</h2>
+<p><code>for (init; condition; update) body</code> works as in PHP and C: it runs <code>init</code> once, then, while <code>condition</code> is true, the body and then <code>update</code>. A variable declared in <code>init</code> belongs to the loop, so the next loop can declare it again. <code>continue</code> goes to the update, then the condition.</p>
+
+```qiq
+for (int i = 0; i < 3; i++) {
+    println("row", i);
+}
+for (int i = 10; i > 0; i -= 4) {
+    if (i == 6) {
+        continue;
+    }
+    println(i);
+}
+```
+```output
+row 0
+row 1
+row 2
+10
+2
+```
+
+<p>The initializer and the update can each hold several declarations, assignments, <code>++</code> and <code>--</code>, or calls, separated by commas; the update can't declare variables. Any part can be left out, and without a condition the loop runs until a <code>break</code> or <code>return</code>, so <code>for (;;)</code> is the same as <code>while (true)</code>.</p>
+
+```qiq
+string word = "level";
+bool same = true;
+for (int low = 0, high = len(word) - 1; low < high; low++, high--) {
+    if (word[low] != word[high]) {
+        same = false;
+    }
+}
+println(same);
+
+class Node {
+    function __construct(public int value, public ?Node next = null) {}
+}
+int total = 0;
+for (?Node node = new Node(1, new Node(2)); node != null; node = node->next) {
+    total += node->value;
+}
+println(total);
+```
+```output
+true
+3
+```
+
+<p>To go through an array's elements, or a map's entries, <a href="#foreach">foreach</a> is shorter and can't go out of range. To count, either works: <code>for (int i = 0; i &lt; n; i++)</code> and <code>foreach (range(n) as i)</code> are equally fast.</p>
+
+<h2 id="foreach">foreach</h2>
 <p><code>foreach (collection as value)</code> visits each element of an array, each value of a map, each character of a string, or each value of an <a href="#iterating-objects">object that can be iterated</a>. <code>foreach (collection as key =&gt; value)</code> also binds the index (for arrays and strings, counting from <code>0</code>) or the map key.</p>
 
 ```qiq
@@ -208,7 +258,7 @@ foreach (bag as i => item) {
 <p>The loop variable has the iterator's type <code>T</code>, and <code>foreach (object as i =&gt; value)</code> counts <code>i</code> from 0, as for an array. <code>break</code>, <code>continue</code>, and <code>return</code> work as in any loop, so an iterator can go on forever, as a <code>Fibonacci</code> one can, and the loop stops it. A function can take any collection with a parameter of type <code>Iterable&lt;int&gt;</code>.</p>
 
 <h3>Counting with range</h3>
-<p>qiq has no C-style <code>for</code> loop. To do something <code>n</code> times, loop over <a href="function.range.html"><code>range(n)</code></a>, which counts from 0 up to <code>n - 1</code>, and not at all when <code>n</code> is 0 (or less), like <code>for (i = 0; i &lt; n; i++)</code>. To count between two numbers, use <code>range(start, end, step)</code>: the end is included, as in PHP, and the step defaults to <code>1</code>.</p>
+<p>To do something <code>n</code> times, a <a href="#for">for</a> loop works, and so does a foreach over <a href="function.range.html"><code>range(n)</code></a>, which counts from 0 up to <code>n - 1</code>, and not at all when <code>n</code> is 0 (or less), like <code>for (int i = 0; i &lt; n; i++)</code>. To count between two numbers, use <code>range(start, end, step)</code>: the end is included, as in PHP, and the step defaults to <code>1</code>.</p>
 
 ```qiq
 string[] names = ["Ada", "Lin"];

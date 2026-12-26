@@ -1809,7 +1809,7 @@ ARRAYS = {
                     "output": "5050",
                 },
             ],
-            "notes": ["qiq has no C-style <code>for</code> loop; <code>foreach</code> over <code>range(n)</code> or <code>range(start, end)</code> covers counting loops."],
+            "notes": ["<code>foreach (range(n) as i)</code> counts without building an array, as fast as <code>for (int i = 0; i &lt; n; i++)</code>."],
             "see_also": ["array_push", "len"],
         },
         {

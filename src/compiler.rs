@@ -17,6 +17,7 @@ enum TokenKind {
     New,
     Map,
     Foreach,
+    For,
     While,
     Switch,
     Case,
@@ -513,7 +514,7 @@ fn lex(source: &str) -> Result<Vec<Token>, String> {
                 "null" => TokenKind::NullLiteral,
                 // Kept for features a later version may add, so that adding
                 // them breaks no program (see CONTEXTUAL_WORDS for the rest).
-                "for" => TokenKind::Reserved("for"),
+                "for" => TokenKind::For,
                 "yield" => TokenKind::Reserved("yield"),
                 "struct" => TokenKind::Reserved("struct"),
                 "trait" => TokenKind::Reserved("trait"),
@@ -977,6 +978,7 @@ fn keyword_text(kind: &TokenKind) -> Option<&'static str> {
         TokenKind::Map => "map",
         TokenKind::Foreach => "foreach",
         TokenKind::While => "while",
+        TokenKind::For => "for",
         TokenKind::Switch => "switch",
         TokenKind::Case => "case",
         TokenKind::Default => "default",
@@ -1805,11 +1807,21 @@ enum StatementKind {
         cases: Vec<SwitchCase>,
         default: Option<Vec<Statement>>,
     },
-    /// `while (condition) { body }`
+    /// `while (condition) { body }`, and a for loop's while. For a for loop,
+    /// `body[step..]` is its update (`i++`), which runs after the body and
+    /// where `continue` goes; for a while loop, `step` is `body.len()`. The
+    /// update is part of `body` so every analysis sees it as what runs at the
+    /// end of each pass, as it is; only the emitter treats it apart, giving
+    /// it its own scope so the body's variables aren't visible in it.
     While {
         condition: Expr,
         body: Vec<Statement>,
+        step: usize,
     },
+    /// Statements in a scope of their own: a for loop, `for (init; condition;
+    /// update) body`, is a block of its initializer and a While, so the
+    /// variables it declares end with it. Not written by programs.
+    Block(Vec<Statement>),
     /// `do { ... } while (condition);`: the body, then the condition, so the
     /// body runs at least once.
     DoWhile {
@@ -1940,6 +1952,14 @@ struct Parser {
     /// Numbers the hidden variables that hold the parts of a compound
     /// assignment's target (see parse_update).
     next_hidden: usize,
+    /// How many parse_statement calls are under way: a closure's body
+    /// inside a statement is parsed one deeper.
+    statement_depth: usize,
+    /// While parsing a for loop's initializer or update (see parse_for), the
+    /// depth of its statements: a simple statement there ends at ',', ';', or
+    /// ')', which is left for parse_for, instead of at a ';' of its own.
+    /// Statements nested in it, in a closure's body, end at ';' as usual.
+    for_clause_depth: Option<usize>,
     /// The promoted parameters of the constructor just parsed.
     promoted: Vec<PromotedParameter>,
 }
@@ -3256,6 +3276,13 @@ impl Parser {
     /// one, but a compound assignment can first save parts of its target in
     /// hidden variables (see parse_update).
     fn parse_statement(&mut self) -> Result<Vec<Statement>, String> {
+        self.statement_depth += 1;
+        let parsed = self.parse_statement_at_depth();
+        self.statement_depth -= 1;
+        parsed
+    }
+
+    fn parse_statement_at_depth(&mut self) -> Result<Vec<Statement>, String> {
         let (line, column) = (self.current().line, self.current().column);
         let mut kinds = Vec::new();
         if matches!(self.current().kind, TokenKind::PlusPlus | TokenKind::MinusMinus) {
@@ -3263,7 +3290,7 @@ impl Parser {
             let op = if matches!(self.current().kind, TokenKind::PlusPlus) { BinaryOp::Add } else { BinaryOp::Subtract };
             self.advance();
             let target = self.parse_expression()?;
-            self.expect(TokenKind::Semicolon, "expected ';' after the incremented value")?;
+            self.end_simple_statement("expected ';' after the incremented value")?;
             self.parse_update(target, op, Expr::One, (line, column), &mut kinds)?;
         } else {
             let kind = self.parse_statement_kind(&mut kinds)?;
@@ -3493,14 +3520,14 @@ impl Parser {
                     if matches!(self.current().kind, TokenKind::PlusPlus | TokenKind::MinusMinus) {
                         return Err(self.error(INCREMENT_IS_A_STATEMENT));
                     }
-                    self.expect(TokenKind::Semicolon, "expected ';' after assignment")?;
+                    self.end_simple_statement("expected ';' after assignment")?;
                     return self.update_target(expression, op, value, at, before);
                 }
                 if matches!(self.current().kind, TokenKind::PlusPlus | TokenKind::MinusMinus) {
                     // `count++;`
                     let op = if matches!(self.current().kind, TokenKind::PlusPlus) { BinaryOp::Add } else { BinaryOp::Subtract };
                     self.advance();
-                    self.expect(TokenKind::Semicolon, "expected ';' after '++' or '--'")?;
+                    self.end_simple_statement("expected ';' after '++' or '--'")?;
                     return self.update_target(expression, op, Expr::One, at, before);
                 }
                 if matches!(self.current().kind, TokenKind::Equals) {
@@ -3509,7 +3536,7 @@ impl Parser {
                     if matches!(self.current().kind, TokenKind::PlusPlus | TokenKind::MinusMinus) {
                         return Err(self.error(INCREMENT_IS_A_STATEMENT));
                     }
-                    self.expect(TokenKind::Semicolon, "expected ';' after assignment")?;
+                    self.end_simple_statement("expected ';' after assignment")?;
                     if assigns_into_slice(&expression) {
                         return Err(format!("{}:{}: {SLICE_ASSIGNED}", at.0, at.1));
                     }
@@ -3531,13 +3558,11 @@ impl Parser {
                         Err(self.error("only variables, indexed elements, or properties can be assigned"))
                     }
                 } else {
-                    self.expect(TokenKind::Semicolon, "expected ';' after expression")?;
+                    self.end_simple_statement("expected ';' after expression")?;
                     Ok(StatementKind::Expression(expression))
                 }
             }
-            TokenKind::Reserved("for") => Err(self.error(
-                "qiq has no for loop ('for' is reserved for a future version); use foreach (range(0, count - 1) as i) or a while loop",
-            )),
+            TokenKind::For => self.parse_for(),
             TokenKind::Reserved(word) => Err(self.error(&reserved_word(word))),
             _ => Err(self.error("expected a declaration, print, function call, or return")),
         }
@@ -3731,7 +3756,7 @@ impl Parser {
                     return Err(self.error("array literals use [...], e.g. int[] values = [1, 2];"));
                 }
                 let value = self.parse_expression()?;
-                self.expect(TokenKind::Semicolon, "expected ';' after array declaration")?;
+                self.end_simple_statement("expected ';' after array declaration")?;
                 ArrayInitializer::Existing(value)
             };
             return Ok(StatementKind::DeclareArray(value_type, name, initializer));
@@ -3744,7 +3769,7 @@ impl Parser {
             } else {
                 self.expect(TokenKind::Equals, "expected '=' or ';' after map name")?;
                 let value = self.parse_expression()?;
-                self.expect(TokenKind::Semicolon, "expected ';' after map declaration")?;
+                self.end_simple_statement("expected ';' after map declaration")?;
                 MapInitializer::Existing(value)
             };
             return Ok(StatementKind::DeclareMap(value_type, name, initializer));
@@ -3755,7 +3780,7 @@ impl Parser {
         if matches!(self.current().kind, TokenKind::PlusPlus | TokenKind::MinusMinus) {
             return Err(self.error(INCREMENT_IS_A_STATEMENT));
         }
-        self.expect(TokenKind::Semicolon, "expected ';' after declaration")?;
+        self.end_simple_statement("expected ';' after declaration")?;
         Ok(StatementKind::Declare(value_type, name, value))
     }
 
@@ -3925,13 +3950,84 @@ impl Parser {
         Ok(StatementKind::DoWhile { body, condition })
     }
 
+    /// The end of a declaration, assignment, `++`, or expression statement:
+    /// its ';', or in a for loop's clauses, the ',', ';', or ')' after it,
+    /// which parse_for reads.
+    fn end_simple_statement(&mut self, message: &str) -> Result<(), String> {
+        if self.for_clause_depth != Some(self.statement_depth) {
+            return self.expect(TokenKind::Semicolon, message).map(|_| ());
+        }
+        if matches!(self.current().kind, TokenKind::Comma | TokenKind::Semicolon | TokenKind::RightParen) {
+            return Ok(());
+        }
+        Err(self.error(&message.replace("expected ';'", "expected ',', ';', or ')'")))
+    }
+
+    /// One of a for loop's clauses: simple statements separated by commas,
+    /// up to `end`. Declarations are allowed in the initializer only.
+    fn parse_for_clause(&mut self, end: TokenKind, declarations: bool) -> Result<Vec<Statement>, String> {
+        let mut statements = Vec::new();
+        if std::mem::discriminant(&self.current().kind) == std::mem::discriminant(&end) {
+            return Ok(statements);
+        }
+        loop {
+            let (line, column) = (self.current().line, self.current().column);
+            let outer = self.for_clause_depth.replace(self.statement_depth + 1);
+            let parsed = self.parse_statement();
+            self.for_clause_depth = outer;
+            for statement in parsed? {
+                let allowed = match &statement.kind {
+                    StatementKind::Declare(..) | StatementKind::DeclareArray(..) | StatementKind::DeclareMap(..) => declarations,
+                    StatementKind::Assign(..)
+                    | StatementKind::AssignIndex(..)
+                    | StatementKind::AssignMember(..)
+                    | StatementKind::AssignStatic(..)
+                    | StatementKind::Expression(..) => true,
+                    _ => false,
+                };
+                if !allowed {
+                    let what = if declarations { "initializer" } else { "update" };
+                    let can = if declarations { "declarations, assignments, ++ and --, and calls" } else { "assignments, ++ and --, and calls" };
+                    return Err(format!("{line}:{column}: a for loop's {what} can only hold {can}, separated by commas"));
+                }
+                statements.push(statement);
+            }
+            if !matches!(self.current().kind, TokenKind::Comma) {
+                break;
+            }
+            self.advance();
+        }
+        Ok(statements)
+    }
+
+    /// `for (init; condition; update) body`, as in PHP and C: a block of the
+    /// initializer and a While whose body ends with the update (see
+    /// StatementKind::While). Each part can be empty; no condition is `true`.
+    fn parse_for(&mut self) -> Result<StatementKind, String> {
+        let (line, column) = (self.current().line, self.current().column);
+        self.advance();
+        self.expect(TokenKind::LeftParen, "expected '(' after 'for'")?;
+        let mut statements = self.parse_for_clause(TokenKind::Semicolon, true)?;
+        self.expect(TokenKind::Semicolon, "expected ';' after the for loop's initializer")?;
+        let condition = if matches!(self.current().kind, TokenKind::Semicolon) { Expr::Boolean(true) } else { self.parse_expression()? };
+        self.expect(TokenKind::Semicolon, "expected ';' after the for loop's condition")?;
+        let update = self.parse_for_clause(TokenKind::RightParen, false)?;
+        self.expect(TokenKind::RightParen, "expected ')' after the for loop's update")?;
+        let mut body = self.parse_body("for")?;
+        let step = body.len();
+        body.extend(update);
+        statements.push(Statement { kind: StatementKind::While { condition, body, step }, line, column });
+        Ok(StatementKind::Block(statements))
+    }
+
     fn parse_while(&mut self) -> Result<StatementKind, String> {
         self.advance();
         self.expect(TokenKind::LeftParen, "expected '(' after 'while'")?;
         let condition = self.parse_expression()?;
         self.expect(TokenKind::RightParen, "expected ')' after while condition")?;
         let body = self.parse_body("while")?;
-        Ok(StatementKind::While { condition, body })
+        let step = body.len();
+        Ok(StatementKind::While { condition, body, step })
     }
 
     fn parse_foreach(&mut self) -> Result<StatementKind, String> {
@@ -4605,9 +4701,13 @@ impl Parser {
     /// an expression.
     fn parse_postfix(&mut self, mut expression: Expr) -> Result<Expr, String> {
         loop {
-            if matches!(self.current().kind, TokenKind::PlusPlus | TokenKind::MinusMinus)
-                && !matches!(self.tokens.get(self.cursor + 1).map(|token| &token.kind), Some(TokenKind::Semicolon))
-            {
+            // In a for loop's update, `i++` ends at ',' or ')'.
+            let ends = if self.for_clause_depth == Some(self.statement_depth) {
+                matches!(self.tokens.get(self.cursor + 1).map(|token| &token.kind), Some(TokenKind::Semicolon | TokenKind::Comma | TokenKind::RightParen))
+            } else {
+                matches!(self.tokens.get(self.cursor + 1).map(|token| &token.kind), Some(TokenKind::Semicolon))
+            };
+            if matches!(self.current().kind, TokenKind::PlusPlus | TokenKind::MinusMinus) && !ends {
                 // `print(i++)`, `a[i++]`: only `i++;` on its own is allowed.
                 return Err(self.error(INCREMENT_IS_A_STATEMENT));
             }
@@ -7409,17 +7509,29 @@ impl Emitter {
                         terminated = true;
                     }
                 }
-                StatementKind::While { condition, body: loop_body } => {
+                StatementKind::Block(statements) => {
+                    let (block_ir, block_terminated) = self.emit_block(statements, &variables, return_type, is_main)?;
+                    body.push_str(&block_ir);
+                    if block_terminated {
+                        terminated = true;
+                    }
+                }
+                StatementKind::While { condition, body: whole_body, step } => {
+                    // A for loop's update, body[step..], runs after the body
+                    // in a scope of its own, and continue goes to it.
+                    let (loop_body, update) = whole_body.split_at(*step);
                     let label_id = self.next_label;
                     self.next_label += 1;
                     let test_label = format!("while.test{label_id}");
                     let body_label = format!("while.body{label_id}");
                     let end_label = format!("while.end{label_id}");
+                    let step_label = format!("while.step{label_id}");
                     body.push_str(&format!("  br label %{test_label}\n{test_label}:\n"));
                     let tested = self.emit_expression(condition, &variables, &mut body)?;
                     if tested.value_type != ValueType::Bool {
                         return Err(format!(
-                            "while condition must be a bool, found {}{}",
+                            "{} condition must be a bool, found {}{}",
+                            if update.is_empty() { "while" } else { "for" },
                             self.type_name(tested.value_type),
                             self.null_hint(tested.value_type)
                         ));
@@ -7430,23 +7542,36 @@ impl Emitter {
                         tested.operand
                     ));
                     self.loop_targets.push(LoopTargets {
-                        continue_label: Some(test_label.clone()),
+                        continue_label: Some(if update.is_empty() { test_label.clone() } else { step_label.clone() }),
                         break_label: end_label.clone(),
                     });
                     // `while (node != null)`: a Node in the body, which the
                     // condition is checked again before.
-                    let body_variables = self.narrow_flowing(condition, true, &variables, &[loop_body], true, &mut body)?;
+                    let body_variables = self.narrow_flowing(condition, true, &variables, &[whole_body], true, &mut body)?;
                     let (loop_ir, body_terminated) =
                         self.emit_block(loop_body, &body_variables, return_type, is_main)?;
                     self.loop_targets.pop();
                     body.push_str(&loop_ir);
-                    if !body_terminated {
-                        body.push_str(&format!("  br label %{test_label}\n"));
+                    if update.is_empty() {
+                        if !body_terminated {
+                            body.push_str(&format!("  br label %{test_label}\n"));
+                        }
+                    } else {
+                        // Reached by falling out of the body and by continue.
+                        if !body_terminated {
+                            body.push_str(&format!("  br label %{step_label}\n"));
+                        }
+                        body.push_str(&format!("{step_label}:\n"));
+                        let (step_ir, step_terminated) = self.emit_block(update, &body_variables, return_type, is_main)?;
+                        body.push_str(&step_ir);
+                        if !step_terminated {
+                            body.push_str(&format!("  br label %{test_label}\n"));
+                        }
                     }
                     body.push_str(&format!("{end_label}:\n"));
                     // `while (true)` without a break never falls through, so a
                     // function can end with it instead of a return.
-                    if matches!(condition, Expr::Boolean(true)) && !breaks_to(loop_body, 0) {
+                    if matches!(condition, Expr::Boolean(true)) && !breaks_to(whole_body, 0) {
                         body.push_str("  unreachable\n");
                         terminated = true;
                     }
@@ -8460,9 +8585,10 @@ impl Emitter {
             StatementKind::If { condition, then_body, else_body } => {
                 self.releases_nothing(condition, types) && self.borrow_holds(then_body, protected, types) && self.borrow_holds(else_body, protected, types)
             }
-            StatementKind::While { condition, body } | StatementKind::DoWhile { body, condition } => {
+            StatementKind::While { condition, body, .. } | StatementKind::DoWhile { body, condition } => {
                 self.releases_nothing(condition, types) && self.borrow_holds(body, protected, types)
             }
+            StatementKind::Block(statements) => self.borrow_holds(statements, protected, types),
             StatementKind::Switch { subject, cases, default } => {
                 self.releases_nothing(subject, types)
                     && cases.iter().all(|case| case.values.iter().all(|value| self.releases_nothing(value, types)) && self.borrow_holds(&case.body, protected, types))
@@ -8606,9 +8732,10 @@ impl Emitter {
                     && self.harmless_statements(module, then_body, &mut types.clone(), harmless)
                     && self.harmless_statements(module, else_body, &mut types.clone(), harmless)
             }
-            StatementKind::While { condition, body } | StatementKind::DoWhile { body, condition } => {
+            StatementKind::While { condition, body, .. } | StatementKind::DoWhile { body, condition } => {
                 self.harmless_value(module, condition, types, harmless) && self.harmless_statements(module, body, &mut types.clone(), harmless)
             }
+            StatementKind::Block(statements) => self.harmless_statements(module, statements, &mut types.clone(), harmless),
             _ => false,
         })
     }
@@ -8830,10 +8957,11 @@ impl Emitter {
                     && self.quiet_statements(class_id, method, functions, then_body, &mut types.clone())
                     && self.quiet_statements(class_id, method, functions, else_body, &mut types.clone())
             }
-            StatementKind::While { condition, body } | StatementKind::DoWhile { body, condition } => {
+            StatementKind::While { condition, body, .. } | StatementKind::DoWhile { body, condition } => {
                 self.quiet_value(class_id, method, functions, condition, types) == Some(ValueType::Bool)
                     && self.quiet_statements(class_id, method, functions, body, &mut types.clone())
             }
+            StatementKind::Block(statements) => self.quiet_statements(class_id, method, functions, statements, &mut types.clone()),
             _ => false,
         })
     }
@@ -9259,7 +9387,7 @@ impl Emitter {
         let statements = vec![
             at(StatementKind::Declare(iterator_type, hidden_iterator.clone(), start)),
             at(StatementKind::Declare(ValueType::Int, index.clone(), Expr::Number(0))),
-            at(StatementKind::While { condition: call(&hidden_iterator, "hasNext"), body: each }),
+            at(StatementKind::While { condition: call(&hidden_iterator, "hasNext"), step: each.len(), body: each }),
         ];
         let mut scope = variables.clone();
         scope.insert(source, Value { slot: None, ..collection });
@@ -15196,7 +15324,7 @@ impl Emitter {
     /// for C, even for computed indexes such as `c[i * m + j]`.
     fn emit_array_cache(&mut self, kind: &StatementKind, variables: &HashMap<String, Value>, body: &mut String) -> Result<(), String> {
         let (parts, loop_body): (Vec<&Expr>, &[Statement]) = match kind {
-            StatementKind::While { condition, body } | StatementKind::DoWhile { body, condition } => (vec![condition], body),
+            StatementKind::While { condition, body, .. } | StatementKind::DoWhile { body, condition } => (vec![condition], body),
             StatementKind::Foreach { iterable: Expr::Call(name, arguments), body, .. } if name == "range" => (arguments.iter().collect(), body),
             _ => return Ok(()),
         };
@@ -18333,7 +18461,7 @@ impl Monomorphizer<'_> {
                     self.subst_statements(default, bindings)?;
                 }
             }
-            StatementKind::While { condition, body } | StatementKind::DoWhile { body, condition } => {
+            StatementKind::While { condition, body, .. } | StatementKind::DoWhile { body, condition } => {
                 self.subst_expr(condition, bindings)?;
                 self.subst_statements(body, bindings)?;
             }
@@ -18341,6 +18469,7 @@ impl Monomorphizer<'_> {
                 self.subst_expr(iterable, bindings)?;
                 self.subst_statements(body, bindings)?;
             }
+            StatementKind::Block(statements) => self.subst_statements(statements, bindings)?,
         }
         Ok(())
     }
@@ -18734,9 +18863,10 @@ fn loop_is_simple(statements: &[Statement], assigned: &mut HashSet<String>) -> b
         StatementKind::If { condition, then_body, else_body } => {
             runs_no_code(condition) && loop_is_simple(then_body, assigned) && loop_is_simple(else_body, assigned)
         }
-        StatementKind::While { condition, body } | StatementKind::DoWhile { body, condition } => {
+        StatementKind::While { condition, body, .. } | StatementKind::DoWhile { body, condition } => {
             runs_no_code(condition) && loop_is_simple(body, assigned)
         }
+        StatementKind::Block(statements) => loop_is_simple(statements, assigned),
         StatementKind::Foreach { iterable: Expr::Call(name, arguments), key_name, value_name, body } if name == "range" => {
             assigned.insert(value_name.clone());
             assigned.extend(key_name.iter().cloned());
@@ -18810,10 +18940,11 @@ fn statements_indexed_variables(statements: &[Statement], found: &mut Vec<String
                 statements_indexed_variables(then_body, found);
                 statements_indexed_variables(else_body, found);
             }
-            StatementKind::While { condition, body } | StatementKind::DoWhile { body, condition } => {
+            StatementKind::While { condition, body, .. } | StatementKind::DoWhile { body, condition } => {
                 indexed_variables(condition, found);
                 statements_indexed_variables(body, found);
             }
+            StatementKind::Block(statements) => statements_indexed_variables(statements, found),
             StatementKind::Foreach { iterable, body, .. } => {
                 indexed_variables(iterable, found);
                 statements_indexed_variables(body, found);
@@ -19101,8 +19232,9 @@ fn statement_parts(statement: &Statement) -> (Vec<&Expr>, Vec<&[Statement]>) {
             lists.extend(default.iter().map(|statements| statements.as_slice()));
             (expressions, lists)
         }
-        StatementKind::While { condition, body } | StatementKind::DoWhile { body, condition } => (vec![condition], vec![body]),
+        StatementKind::While { condition, body, .. } | StatementKind::DoWhile { body, condition } => (vec![condition], vec![body]),
         StatementKind::Foreach { iterable, body, .. } => (vec![iterable], vec![body]),
+        StatementKind::Block(statements) => (vec![], vec![statements]),
     }
 }
 
@@ -19322,7 +19454,12 @@ fn statement_names(statement: &Statement, used: &mut std::collections::BTreeSet<
                 statement_names(statement, used, declared);
             }
         }
-        StatementKind::While { condition, body } | StatementKind::DoWhile { body, condition } => {
+        StatementKind::Block(statements) => {
+            for statement in statements {
+                statement_names(statement, used, declared);
+            }
+        }
+        StatementKind::While { condition, body, .. } | StatementKind::DoWhile { body, condition } => {
             expressions(condition, used, declared);
             for statement in body {
                 statement_names(statement, used, declared);
@@ -19574,6 +19711,8 @@ impl ConstructorOrder<'_> {
                     (a, b) => a.or(b),
                 }
             }
+            // A for loop's initializer, then its loop.
+            StatementKind::Block(statements) => self.statements(statements, Some(set)),
             // A loop, switch, or try may not run its blocks, or not all of
             // them (see sets_property): what they set doesn't count after.
             _ => {
@@ -19667,6 +19806,8 @@ fn sets_property(statements: &[Statement], name: &str, never: &dyn Fn(&Statement
         match &statement.kind {
             StatementKind::AssignMember(Expr::Variable(this), property, _) if this == "this" && property == name => return true,
             StatementKind::If { then_body, else_body, .. } if sets_property(then_body, name, never) && sets_property(else_body, name, never) => return true,
+            // A for loop's initializer runs (its loop may not).
+            StatementKind::Block(inner) if sets_property(inner, name, never) => return true,
             StatementKind::Throw(_) => return true,
             // A call to a never function, such as exit().
             _ if never(statement) => return true,
@@ -19698,6 +19839,7 @@ fn assigns(statements: &[Statement], name: &str) -> bool {
     statements.iter().any(|statement| match &statement.kind {
         StatementKind::Assign(target, _) => target == name,
         StatementKind::If { then_body, else_body, .. } => assigns(then_body, name) || assigns(else_body, name),
+        StatementKind::Block(statements) => assigns(statements, name),
         StatementKind::While { body, .. } | StatementKind::DoWhile { body, .. } | StatementKind::Foreach { body, .. } => assigns(body, name),
         StatementKind::Switch { cases, default, .. } => {
             cases.iter().any(|case| assigns(&case.body, name))
@@ -19718,6 +19860,7 @@ fn may_return(statements: &[Statement]) -> bool {
     statements.iter().any(|statement| match &statement.kind {
         StatementKind::Return(_) => true,
         StatementKind::If { then_body, else_body, .. } => may_return(then_body) || may_return(else_body),
+        StatementKind::Block(statements) => may_return(statements),
         StatementKind::While { body, .. } | StatementKind::DoWhile { body, .. } | StatementKind::Foreach { body, .. } => may_return(body),
         StatementKind::Switch { cases, default, .. } => {
             cases.iter().any(|case| may_return(&case.body)) || default.as_deref().is_some_and(may_return)
@@ -19736,6 +19879,7 @@ fn breaks_to(statements: &[Statement], depth: usize) -> bool {
     statements.iter().any(|statement| match &statement.kind {
         StatementKind::Break(levels) => *levels == depth + 1,
         StatementKind::If { then_body, else_body, .. } => breaks_to(then_body, depth) || breaks_to(else_body, depth),
+        StatementKind::Block(statements) => breaks_to(statements, depth),
         StatementKind::Try { body, catches, finally } => {
             breaks_to(body, depth)
                 || catches.iter().any(|clause| breaks_to(&clause.body, depth))
@@ -20343,6 +20487,8 @@ impl<'a> Loader<'a> {
             current_enum_cases: None,
             private_names: HashSet::new(),
             next_hidden: 0,
+            statement_depth: 0,
+            for_clause_depth: None,
             promoted: Vec::new(),
         };
         let parsed = parser.parse_module();
@@ -24494,10 +24640,33 @@ mod tests {
     }
 
     #[test]
+    fn for_loops() {
+        let ir = compile_source("int total = 0; for (int i = 0; i < 10; i++) { if (i == 3) { continue; } total += i; } print(total);").unwrap();
+        assert!(ir.contains("while.step"), "{ir}");
+        let rejected = [
+            ("for (int i = 0; i < 2; i++) {} print(i);", "variable 'i' is not declared"),
+            ("for (int i = 0; i < 3; j++) { int j = i; }", "variable 'j' is not declared"),
+            ("for (return; ;) {}", "a for loop's initializer can only hold declarations, assignments, ++ and --, and calls"),
+            ("for (int i = 0; i < 3; int k = 0) {}", "a for loop's update can only hold assignments, ++ and --, and calls"),
+            ("for (int i = 0; i < 3 i++) {}", "expected ';' after the for loop's condition"),
+            ("for (int i = 0; i < 3; i++);", "an empty body is written {}"),
+            ("for (int i = 0; i; i++) {}", "for condition must be a bool, found int"),
+            ("int for = 1;", "expected variable name"),
+        ];
+        for (source, message) in rejected {
+            let error = compile_source(source).unwrap_err();
+            assert!(error.contains(message), "{source}: expected '{message}', got '{error}'");
+        }
+        // A function can end with for (;;) when every way out returns.
+        assert!(compile_source("function f(): int { for (int n = 0; ; n++) { if (n > 2) { return n; } } } print(f());").is_ok());
+        // A closure's body in a clause ends its statements with ';' as usual.
+        assert!(compile_source("int[] r = []; for (function(): int g = function(): int { int x = 1; return x; }; len(r) < 2; r[] = g()) {} print(r);").is_ok());
+    }
+
+    #[test]
     fn reserves_words_for_later_versions() {
         let reserved = "is reserved for a future version of qiq, so it can't be used as a name, except of a method or property";
         let cases = [
-            ("int for = 1;", "1:5: 'for' "),
             ("function yield(): int { return 1; }", "'yield' "),
             ("class struct {}", "'struct' "),
             ("function f(int trait): int { return 1; }", "'trait' "),
@@ -24508,8 +24677,6 @@ mod tests {
             let error = compile_source(source).unwrap_err();
             assert!(error.contains(&format!("{message}{reserved}")), "{source}: got '{error}'");
         }
-        let error = compile_source("for (i = 0; i < 3; i++) {}").unwrap_err();
-        assert!(error.contains("qiq has no for loop"), "{error}");
         // Members can have them as names, as with the other keywords.
         assert!(compile_source("class A { public int struct = 1; function yield(): int { return this->struct; } static function trait(): int { return 2; } } print(new A()->yield(), A::trait());").is_ok());
         // Contextual keywords stay names, but not of classes or type parameters.
