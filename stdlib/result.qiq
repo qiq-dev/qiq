@@ -1,0 +1,52 @@
+// Result<T, E>: the value an operation made, or the error that stopped it,
+// for failures a caller is expected to handle, such as text that doesn't
+// parse. Take one apart with match or instanceof:
+//
+//     match (DateTime::tryParse(text)) {
+//         Result::Ok(date) => println(date->format("Y-m-d")),
+//         Result::Err(message) => println("not a date: " + message),
+//     }
+//
+// The standard library's try... methods (DateTime::tryParse, Url::tryParse,
+// ...) return a Result<T, string> where their plain forms throw.
+
+import LogicException from "exceptions";
+
+enum Result<T, E> {
+    case Ok(T value);
+    case Err(E error);
+
+    // Whether this is a Result::Ok.
+    function isOk(): bool {
+        return this instanceof Result::Ok;
+    }
+
+    // Whether this is a Result::Err.
+    function isErr(): bool {
+        return this instanceof Result::Err;
+    }
+
+    // The value; for a Result::Err, throws LogicException.
+    function unwrap(): T {
+        if (this instanceof Result::Ok(value)) {
+            return value;
+        }
+        throw new LogicException("unwrap() called on a Result::Err");
+    }
+
+    // The value, or `fallback` for a Result::Err.
+    function unwrapOr(T fallback): T {
+        if (this instanceof Result::Ok(value)) {
+            return value;
+        }
+        return fallback;
+    }
+
+    // The error; for a Result::Ok, throws LogicException.
+    function unwrapErr(): E {
+        if (this instanceof Result::Err(error)) {
+            return error;
+        }
+        throw new LogicException("unwrapErr() called on a Result::Ok");
+    }
+}

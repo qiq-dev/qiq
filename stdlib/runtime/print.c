@@ -20,6 +20,7 @@
 extern const char *qiq_class_names[];
 // 1 for an enum, whose objects print as Enum::Case.
 extern const uint8_t qiq_class_is_enum[];
+extern const char *const qiq_class_values[];
 
 
 // Where values are written: standard output, or a string being built by
@@ -152,6 +153,14 @@ static void qiq_write_value(const char *descriptor, uint64_t bits, int nested) {
     case 'o': {
         // The object's own class, which may be a subclass of its declared type.
         int64_t class_id = QIQ_CLASS_ID(pointer);
+        // A case of an enum whose cases carry values: Enum::Case(values).
+        const char *values = qiq_class_values[class_id];
+        if (values != NULL) {
+            const char *types = strchr(values, '|');
+            fwrite(values, 1, (size_t)(types - values), qiq_out);
+            if (types[2] != ')') qiq_write_value(types + 1, bits, 1);
+            return;
+        }
         fputs(qiq_class_names[class_id], qiq_out);
         // An enum case: its name is the first property.
         if (qiq_class_is_enum[class_id]) fprintf(qiq_out, "::%s", ((char *const *)pointer)[0]);

@@ -3,6 +3,7 @@
 // use the Socket and Url classes.
 
 import InvalidArgumentException from "exceptions";
+import Result from "result";
 import strtolower, substr, strpos, str_contains, str_starts_with, explode, implode from "string";
 
 extern function __socket_connect(string host, int port, bool tls, double timeout): int;
@@ -189,6 +190,15 @@ final class Url {
             port = to_int(written);
         }
         return new Url(parts[0], parts[1], parts[2], parts[3], port, parts[5] ?? "", parts[6], parts[7]);
+    }
+
+    // Url::parse, as a Result: Err with the message parse(...) would throw.
+    static function tryParse(string text): Result<Url, string> {
+        try {
+            return Result::Ok(Url::parse(text));
+        } catch (InvalidArgumentException e) {
+            return Result::Err(e->getMessage());
+        }
     }
 
     // The scheme, in lower case ("https"), or null for a relative URL.

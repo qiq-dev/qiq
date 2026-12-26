@@ -1,6 +1,6 @@
 <!-- title: Enums -->
 <h1>Enums</h1>
-<p>An enum is a type with a fixed set of values, its <em>cases</em>. A variable of an enum type holds one of them, so the compiler can check that a value is valid and that a <code>switch</code> handles every case, which int or string constants can't give you. qiq's enums work like PHP's.</p>
+<p>An enum is a type with a fixed set of values, its <em>cases</em>. A variable of an enum type holds one of them, so the compiler can check that a value is valid and that a <code>switch</code> handles every case, which int or string constants can't give you. qiq's enums work like PHP's, and their cases can also <a href="#cases-with-values">carry values</a>, as Rust's and Swift's do.</p>
 
 ```qiq
 enum Suit {
@@ -126,12 +126,142 @@ println(item->label(), Priority::fallback());
 high (10) Priority::Low
 ```
 
+<h2 id="cases-with-values">Cases with values</h2>
+<p>A case can carry values of its own, written like a constructor's parameters. Each value of such a case is made by calling the case with them, as in <code>Shape::Circle(1.5)</code>, so two circles can have different radii. This is how a value that can take one of several forms, each with its own data, is written without a class for each form. Rust and Swift call these enums, and other languages call them tagged unions or sum types.</p>
+
+```qiq
+enum Shape {
+    case Circle(double radius);
+    case Rect(double width, double height);
+    case Empty;
+
+    function area(): double {
+        return match (this) {
+            Shape::Circle(r) => 3.14159 * r * r,
+            Shape::Rect(w, h) => w * h,
+            Shape::Empty => 0.0,
+        };
+    }
+}
+
+Shape[] shapes = [Shape::Circle(1.5), Shape::Rect(2, 3), Shape::Empty];
+foreach (shapes as shape) {
+    println(shape, shape->area());
+}
+```
+```output
+Shape::Circle(1.5) 7.06858
+Shape::Rect(2, 3) 6
+Shape::Empty 0
+```
+
+<p>A case's values are read by taking it apart:</p>
+<ul>
+<li>In a <a href="control-structures.html#match">match</a>, an arm like <code>Shape::Rect(w, h)</code> matches that case and names its values, in the order they're declared, for the arm's result. Write <code>_</code> for a value the arm doesn't use. Without a <code>default</code>, the match must handle every case, so adding a case makes the compiler point out every match that needs updating.</li>
+<li>In an <code>if</code>, <code>value instanceof Shape::Circle(r)</code> is <code>true</code> for that case and names its values for the <code>if</code> branch, as <code>instanceof</code> with a class and a name does. <code>value instanceof Shape::Empty</code>, without parentheses, tests for a case without naming its values.</li>
+</ul>
+
+```qiq
+enum Shape {
+    case Circle(double radius);
+    case Rect(double width, double height);
+    case Empty;
+}
+
+function describe(Shape shape): string {
+    if (shape instanceof Shape::Circle(radius)) {
+        return f"a circle of radius {radius}";
+    }
+    if (shape instanceof Shape::Rect(width, _) && width > 2.0) {
+        return "a wide rectangle";
+    }
+    return match (shape) {
+        Shape::Rect(_, _) => "a narrow rectangle",
+        default => "nothing",
+    };
+}
+println(describe(Shape::Circle(2)));
+println(describe(Shape::Rect(3, 1)));
+println(describe(Shape::Rect(1, 1)));
+println(describe(Shape::Empty));
+```
+```output
+a circle of radius 2
+a wide rectangle
+a narrow rectangle
+nothing
+```
+
+<ul>
+<li><code>==</code> and <code>!=</code> compare the case and then each value, with <code>==</code>: <code>Shape::Circle(1.5) == Shape::Circle(1.5)</code> is <code>true</code>. A case's values are readonly, so a value never changes after it's made. Arrays and maps of such an enum compare by contents too, and <code>in_array</code> finds a case by its values.</li>
+<li>Printing a case prints its values after its name, as in <code>Shape::Rect(2, 3)</code>.</li>
+<li>A case's values can be of any type, including the enum itself, which makes trees and lists: <code>case Node(Tree left, int value, Tree right);</code>.</li>
+<li>The enum's type, <code>Shape</code>, has no properties: a case's values are read only by taking it apart, since each case has different ones. A <code>switch</code> can't test such an enum; use <code>match</code>.</li>
+<li>Such an enum can have methods, static methods, and constants, and implement interfaces, like any enum. It has no <code>cases()</code> or <code>name</code>, since its values aren't a fixed list, and it can't be backed.</li>
+</ul>
+
+<h3>Generic enums</h3>
+<p>An enum whose cases carry values can have type parameters, as a <a href="generics.html">generic class</a> can. A case takes its type arguments from where it's used: the variable, parameter, or return type it's given to, or the other side of <code>==</code>. Where there's none, as in <code>println(Option::None)</code>, it's a compile error.</p>
+
+```qiq
+enum Option<T> {
+    case Some(T value);
+    case None;
+}
+
+function first(string[] names): Option<string> {
+    if (len(names) == 0) {
+        return Option::None;
+    }
+    return Option::Some(names[0]);
+}
+
+println(first(["Ada", "Grace"]), first([]));
+if (first(["Ada"]) instanceof Option::Some(name)) {
+    println("hello " + name);
+}
+```
+```output
+Option::Some("Ada") Option::None
+hello Ada
+```
+
+<h3 id="result">Result</h3>
+<p>The standard library has one generic enum, <code>Result&lt;T, E&gt;</code>, with the cases <code>Result::Ok(T value)</code> and <code>Result::Err(E error)</code>. A function returns one for a failure its caller is expected to handle, such as text that doesn't parse, so that the failure is part of its type rather than an exception the caller may forget to catch. It needs no import.</p>
+
+```qiq
+function half(int n): Result<int, string> {
+    if (n % 2 != 0) {
+        return Result::Err(f"{n} is odd");
+    }
+    return Result::Ok(n / 2);
+}
+
+foreach ([10, 7] as n) {
+    println(match (half(n)) {
+        Result::Ok(value) => f"half is {value}",
+        Result::Err(message) => "error: " + message,
+    });
+}
+println(half(10)->unwrap(), half(7)->unwrapOr(0), half(7)->isErr());
+```
+```output
+half is 5
+error: 7 is odd
+5 0 true
+```
+
+<p>Its methods are <code>isOk()</code> and <code>isErr()</code>; <code>unwrap()</code>, the value, which throws <code>LogicException</code> for an <code>Err</code>; <code>unwrapOr(fallback)</code>, the value or <code>fallback</code>; and <code>unwrapErr()</code>, the error, which throws for an <code>Ok</code>. The standard library's methods that read text throw for text they can't read, and also have <code>try</code> forms that return a <code>Result&lt;T, string&gt;</code> with the exception's message as the error: <code>DateTime::tryParse</code>, <code>DateTime::tryOf</code>, <code>Url::tryParse</code>, <code>PrivateKey::tryFromPem</code>, <code>PublicKey::tryFromPem</code>, <code>SealingKey::tryFromBytes</code>, and <code>SealingPublicKey::tryFromBytes</code>.</p>
+
+<h3 id="json">JSON</h3>
+<p><code>json_encode</code> writes a case as an object: a <code>"type"</code> key with the case's name, then its values by name, as in <code>{"type":"Rect","width":2,"height":3}</code>. A case without values is <code>{"type":"Empty"}</code>. <code>json_decode</code> reads the case its <code>"type"</code> names, wherever the key is in the object, and throws <code>JsonException</code> for an object without one (<code>missing "type", the case of enum Shape</code>) or with a name that isn't a case. A case with a value named <code>type</code> can't be written as JSON, which is a compile error.</p>
+
 <h2>Rules</h2>
 <ul>
 <li>An enum can't have properties or a constructor, and it can't be created with <code>new</code>: its cases are its only values.</li>
 <li>An enum can't extend a class, and classes can't extend it.</li>
 <li>It can't declare its own <code>cases</code>, <code>from</code>, or <code>tryFrom</code>; a pure enum (without values) has only <code>cases</code>.</li>
-<li><code>json_encode</code> writes a backed enum as its value, as PHP does, and a pure enum as its case's name (<code>"Hearts"</code>). <code>json_decode</code> reads them back the same way, and an unknown value throws <code>JsonException</code> (<code>"deleted" is not a valid value for enum Status</code>).</li>
+<li><code>json_encode</code> writes a backed enum as its value, as PHP does, a pure enum as its case's name (<code>"Hearts"</code>), and a case with values as an object (see <a href="#json">JSON</a> above). <code>json_decode</code> reads them back the same way, and an unknown value throws <code>JsonException</code> (<code>"deleted" is not a valid value for enum Status</code>).</li>
 <li>Maps can't have enum keys, since keys are scalars; use the case's <code>name</code> or <code>value</code> as the key.</li>
 <li><code>enum</code> is a keyword only at the start of an enum declaration, so it can still be used as a name.</li>
 </ul>

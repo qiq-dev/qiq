@@ -30,6 +30,7 @@ memory.qiq
 net.qiq
 program.qiq
 regex.qiq
+result.qiq
 runtime
 server.qiq
 sql.qiq

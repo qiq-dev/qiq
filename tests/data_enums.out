@@ -1,0 +1,27 @@
+Shape::Circle(1) 3 circle 1
+Shape::Rect(2, 3) 6 wide rect 2
+Shape::Empty 0 other
+other
+square
+none
+not a circle
+Tree::Node(Tree::Leaf, 1, Tree::Node(Tree::Leaf, 2, Tree::Leaf)) 3
+true false true true
+true false
+true true
+true false
+Option::Some("qiq") Option::None true
+qiq!
+ok 5 error: 7 is odd
+2 -1 3 is odd true true
+unwrap() called on a Result::Err
+2026-12-26
+not a date
+DateTime::of: day 31 doesn't exist in April 2026
+Url::parse: "http://x.com:99999" has a port above 65535 a.b
+{"name":"d","shapes":[{"type":"Circle","radius":1},{"type":"Rect","width":2,"height":3},{"type":"Empty"}],"focus":{"type":"Empty"}}
+[Shape::Circle(1), Shape::Rect(2, 3), Shape::Empty] Shape::Empty true
+Result::Ok(5)
+$[0]: missing "type", the case of enum Shape
+$[0]: "Square" is not a case of enum Shape
+$[1]: expected an object with a "type" for enum Shape

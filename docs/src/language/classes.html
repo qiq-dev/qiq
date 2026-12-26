@@ -347,6 +347,7 @@ a small shape true
 <li>A name can only be given in an <code>if</code> condition, on its own or joined by <code>&amp;&amp;</code>. Elsewhere (in a <code>while</code>, after <code>!</code>, with <code>||</code>), use <code>instanceof</code> without a name.</li>
 <li>The value checked is evaluated once, even when it's a call.</li>
 <li>Checking for a class that can't be related, such as <code>circle instanceof Square</code> when neither class extends the other, is a compile error.</li>
+<li>For an enum whose <a href="enums.html#cases-with-values">cases carry values</a>, <code>shape instanceof Shape::Circle(radius)</code> tests for a case and names its values, in the same places a name can be given.</li>
 </ul>
 <div class="note"><strong>Note:</strong> In PHP, <code>$shape instanceof Circle</code> is enough to use <code>$shape-&gt;radius</code> afterwards, since PHP checks types when the code runs. qiq checks them when it compiles, so the name says which variable has the narrower type, as in Java and C#.</div>
 

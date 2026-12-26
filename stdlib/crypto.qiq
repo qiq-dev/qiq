@@ -13,6 +13,7 @@
 
 import str_replace, string_to_bytes, bytes_to_string from "string";
 import InvalidArgumentException from "exceptions";
+import Result from "result";
 
 // The MD5 digest of `text`'s UTF-8 bytes, in hex: md5("abc") is
 // "900150983cd24fb0d6963f7d28e17f72".
@@ -148,6 +149,16 @@ final class PrivateKey {
         return new PrivateKey(__key_private_from_pem(pem));
     }
 
+    // PrivateKey::fromPem, as a Result: Err with the message fromPem(...) would
+    // throw.
+    static function tryFromPem(string pem): Result<PrivateKey, string> {
+        try {
+            return Result::Ok(PrivateKey::fromPem(pem));
+        } catch (InvalidArgumentException e) {
+            return Result::Err(e->getMessage());
+        }
+    }
+
     // The key as PEM, to store it: "-----BEGIN EC PRIVATE KEY-----" or
     // "-----BEGIN RSA PRIVATE KEY-----".
     function toPem(): string {
@@ -188,6 +199,16 @@ final class PublicKey {
     // InvalidArgumentException if it isn't one, or isn't a P-256 or RSA key.
     static function fromPem(string pem): PublicKey {
         return new PublicKey(__key_public_from_pem(pem));
+    }
+
+    // PublicKey::fromPem, as a Result: Err with the message fromPem(...) would
+    // throw.
+    static function tryFromPem(string pem): Result<PublicKey, string> {
+        try {
+            return Result::Ok(PublicKey::fromPem(pem));
+        } catch (InvalidArgumentException e) {
+            return Result::Err(e->getMessage());
+        }
     }
 
     // The key as PEM: "-----BEGIN PUBLIC KEY-----".
@@ -252,6 +273,16 @@ final class SealingKey {
         return new SealingKey(bytes[:]);
     }
 
+    // SealingKey::fromBytes, as a Result: Err with the message fromBytes(...) would
+    // throw.
+    static function tryFromBytes(byte[] bytes): Result<SealingKey, string> {
+        try {
+            return Result::Ok(SealingKey::fromBytes(bytes));
+        } catch (InvalidArgumentException e) {
+            return Result::Err(e->getMessage());
+        }
+    }
+
     // The key as 32 bytes (X-Wing's seed), to store it.
     function toBytes(): byte[] {
         return this->seed[:];
@@ -293,6 +324,16 @@ final class SealingPublicKey {
             throw new InvalidArgumentException("SealingPublicKey::fromBytes: this isn't a sealing public key (1216 bytes from toBytes)");
         }
         return new SealingPublicKey(bytes[:]);
+    }
+
+    // SealingPublicKey::fromBytes, as a Result: Err with the message fromBytes(...) would
+    // throw.
+    static function tryFromBytes(byte[] bytes): Result<SealingPublicKey, string> {
+        try {
+            return Result::Ok(SealingPublicKey::fromBytes(bytes));
+        } catch (InvalidArgumentException e) {
+            return Result::Err(e->getMessage());
+        }
     }
 
     // The key as 1216 bytes: ML-KEM-768's public key, then X25519's.

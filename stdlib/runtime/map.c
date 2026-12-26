@@ -15,6 +15,11 @@
 
 #include "qiq_runtime.h"
 
+// Per class, for a case of an enum whose cases carry values: its name, '|',
+// and its values' types (as a tuple's); null for other classes. The
+// compiler emits it.
+extern const char *const qiq_class_values[];
+
 // A string or char key of up to QIQ_SHORT_KEY bytes is copied into its
 // entry too, in what would be padding, so a search for it compares the
 // probe's bytes (which the caller has just made, so are in the cache) with
@@ -663,6 +668,16 @@ static bool qiq_payloads_equal(const char *descriptor, uint64_t left, uint64_t r
         if (left == right) return true;
         if (left == 0 || right == 0) return false;
         return qiq_payloads_equal(descriptor + 1, QIQ_BOX_VALUE(left), QIQ_BOX_VALUE(right));
+    case 'o': {
+        // Objects: the same object, or for a case of an enum whose cases
+        // carry values, the same case with equal values.
+        if (left == right) return true;
+        if (left == 0 || right == 0) return false;
+        int64_t class_id = QIQ_CLASS_ID((void *)(uintptr_t)left);
+        const char *values = qiq_class_values[class_id];
+        if (values == NULL || QIQ_CLASS_ID((void *)(uintptr_t)right) != class_id) return false;
+        return qiq_payloads_equal(strchr(values, '|') + 1, left, right);
+    }
     default:
         return left == right;
     }

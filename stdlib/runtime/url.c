@@ -145,11 +145,28 @@ static bool qiq_url_scheme_char(char c, bool first) {
 // query, fragment]: null for the parts it doesn't have (an empty host is
 // "", as in file:///tmp). The scheme is in lower case; the user, password,
 // and fragment are unescaped; the path and query stay escaped, normalized.
-QIQ_GUARDED(void *, qiq_stdlib___url_parse, NULL, (const char *text), (text)) {
+// Guarded by hand, as QIQ_GUARDED does, so that the parts read before text
+// that can't be read are released when it throws.
+// (volatile: setjmp returns again after the parse has stored parts.)
+static void *qiq_url_parse(const char *text, char *volatile *parts);
+
+void *qiq_stdlib___url_parse(const char *text) {
+    char *volatile parts[8] = {NULL};
+    jmp_buf environment;
+    jmp_buf *previous = qiq_guard_enter(&environment);
+    if (setjmp(environment)) {
+        qiq_guard_leave(previous);
+        for (int index = 0; index < 8; index++) qiq_release(parts[index]);
+        return NULL;
+    }
+    void *array = qiq_url_parse(text, parts);
+    qiq_guard_leave(previous);
+    return array;
+}
+
+static void *qiq_url_parse(const char *text, char *volatile *parts) {
     if (text == NULL) qiq_throw(QIQ_RUNTIME_EXCEPTION, "Url::parse: the text is null");
     const char *c = text;
-    char *parts[8] = {NULL};
-    void *array = qiq_array_create(8, 8, 1);
     // scheme ":", where the scheme is a letter and letters, digits, +-.
     const char *colon = c;
     while (*colon && qiq_url_scheme_char(*colon, colon == c)) colon++;
@@ -232,7 +249,9 @@ QIQ_GUARDED(void *, qiq_stdlib___url_parse, NULL, (const char *text), (text)) {
         c++;
         parts[7] = qiq_url_unescape(c, strlen(c), false, "fragment");
     }
-    memcpy(QIQ_ARRAY_DATA(array), parts, sizeof parts);
+    void *array = qiq_array_create(8, 8, 1);
+    char **data = QIQ_ARRAY_DATA(array);
+    for (int index = 0; index < 8; index++) data[index] = parts[index];
     return array;
 }
 

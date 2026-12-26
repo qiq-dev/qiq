@@ -6,6 +6,8 @@
 // of -9223372036854775808 (the smallest int) means "now".
 
 import substr, implode, str_ends_with from "string";
+import InvalidArgumentException from "exceptions";
+import Result from "result";
 
 // The current time as a timestamp.
 extern function time(): int;
@@ -276,6 +278,16 @@ final class DateTime {
         return DateTime::atLocal(year, month, day, hour, minute, second, microsecond, __zone_name(zone));
     }
 
+    // DateTime::of, as a Result: Err with the message of(...) would throw.
+    static function tryOf(int year, int month, int day, int hour = 0, int minute = 0, int second = 0,
+        int microsecond = 0, ?string zone = null): Result<DateTime, string> {
+        try {
+            return Result::Ok(DateTime::of(year, month, day, hour, minute, second, microsecond, zone));
+        } catch (InvalidArgumentException e) {
+            return Result::Err(e->getMessage());
+        }
+    }
+
     // The instant `seconds` after 1970-01-01 00:00:00 UTC (a Unix timestamp).
     static function fromTimestamp(int seconds, ?string zone = null): DateTime {
         return new DateTime(seconds * 1000000, __zone_name(zone));
@@ -295,6 +307,16 @@ final class DateTime {
     static function parse(string text, ?string format = null, ?string zone = null): DateTime {
         int micros = __datetime_parse(text, format, zone);
         return new DateTime(micros, __datetime_parsed_zone());
+    }
+
+    // DateTime::parse, as a Result: Err with the message parse(...) would
+    // throw, for text that may not be a date.
+    static function tryParse(string text, ?string format = null, ?string zone = null): Result<DateTime, string> {
+        try {
+            return Result::Ok(DateTime::parse(text, format, zone));
+        } catch (InvalidArgumentException e) {
+            return Result::Err(e->getMessage());
+        }
     }
 
     function year(): int { return this->y; }

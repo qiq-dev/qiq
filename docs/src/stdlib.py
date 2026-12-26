@@ -1490,7 +1490,7 @@ JSON = {
                 param("pretty", "bool", "Whether to indent the output (4 spaces per level, one value per line), like PHP's <code>JSON_PRETTY_PRINT</code>.", "false"),
             ],
             "returns": "string",
-            "description": "Returns the JSON text for <code>value</code>. Objects are written with their public properties, in the order they're declared (inherited properties first); private and protected properties are left out. Maps are written in insertion order, as PHP writes arrays. A case of a backed <a href=\"enums.html\">enum</a> is written as its value, and a case of a pure enum as its name, a string.",
+            "description": "Returns the JSON text for <code>value</code>. Objects are written with their public properties, in the order they're declared (inherited properties first); private and protected properties are left out. Maps are written in insertion order, as PHP writes arrays. A case of a backed <a href=\"enums.html\">enum</a> is written as its value, a case of a pure enum as its name, a string, and a case that <a href=\"enums.html#json\">carries values</a> as an object whose <code>\"type\"</code> is the case's name, followed by its values: <code>{\"type\":\"Rect\",\"width\":2,\"height\":3}</code>.",
             "return_description": "The JSON text.",
             "errors": [
                 "<code>JsonException</code> if a double is <code>INF</code> or <code>NAN</code>, which JSON can't represent, or if values are nested more than 512 levels deep, as happens when objects refer to each other in a cycle.",
@@ -1522,6 +1522,7 @@ JSON = {
 <ul>
 <li>The type comes from where the call is used: <code>User user = json_decode(text);</code>, an assignment, a property, an argument, or a return value. Without one, such as in <code>print(json_decode(text))</code>, it's a compile error. In generic code the type can be a type parameter (<code>T</code>, <code>T[]</code>, <code>map[string, T]</code>): each copy of the code decodes into its own class (see <a href="generics.html">Generics</a>).</li>
 <li>For a class, the JSON object's keys are matched to public properties by name. Keys the class doesn't have are ignored, and properties the JSON doesn't mention keep the default their class declares, as with <code>new</code> (<code>public int port = 80;</code> stays 80). One without a default is zero, <code>false</code>, <code>null</code> (for a <code>?</code> type), or empty (for an array or map); a string, char, or object without a default must be in the JSON, or it's an error. The constructor isn't called, so such classes are best written with promoted constructor parameters (see <a href="classes.html#data-classes">Classes</a>). The class, and every class reachable through its public properties, must be concrete, which the compiler checks.</li>
+<li>For an enum whose <a href="enums.html#json">cases carry values</a>, the object's <code>"type"</code> names the case, which is then read as a class with the case's values as its properties.</li>
 <li><code>null</code> is accepted where a <code>?</code> type is expected, and is an error anywhere else. If a key appears twice, the last value wins.</li>
 </ul>""",
             "return_description": "The decoded value.",
@@ -4990,7 +4991,9 @@ Thursday 3 December 2026, 2:30 pm GMT
 <div class="synopsis"><code><span class="kw">final class</span> <span class="cls">DateTime</span> {<br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">static function</span> <span class="fn">now</span>(<span class="type">?string</span> zone = <span class="default">null</span>): <span class="cls">DateTime</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">static function</span> <span class="fn">of</span>(<span class="type">int</span> year, <span class="type">int</span> month, <span class="type">int</span> day, <span class="type">int</span> hour = <span class="default">0</span>, <span class="type">int</span> minute = <span class="default">0</span>, <span class="type">int</span> second = <span class="default">0</span>, <span class="type">int</span> microsecond = <span class="default">0</span>, <span class="type">?string</span> zone = <span class="default">null</span>): <span class="cls">DateTime</span><br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">static function</span> <span class="fn">tryOf</span>(<span class="type">int</span> year, <span class="type">int</span> month, <span class="type">int</span> day, <span class="type">int</span> hour = <span class="default">0</span>, <span class="type">int</span> minute = <span class="default">0</span>, <span class="type">int</span> second = <span class="default">0</span>, <span class="type">int</span> microsecond = <span class="default">0</span>, <span class="type">?string</span> zone = <span class="default">null</span>): <span class="cls">Result</span>&lt;<span class="cls">DateTime</span>, <span class="type">string</span>&gt;<br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">static function</span> <span class="fn">parse</span>(<span class="type">string</span> text, <span class="type">?string</span> format = <span class="default">null</span>, <span class="type">?string</span> zone = <span class="default">null</span>): <span class="cls">DateTime</span><br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">static function</span> <span class="fn">tryParse</span>(<span class="type">string</span> text, <span class="type">?string</span> format = <span class="default">null</span>, <span class="type">?string</span> zone = <span class="default">null</span>): <span class="cls">Result</span>&lt;<span class="cls">DateTime</span>, <span class="type">string</span>&gt;<br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">static function</span> <span class="fn">fromTimestamp</span>(<span class="type">int</span> seconds, <span class="type">?string</span> zone = <span class="default">null</span>): <span class="cls">DateTime</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">static function</span> <span class="fn">fromTimestampMicros</span>(<span class="type">int</span> microseconds, <span class="type">?string</span> zone = <span class="default">null</span>): <span class="cls">DateTime</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">year</span>(), <span class="fn">month</span>(), <span class="fn">day</span>(), <span class="fn">hour</span>(), <span class="fn">minute</span>(), <span class="fn">second</span>(), <span class="fn">microsecond</span>(): <span class="type">int</span><br>
@@ -5013,6 +5016,7 @@ Thursday 3 December 2026, 2:30 pm GMT
 <tr><td><code>DateTime::now(zone)</code></td><td>The current time.</td></tr>
 <tr><td><code>DateTime::of(year, month, day, hour, minute, second, microsecond, zone)</code></td><td>A date and time on the zone's clock. Fields that don't make one, such as April 31 or 24:00, throw <code>InvalidArgumentException</code>; unlike PHP, they don't roll over into the next month or day.</td></tr>
 <tr><td><code>DateTime::parse(text, format, zone)</code></td><td>Reads a date and time; see <a href="#parsing">Parsing</a>.</td></tr>
+<tr><td><code>DateTime::tryOf(...)</code>, <code>DateTime::tryParse(...)</code></td><td><code>of</code> and <code>parse</code>, returning a <a href="enums.html#result">Result</a>: <code>Result::Ok</code> with the DateTime, or <code>Result::Err</code> with the message they would throw. For input that may not be a date, such as a form's field.</td></tr>
 <tr><td><code>DateTime::fromTimestamp(seconds, zone)</code>, <code>fromTimestampMicros(microseconds, zone)</code></td><td>The instant that many seconds (or microseconds) after 1970-01-01 00:00:00 UTC: from <code>time()</code>, a database's Unix timestamps, or an API.</td></tr>
 </tbody>
 </table>
@@ -5111,6 +5115,7 @@ x ["x", "y"] https://ada@[2001:db8::1]:8443/img/logo.png
 <h2>Class synopsis</h2>
 <div class="synopsis"><code><span class="kw">final class</span> <span class="cls">Url</span> {<br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">static function</span> <span class="fn">parse</span>(<span class="type">string</span> text): <span class="cls">Url</span><br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">static function</span> <span class="fn">tryParse</span>(<span class="type">string</span> text): <span class="cls">Result</span>&lt;<span class="cls">Url</span>, <span class="type">string</span>&gt;<br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">scheme</span>(), <span class="fn">user</span>(), <span class="fn">password</span>(), <span class="fn">host</span>(), <span class="fn">rawQuery</span>(), <span class="fn">fragment</span>(): <span class="type">?string</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">path</span>(), <span class="fn">rawPath</span>(): <span class="type">string</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">port</span>(): <span class="type">?int</span><br>
@@ -5126,6 +5131,7 @@ x ["x", "y"] https://ada@[2001:db8::1]:8443/img/logo.png
 <h2>Reading it</h2>
 <ul>
 <li><code>Url::parse(text)</code> reads an absolute URL (<code>https://example.com/a</code>) or a relative one (<code>../a</code>, <code>?page=2</code>). Characters that should have been escaped, such as a space or <code>é</code>, are accepted and escaped. A bad <code>%</code> escape, a port that isn't a number from 0 to 65535, or a host with characters a host can't have throws <code>InvalidArgumentException</code>.</li>
+<li><code>Url::tryParse(text)</code> reads it as <code>parse</code> does, and returns a <a href="enums.html#result">Result</a>: <code>Result::Ok</code> with the Url, or <code>Result::Err</code> with the message <code>parse</code> would throw.</li>
 <li>The parts come back unescaped: <code>path()</code> is <code>/a b</code> for <code>/a%20b</code>. <code>rawPath()</code> and <code>rawQuery()</code> are as the URL writes them, escaped.</li>
 <li>A part the URL doesn't have is <code>null</code>, the port included: <code>port() ?? 443</code> gives a default. A written <code>:0</code> is port 0, and <code>withPort(null)</code> removes the port. <code>host()</code> is <code>""</code> for an empty host, as in <code>file:///tmp/a</code>, and <code>null</code> for a URL without one, as in <code>mailto:ada@example.com</code>, whose path is <code>ada@example.com</code>. An IPv6 host comes without its brackets.</li>
 <li><code>scheme()</code> is in lower case. The host is kept as written, and so is a port that's the scheme's default.</li>
@@ -5772,18 +5778,21 @@ KEYS_CLASS = r"""<h1>The PrivateKey and PublicKey classes</h1>
 """ + _synopsis("final class PrivateKey", [
     "static function generate(): PrivateKey",
     "static function fromPem(string pem): PrivateKey",
+    "static function tryFromPem(string pem): Result<PrivateKey, string>",
     "function toPem(): string",
     "function publicKey(): PublicKey",
     "function type(): string",
     "function sign(byte[] data): byte[]",
 ]) + "\n" + _synopsis("final class PublicKey", [
     "static function fromPem(string pem): PublicKey",
+    "static function tryFromPem(string pem): Result<PublicKey, string>",
     "function toPem(): string",
     "function type(): string",
     "function verify(byte[] data, byte[] signature): bool",
 ]) + "\n" + _method_table([
     ("PrivateKey::generate()", "A new random P-256 key."),
     ("PrivateKey::fromPem(pem)", "The private key in <code>pem</code>: <code>-----BEGIN PRIVATE KEY-----</code>, as <code>openssl genpkey</code> writes it, or <code>EC PRIVATE KEY</code> or <code>RSA PRIVATE KEY</code>. Throws <code>InvalidArgumentException</code> if it isn't one, is encrypted with a password, or isn't a P-256 or RSA key of 2048 bits or more."),
+    ("PrivateKey::tryFromPem(pem), PublicKey::tryFromPem(pem)", "<code>fromPem</code>, for a key that may not be one. Returns a <a href=\"enums.html#result\">Result</a>: <code>Result::Ok</code> with the key, or <code>Result::Err</code> with the message <code>fromPem</code> would throw."),
     ("PublicKey::fromPem(pem)", "The public key in <code>pem</code>: <code>-----BEGIN PUBLIC KEY-----</code>. Throws <code>InvalidArgumentException</code> as <code>PrivateKey::fromPem</code> does."),
     ("toPem()", "The key as PEM, to store or share it. A private key is written as <code>EC PRIVATE KEY</code> or <code>RSA PRIVATE KEY</code>, which OpenSSL, PHP, and other tools read."),
     ("publicKey()", "The private key's public key."),
@@ -5820,18 +5829,21 @@ SEALING_CLASS = r"""<h1>The SealingKey and SealingPublicKey classes</h1>
 """ + _synopsis("final class SealingKey", [
     "static function generate(): SealingKey",
     "static function fromBytes(byte[] bytes): SealingKey",
+    "static function tryFromBytes(byte[] bytes): Result<SealingKey, string>",
     "function toBytes(): byte[]",
     "function publicKey(): SealingPublicKey",
     "function open(byte[] sealed): byte[]",
     "function openText(string sealed): string",
 ]) + "\n" + _synopsis("final class SealingPublicKey", [
     "static function fromBytes(byte[] bytes): SealingPublicKey",
+    "static function tryFromBytes(byte[] bytes): Result<SealingPublicKey, string>",
     "function toBytes(): byte[]",
     "function seal(byte[] data): byte[]",
     "function sealText(string text): string",
 ]) + "\n" + _method_table([
     ("SealingKey::generate()", "A new random private key."),
     ("SealingKey::fromBytes(bytes)", "The private key <code>toBytes()</code> gave: 32 bytes. Throws <code>InvalidArgumentException</code> for any other length."),
+    ("SealingKey::tryFromBytes(bytes), SealingPublicKey::tryFromBytes(bytes)", "<code>fromBytes</code>, for bytes that may not be a key. Returns a <a href=\"enums.html#result\">Result</a>: <code>Result::Ok</code> with the key, or <code>Result::Err</code> with the message <code>fromBytes</code> would throw."),
     ("SealingPublicKey::fromBytes(bytes)", "The public key <code>toBytes()</code> gave: 1216 bytes. Throws <code>InvalidArgumentException</code> if it isn't one."),
     ("toBytes()", "The key's bytes, to store or send it: 32 for a private key, 1216 for a public key. Encode them with <code>base64_encode_bytes</code> to store them as text."),
     ("publicKey()", "The private key's public key, to give to whoever will seal data for you."),

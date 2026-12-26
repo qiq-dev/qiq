@@ -155,6 +155,8 @@ static int64_t qiq_class_fields(int64_t class_id, QiqFieldVisitor visit, void *c
     const char *cursor = qiq_class_json[class_id];
     int64_t field_count = strtol(cursor, (char **)&cursor, 10);
     cursor++;  // '|'
+    // A case of an enum whose cases carry values: "=Name;", its "type".
+    if (*cursor == '=') cursor = strchr(cursor, ';') + 1;
     while (visit != NULL && *cursor != '\0') {
         const char *name = cursor;
         const char *colon = strchr(name, ':');
@@ -181,6 +183,10 @@ typedef struct {
     int64_t field_count;  // all fields, public or not
     size_t count;
     QiqJsonField *fields;
+    // For a case of an enum whose cases carry values: its name, which
+    // json_encode writes as "type"; else NULL.
+    const char *type;
+    size_t type_length;
 } QiqJsonClass;
 
 static QiqJsonClass **qiq_json_classes;
@@ -213,8 +219,14 @@ static const QiqJsonClass *qiq_json_class(int64_t class_id) {
     if (qiq_json_classes[index] == NULL) {
         QiqJsonClass *class = calloc(1, sizeof *class);
         if (class == NULL) qiq_fatal("out of memory");
-        bool special = qiq_class_json[class_id][0] == '!';
+        const char *json = qiq_class_json[class_id];
+        bool special = json[0] == '!';
         class->field_count = qiq_class_fields(class_id, special ? NULL : qiq_collect_field, class);
+        const char *tag = special ? NULL : strchr(json, '|') + 1;
+        if (tag != NULL && *tag == '=') {
+            class->type = tag + 1;
+            class->type_length = (size_t)(strchr(tag, ';') - tag - 1);
+        }
         qiq_json_classes[index] = class;
     }
     return qiq_json_classes[index];
@@ -642,6 +654,15 @@ static void qiq_encode_value(QiqEncoder *encoder, const char *descriptor, uint64
         size_t start = encoder->out.length;
         qiq_buffer_add(&encoder->out, "{", 1);
         const QiqJsonClass *class = qiq_json_class(QIQ_CLASS_ID(slots));
+        // A case of an enum whose cases carry values: "type", its name,
+        // first (see qiq_decode_case).
+        if (class->type != NULL) {
+            object.first = false;
+            qiq_encode_newline(encoder);
+            qiq_buffer_text(&encoder->out, encoder->pretty ? "\"type\": \"" : "\"type\":\"");
+            qiq_buffer_add(&encoder->out, class->type, class->type_length);
+            qiq_buffer_add(&encoder->out, "\"", 1);
+        }
         for (size_t index = 0; index < class->count; index++) {
             const QiqJsonField *field = &class->fields[index];
             if (!qiq_encode_field(&object, field->name, field->name_length, field->slot, field->descriptor)) break;
@@ -1394,6 +1415,90 @@ static bool qiq_decode_object(QiqDecoder *decoder, const char *descriptor, uint6
     return true;
 }
 
+// An enum whose cases carry values, "!U" in qiq_class_json, then each case's
+// "Name:<class id>;": an object whose "type" names its case (json_encode
+// writes it first), decoded as that case's class, whose own JSON description
+// ignores the "type" key.
+static bool qiq_decode_case(QiqDecoder *decoder, int64_t enum_id, const char *cases, uint64_t *out) {
+    char message[400];
+    if (*decoder->cursor != '{') {
+        snprintf(message, sizeof message, "expected an object with a \"type\" for enum %s", qiq_class_names[enum_id]);
+        qiq_path_error(decoder, message);
+        return false;
+    }
+    // Looks ahead for "type", then decodes the object from its start.
+    const char *start = decoder->cursor;
+    decoder->cursor++;
+    QiqBuffer type = {0};
+    const char *type_text = NULL;
+    size_t type_length = 0;
+    bool ok = true;
+    qiq_skip_space(decoder);
+    while (ok && *decoder->cursor != '}') {
+        QiqBuffer key = {0};
+        const char *key_text;
+        size_t key_length;
+        if (*decoder->cursor != '"') {
+            qiq_syntax_error(decoder, "a string key");
+            ok = false;
+            break;
+        }
+        ok = qiq_parse_string_view(decoder, &key, &key_text, &key_length);
+        if (ok) {
+            qiq_skip_space(decoder);
+            if (*decoder->cursor != ':') {
+                qiq_syntax_error(decoder, "':' after the key");
+                ok = false;
+            } else {
+                decoder->cursor++;
+                qiq_skip_space(decoder);
+                bool is_type = key_length == 4 && memcmp(key_text, "type", 4) == 0 && type_text == NULL;
+                if (is_type && *decoder->cursor == '"') {
+                    ok = qiq_parse_string_view(decoder, &type, &type_text, &type_length);
+                } else {
+                    ok = qiq_skip_value(decoder);
+                }
+            }
+        }
+        free(key.data);
+        if (!ok) break;
+        qiq_skip_space(decoder);
+        if (*decoder->cursor == ',') {
+            decoder->cursor++;
+            qiq_skip_space(decoder);
+        } else if (*decoder->cursor != '}') {
+            qiq_syntax_error(decoder, "',' or '}'");
+            ok = false;
+        }
+    }
+    int64_t case_id = -1;
+    if (ok && type_text != NULL) {
+        for (const char *cursor = cases; *cursor != '\0'; cursor = strchr(cursor, ';') + 1) {
+            const char *colon = strchr(cursor, ':');
+            if ((size_t)(colon - cursor) == type_length && memcmp(cursor, type_text, type_length) == 0) {
+                case_id = strtol(colon + 1, NULL, 10);
+                break;
+            }
+        }
+    }
+    if (ok && case_id < 0) {
+        if (type_text == NULL) {
+            snprintf(message, sizeof message, "missing \"type\", the case of enum %s", qiq_class_names[enum_id]);
+        } else {
+            snprintf(message, sizeof message, "\"%.*s\" is not a case of enum %s", (int)(type_length > 100 ? 100 : type_length), type_text, qiq_class_names[enum_id]);
+        }
+        decoder->cursor = start;
+        qiq_path_error(decoder, message);
+        ok = false;
+    }
+    free(type.data);
+    if (!ok) return false;
+    decoder->cursor = start;
+    char descriptor[32];
+    snprintf(descriptor, sizeof descriptor, "o%lld;", (long long)case_id);
+    return qiq_decode_object(decoder, descriptor, out);
+}
+
 static bool qiq_decode_value(QiqDecoder *decoder, const char *descriptor, uint64_t *out) {
     qiq_skip_space(decoder);
     char first = *decoder->cursor;
@@ -1412,6 +1517,7 @@ static bool qiq_decode_value(QiqDecoder *decoder, const char *descriptor, uint64
     if (kind == 'o' && first != 'n') {
         int64_t class_id = strtol(descriptor + 1, NULL, 10);
         const char *json = qiq_class_json[class_id];
+        if (json[0] == '!' && json[1] == 'U') return qiq_decode_case(decoder, class_id, json + 2, out);
         if (json[0] == '!' && json[1] == 'E') {
             bool text = json[2] == 'S';
             int64_t slot = strtol(json + 3, NULL, 10);

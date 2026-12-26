@@ -1,0 +1,146 @@
+// Enums whose cases carry values: construction, match and instanceof
+// patterns, == by contents, printing, JSON, generic enums, and Result.
+
+import DateTime from "std/time";
+import Url from "std/net";
+
+// Used before it's declared, so its cases' values are found by position.
+function describe(Shape shape): string {
+    if (shape instanceof Shape::Circle(r)) {
+        return f"circle {r}";
+    }
+    if (shape instanceof Shape::Rect(w, _) && w > 1.0) {
+        return f"wide rect {w}";
+    } else {
+        return "other";
+    }
+}
+
+enum Shape {
+    case Circle(double radius);
+    case Rect(double width, double height);
+    case Empty;
+
+    function area(): double {
+        return match (this) {
+            Shape::Circle(r) => 3.0 * r * r,
+            Shape::Rect(w, h) => w * h,
+            Shape::Empty => 0.0,
+        };
+    }
+}
+
+enum Tree {
+    case Leaf;
+    case Node(Tree left, int value, Tree right);
+}
+
+function sum(Tree tree): int {
+    return match (tree) {
+        Tree::Leaf => 0,
+        Tree::Node(left, value, right) => sum(left) + value + sum(right),
+    };
+}
+
+enum Option<T> {
+    case Some(T value);
+    case None;
+}
+
+function half(int n): Result<int, string> {
+    if (n % 2 != 0) {
+        return Result::Err(f"{n} is odd");
+    }
+    return Result::Ok(n / 2);
+}
+
+function show(Result<int, string> result): string {
+    return match (result) {
+        Result::Ok(value) => f"ok {value}",
+        Result::Err(message) => "error: " + message,
+    };
+}
+
+class Drawing {
+    public string name = "";
+    public Shape[] shapes = [];
+    public ?Shape focus;
+}
+
+function run(): void {
+    // Construction, methods, and match.
+    Shape[] shapes = [Shape::Circle(1), Shape::Rect(2, 3), Shape::Empty];
+    foreach (shapes as shape) {
+        println(shape, shape->area(), describe(shape));
+    }
+    println(describe(Shape::Rect(1, 5)));
+    string label = match (shapes[1]) {
+        Shape::Circle(_) => "round",
+        Shape::Rect(_, _), Shape::Empty => "square",
+    };
+    println(label);
+    ?Shape none = null;
+    println(match (none) { null => "none", default => "some" });
+    if (!(shapes[2] instanceof Shape::Circle)) {
+        println("not a circle");
+    }
+
+    // Recursive enums.
+    Tree tree = Tree::Node(Tree::Leaf, 1, Tree::Node(Tree::Leaf, 2, Tree::Leaf));
+    println(tree, sum(tree));
+
+    // == compares the case and its values.
+    Shape a = Shape::Circle(1.5);
+    println(a == Shape::Circle(1.5), a == Shape::Circle(2), a != Shape::Rect(1.5, 1), Shape::Empty == Shape::Empty);
+    println(tree == Tree::Node(Tree::Leaf, 1, Tree::Node(Tree::Leaf, 2, Tree::Leaf)), tree == Tree::Leaf);
+    println(in_array(shapes, Shape::Empty), shapes == [Shape::Circle(1), Shape::Rect(2, 3), Shape::Empty]);
+    println(none == null, none == a);
+
+    // Generic enums take their type arguments from where they're used.
+    Option<string> name = Option::Some("qiq");
+    Option<string> nothing = Option::None;
+    println(name, nothing, name == Option::Some("qiq"));
+    if (name instanceof Option::Some(text)) {
+        println(text + "!");
+    }
+
+    // Result.
+    println(show(half(10)), show(half(7)));
+    println(half(4)->unwrap(), half(3)->unwrapOr(-1), half(3)->unwrapErr(), half(4)->isOk(), half(3)->isErr());
+    try {
+        half(3)->unwrap();
+    } catch (LogicException e) {
+        println(e->getMessage());
+    }
+    foreach (["2026-12-26", "not a date"] as text) {
+        println(match (DateTime::tryParse(text, null, "UTC")) {
+            Result::Ok(date) => date->format("Y-m-d"),
+            Result::Err(_) => "not a date",
+        });
+    }
+    println(DateTime::tryOf(2026, 4, 31)->unwrapErr());
+    println(Url::tryParse("http://x.com:99999")->unwrapErr(), Url::tryParse("https://a.b/c")->unwrap()->host());
+
+    // JSON: each case is an object with a "type" key naming it.
+    Drawing drawing = new Drawing();
+    drawing->name = "d";
+    drawing->shapes = shapes;
+    drawing->focus = Shape::Empty;
+    string json = json_encode(drawing);
+    println(json);
+    Drawing back = json_decode(json);
+    println(back->shapes, back->focus, back->shapes == drawing->shapes);
+    Result<int, string> decoded = json_decode("{\"value\": 5, \"type\": \"Ok\"}");
+    println(decoded);
+    foreach (["{\"radius\": 1}", "{\"type\": \"Square\"}",
+        "[{\"type\": \"Rect\", \"width\": 1, \"height\": 2}, 3]"] as text) {
+        try {
+            Shape[] read = json_decode(text[0] == '[' ? text : "[" + text + "]");
+            println(read);
+        } catch (JsonException e) {
+            println(e->getMessage());
+        }
+    }
+}
+
+run();

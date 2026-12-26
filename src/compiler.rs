@@ -1506,6 +1506,9 @@ struct ClassDef {
     /// Set for an `enum`: its cases, each a single object made by the
     /// compiler (see emit_enum_globals).
     enumeration: Option<Enumeration>,
+    /// Set for an enum whose cases carry values, and for each of its cases
+    /// (see DataEnum).
+    data_enum: Option<DataEnum>,
     /// A generic class's type parameters (indexes into Generics::params).
     type_params: Vec<u32>,
     /// For a class made from a generic one: the generic class and the type
@@ -1524,6 +1527,19 @@ struct ClassDef {
     column: usize,
 }
 
+/// An enum whose cases carry values (`case Circle(double radius);`) is an
+/// abstract class, the enum, with its methods, and a final class for each
+/// case that extends it, named `Enum::Case`, whose readonly properties are
+/// the case's values, set by its constructor. A generic enum's cases have
+/// its type parameters (the same ones), and extend it applied to them.
+#[derive(Debug, Clone)]
+enum DataEnum {
+    /// The enum's class: its cases' names, in the order declared.
+    Enum { cases: Vec<String> },
+    /// A case's class: its name in the enum.
+    Case { name: String },
+}
+
 /// An enum: a final class whose only values are its cases. Each case is an
 /// object with a readonly `name` property and, for a backed enum, a readonly
 /// `value`; the compiler adds the static methods cases(), and for a backed
@@ -1540,6 +1556,11 @@ struct EnumCase {
     name: String,
     /// The backing value, a literal of the enum's backing type.
     value: Option<Expr>,
+    /// The values the case carries, `case Circle(double radius)`: None for a
+    /// case without (and in an enum none of whose cases carry values).
+    fields: Option<Vec<Parameter>>,
+    line: usize,
+    column: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -1992,6 +2013,46 @@ const INCREMENT_IS_A_STATEMENT: &str = "'++' and '--' are statements in qiq: wri
 
 /// How many type parameters the declaration's `<...>` at `at` lists (0
 /// without one): `<K: key, V>` has 2, `<T: Comparable<T>>` has 1.
+/// Starts the binding of an `instanceof Enum::Case(a, b)` pattern, which
+/// holds the names after it, separated by commas, as the parser writes it
+/// for bind_instanceof (it's never a variable's name).
+const CASE_PATTERN: &str = "\u{2}";
+
+/// The name `field` of a case's class gives the value at `position` (see
+/// bind_case_pattern), for a case of an enum declared further down, whose
+/// values' names aren't known yet.
+fn case_field(position: usize) -> String {
+    format!("\u{2}{position}")
+}
+
+/// The cases of the enum declared at `at` (its `enum` keyword), if any of
+/// them carries values (`case Circle(double radius);`); else none.
+fn data_enum_cases(tokens: &[Token], at: usize) -> Vec<String> {
+    let mut cases = Vec::new();
+    let mut carries = false;
+    let mut depth = 0usize;
+    for index in at..tokens.len() {
+        match tokens[index].kind {
+            TokenKind::LeftBrace => depth += 1,
+            TokenKind::RightBrace => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    break;
+                }
+            }
+            TokenKind::Case if depth == 1 => {
+                if let Some(TokenKind::Identifier(name)) = tokens.get(index + 1).map(|token| &token.kind) {
+                    cases.push(name.clone());
+                    carries |= matches!(tokens.get(index + 2).map(|token| &token.kind), Some(TokenKind::LeftParen));
+                }
+            }
+            TokenKind::Semicolon if depth == 0 => break,
+            _ => {}
+        }
+    }
+    if carries { cases } else { Vec::new() }
+}
+
 fn type_parameter_count(tokens: &[Token], at: usize) -> usize {
     if !matches!(tokens.get(at).map(|token| &token.kind), Some(TokenKind::Less)) {
         return 0;
@@ -2066,12 +2127,23 @@ impl Parser {
             let Some(TokenKind::Identifier(name)) = self.tokens.get(at + 1).map(|token| &token.kind) else {
                 continue;
             };
+            let arity = type_parameter_count(&self.tokens, at + 2);
             if !self.class_names.contains_key(name) {
-                let arity = type_parameter_count(&self.tokens, at + 2);
                 self.class_names.insert(name.clone(), next);
                 self.reserved_arity.insert(next, arity);
             }
             next += 1;
+            // An enum whose cases carry values: then a class for each case.
+            if self.at_enum(at) {
+                for case in data_enum_cases(&self.tokens, at) {
+                    let case_name = format!("{name}::{case}");
+                    if !self.class_names.contains_key(&case_name) {
+                        self.class_names.insert(case_name, next);
+                        self.reserved_arity.insert(next, arity);
+                    }
+                    next += 1;
+                }
+            }
         }
     }
 
@@ -2084,7 +2156,7 @@ impl Parser {
             (!target.is_interface).then(|| format!("'{name}' is a class, not an interface"))
         } else if target.is_interface {
             Some(format!("class '{owner}' cannot extend interface '{name}'; use implements"))
-        } else if target.enumeration.is_some() {
+        } else if target.enumeration.is_some() || target.data_enum.is_some() {
             Some(format!("class '{owner}' cannot extend enum '{name}'"))
         } else if target.is_final {
             Some(format!("class '{owner}' cannot extend final class '{name}'"))
@@ -2626,9 +2698,6 @@ impl Parser {
         // `class Box<T>`
         let scope_size = self.type_scope.len();
         let type_params = if matches!(self.current().kind, TokenKind::Less) {
-            if is_enum {
-                return Err(self.error("an enum can't be generic"));
-            }
             self.parse_type_parameters()?
         } else {
             Vec::new()
@@ -2917,6 +2986,12 @@ impl Parser {
         self.class_params_in_progress = None;
         self.type_scope.truncate(scope_size);
         self.current_enum_cases = None;
+        if is_enum && cases.iter().any(|case| case.fields.is_some()) {
+            return self.push_data_enum(class_id, name, cases, constants, methods, interfaces, applied_interfaces, type_params, line, column);
+        }
+        if is_enum && generic {
+            return Err(format!("{line}:{column}: enum '{name}' can't be generic: only an enum whose cases carry values can, as in `case Some(T value);`"));
+        }
         let enumeration = if is_enum {
             self.add_enum_members(class_id, &name, backing, &cases, &mut properties, &mut methods);
             Some(Enumeration { backing, cases })
@@ -2936,6 +3011,7 @@ impl Parser {
             static_properties,
             constants,
             methods,
+            data_enum: None,
             enumeration,
             type_params,
             instance_of: None,
@@ -2944,6 +3020,132 @@ impl Parser {
             line,
             column,
         });
+        Ok(())
+    }
+
+    /// An enum whose cases carry values (see DataEnum): its abstract class,
+    /// with the enum's methods, then a final class for each case, in the
+    /// order declared, as reserve_class_names numbered them.
+    #[allow(clippy::too_many_arguments)]
+    fn push_data_enum(
+        &mut self,
+        class_id: u32,
+        name: String,
+        cases: Vec<EnumCase>,
+        constants: Vec<Constant>,
+        methods: Vec<Function>,
+        interfaces: Vec<u32>,
+        applied_interfaces: Vec<ValueType>,
+        type_params: Vec<u32>,
+        line: usize,
+        column: usize,
+    ) -> Result<(), String> {
+        let symbol = self.qualified_symbol(&name, "");
+        // A generic enum's cases extend it applied to its own parameters.
+        let applied_parent = (!type_params.is_empty()).then(|| {
+            let application = Application { generic: class_id, arguments: type_params.iter().map(|param| ValueType::TypeParam(*param)).collect() };
+            let id = match self.generics.applications.iter().position(|existing| *existing == application) {
+                Some(id) => id,
+                None => {
+                    self.generics.applications.push(application);
+                    self.generics.applications.len() - 1
+                }
+            };
+            ValueType::Applied(id as u32)
+        });
+        self.classes.push(ClassDef {
+            name: name.clone(),
+            parent_class: None,
+            interfaces,
+            is_abstract: true,
+            is_final: false,
+            is_interface: false,
+            module: self.module,
+            symbol: symbol.clone(),
+            properties: Vec::new(),
+            static_properties: Vec::new(),
+            constants,
+            methods,
+            data_enum: Some(DataEnum::Enum { cases: cases.iter().map(|case| case.name.clone()).collect() }),
+            enumeration: None,
+            type_params: type_params.clone(),
+            instance_of: None,
+            applied_interfaces,
+            applied_parent: None,
+            line,
+            column,
+        });
+        for case in cases {
+            let case_name = format!("{name}::{}", case.name);
+            let case_id = self.classes.len() as u32;
+            self.check_reserved_id(&case_name, case_id)?;
+            self.class_names.insert(case_name.clone(), case_id);
+            let fields = case.fields.unwrap_or_default();
+            let properties = fields
+                .iter()
+                .map(|field| Property {
+                    name: field.name.clone(),
+                    value_type: field.value_type,
+                    visibility: Visibility::Public,
+                    default: None,
+                    default_at: (case.line, case.column),
+                    readonly: true,
+                    late: false,
+                })
+                .collect();
+            let mut methods = Vec::new();
+            if !fields.is_empty() {
+                let body = fields
+                    .iter()
+                    .map(|field| Statement {
+                        kind: StatementKind::AssignMember(Expr::Variable("this".to_string()), field.name.clone(), Expr::Variable(field.name.clone())),
+                        line: case.line,
+                        column: case.column,
+                    })
+                    .collect();
+                methods.push(Function {
+                    name: "__construct".to_string(),
+                    parameters: fields,
+                    return_type: ValueType::Void,
+                    body,
+                    visibility: Visibility::Public,
+                    is_abstract: false,
+                    is_final: false,
+                    is_static: false,
+                    returns_static: false,
+                    never: false,
+                    module: self.module,
+                    symbol: String::new(),
+                    is_extern: false,
+                    binds_values: false,
+                    type_params: Vec::new(),
+                    line: case.line,
+                    column: case.column,
+                });
+            }
+            self.classes.push(ClassDef {
+                name: case_name,
+                parent_class: applied_parent.is_none().then_some(class_id),
+                interfaces: Vec::new(),
+                is_abstract: false,
+                is_final: true,
+                is_interface: false,
+                module: self.module,
+                symbol: format!("{symbol}.{}", case.name),
+                properties,
+                static_properties: Vec::new(),
+                constants: Vec::new(),
+                methods,
+                data_enum: Some(DataEnum::Case { name: case.name }),
+                enumeration: None,
+                type_params: type_params.clone(),
+                instance_of: None,
+                applied_interfaces: Vec::new(),
+                applied_parent,
+                line: case.line,
+                column: case.column,
+            });
+        }
         Ok(())
     }
 
@@ -2957,9 +3159,37 @@ impl Parser {
     ) -> Result<EnumCase, String> {
         self.advance();
         let at = self.error("");
+        let (line, column) = (self.current().line, self.current().column);
         let name = self.expect_identifier("expected the case's name after 'case'")?;
         if cases.iter().any(|case| case.name == name) || constants.iter().any(|constant| constant.name == name) {
             return Err(format!("{at}'{name}' is already declared in enum '{enum_name}'"));
+        }
+        // `case Circle(double radius, string label);`: the values it carries.
+        if matches!(self.current().kind, TokenKind::LeftParen) {
+            if backing.is_some() {
+                return Err(format!("{at}case '{name}' can't carry values: enum '{enum_name}' is backed, so each case is one fixed value"));
+            }
+            self.advance();
+            let mut fields: Vec<Parameter> = Vec::new();
+            while !matches!(self.current().kind, TokenKind::RightParen) {
+                let value_type = self.parse_value_type()?;
+                let field_at = self.error("");
+                let field = self.expect_identifier("expected the value's name after its type, as in `case Circle(double radius)`")?;
+                if fields.iter().any(|existing| existing.name == field) {
+                    return Err(format!("{field_at}case '{name}' already has a value named '{field}'"));
+                }
+                fields.push(Parameter { value_type, name: field, default: None, variadic: false });
+                if !matches!(self.current().kind, TokenKind::Comma) {
+                    break;
+                }
+                self.advance();
+            }
+            self.expect(TokenKind::RightParen, "expected ')' after the case's values")?;
+            if fields.is_empty() {
+                return Err(format!("{at}case '{name}' has no values: write `case {name};`"));
+            }
+            self.expect(TokenKind::Semicolon, "expected ';' after the case")?;
+            return Ok(EnumCase { name, value: None, fields: Some(fields), line, column });
         }
         let value = if matches!(self.current().kind, TokenKind::Equals) {
             self.advance();
@@ -3001,7 +3231,7 @@ impl Parser {
             None
         };
         self.expect(TokenKind::Semicolon, "expected ';' after the case")?;
-        Ok(EnumCase { name, value })
+        Ok(EnumCase { name, value, fields: None, line, column })
     }
 
     /// An enum's readonly `name` (and `value`) properties, and its static
@@ -3259,6 +3489,7 @@ impl Parser {
             static_properties: Vec::new(),
             constants,
             methods,
+            data_enum: None,
             enumeration: None,
             type_params,
             instance_of: None,
@@ -3620,6 +3851,9 @@ impl Parser {
         let statement = |kind: StatementKind| Statement { kind, line: at.0, column: at.1 };
         let mut parts = Vec::new();
         flatten(condition, &mut parts);
+        if parts.iter().any(|part| matches!(part, Expr::InstanceOf(_, _, Some(binding)) if binding.starts_with(CASE_PATTERN))) {
+            return Ok(self.bind_case_pattern(parts, then_body, else_body, at));
+        }
         if !parts.iter().any(|part| matches!(part, Expr::InstanceOf(_, _, Some(_)))) {
             let condition = parts
                 .into_iter()
@@ -3699,6 +3933,63 @@ impl Parser {
             .collect();
         then_with_bindings.extend(then_body);
         Ok(StatementKind::If { condition: Expr::Variable(flag), then_body: then_with_bindings, else_body })
+    }
+
+    /// `if (... && value instanceof Enum::Case(a, b) && ...)`, with at least
+    /// one case pattern: nested ifs, one for each part joined by &&, each
+    /// with the else branch, so that && stops at the first false part and
+    /// the else runs once. A pattern's test checks the case, and its then
+    /// branch declares each variable it names from the case's value, with
+    /// that value's type (a Declare of void: the case's class, and so its
+    /// values' types, may only be known once a generic enum is made for its
+    /// type arguments). The value tested is evaluated once.
+    fn bind_case_pattern(
+        &mut self,
+        parts: Vec<Expr>,
+        then_body: Vec<Statement>,
+        else_body: Vec<Statement>,
+        at: (usize, usize),
+    ) -> StatementKind {
+        let statement = |kind: StatementKind| Statement { kind, line: at.0, column: at.1 };
+        let mut inner = then_body;
+        let mut outermost = None;
+        for part in parts.into_iter().rev() {
+            let mut steps = Vec::new();
+            let kind = match part {
+                Expr::InstanceOf(value, case_id, Some(binding)) if binding.starts_with(CASE_PATTERN) => {
+                    let checked = self.evaluate_once(*value, &mut steps);
+                    let known: Option<Vec<String>> = self.classes.get(case_id as usize).map(|case| case.properties.iter().map(|property| property.name.clone()).collect());
+                    let mut bound: Vec<Statement> = binding[CASE_PATTERN.len()..]
+                        .split(',')
+                        .enumerate()
+                        .filter(|(_, name)| *name != "_")
+                        .map(|(position, name)| {
+                            let field = known.as_ref().and_then(|fields| fields.get(position).cloned()).unwrap_or_else(|| case_field(position));
+                            statement(StatementKind::Declare(
+                                ValueType::Void,
+                                name.to_string(),
+                                Expr::Member(Box::new(Expr::Downcast(Box::new(checked.clone()), case_id)), field),
+                            ))
+                        })
+                        .collect();
+                    bound.extend(inner);
+                    StatementKind::If { condition: Expr::InstanceOf(Box::new(checked), case_id, None), then_body: bound, else_body: else_body.clone() }
+                }
+                condition => StatementKind::If { condition, then_body: inner, else_body: else_body.clone() },
+            };
+            // The value's hidden variable, then the test, in a block of
+            // their own so the variable is local to it.
+            let kind = if steps.is_empty() {
+                kind
+            } else {
+                let mut block: Vec<Statement> = steps.into_iter().map(statement).collect();
+                block.push(statement(kind));
+                StatementKind::Block(block)
+            };
+            inner = vec![statement(kind.clone())];
+            outermost = Some(kind);
+        }
+        outermost.expect("a condition has a part")
     }
 
     /// `value` as an expression that can be evaluated more than once: itself
@@ -4322,6 +4613,42 @@ impl Parser {
         }
         self.advance();
         let class_name = self.expect_identifier("expected a class or interface name after instanceof")?;
+        // `value instanceof Shape::Circle(radius)`: a case of an enum whose
+        // cases carry values, naming them (see bind_case_pattern).
+        if matches!(self.current().kind, TokenKind::DoubleColon) {
+            self.advance();
+            let case = self.expect_identifier("expected the case's name after '::'")?;
+            let case_name = format!("{class_name}::{case}");
+            // A case of an enum of this module, by the name reserved for it,
+            // or of an imported one, which is already parsed, by its name
+            // there (the import may rename the enum).
+            let imported = self.class_names.get(&class_name).and_then(|enum_id| self.classes.get(*enum_id as usize)).map(|class| format!("{}::{case}", class.name));
+            let case_id = self
+                .class_names
+                .get(&case_name)
+                .copied()
+                .or_else(|| imported.and_then(|name| self.classes.iter().position(|class| class.name == name && class.data_enum.is_some()).map(|id| id as u32)))
+                .ok_or_else(|| self.error(&format!("{case_name} isn't a case of an enum whose cases carry values")))?;
+            let mut names = Vec::new();
+            if matches!(self.current().kind, TokenKind::LeftParen) {
+                self.advance();
+                while !matches!(self.current().kind, TokenKind::RightParen) {
+                    names.push(self.expect_identifier(&format!("expected a variable for each of {case_name}'s values, or _ for one not used"))?);
+                    if !matches!(self.current().kind, TokenKind::Comma) {
+                        break;
+                    }
+                    self.advance();
+                }
+                self.expect(TokenKind::RightParen, "expected ')' after the pattern's variables")?;
+                if names.is_empty() {
+                    return Err(self.error(&format!("write {case_name} without parentheses to test for it without naming its values")));
+                }
+            } else if matches!(&self.current().kind, TokenKind::Identifier(name) if name != "instanceof") {
+                return Err(self.error(&format!("name the case's values instead, as in `instanceof {case_name}(...)`")));
+            }
+            let binding = (!names.is_empty()).then(|| format!("{CASE_PATTERN}{}", names.join(",")));
+            return Ok(Expr::InstanceOf(Box::new(operand), case_id, binding));
+        }
         let class_id = *self.class_names.get(&class_name).ok_or_else(|| {
             self.error(&format!("type '{class_name}' is not declared or imported{}", stdlib_hint(&class_name)))
         })?;
@@ -6565,6 +6892,14 @@ impl Emitter {
                     if variables.contains_key(name) {
                         return Err(format!("variable '{name}' is already declared"));
                     }
+                    // A value an instanceof pattern names (see bind_case_pattern):
+                    // declared with its value's type.
+                    if *declared_type == ValueType::Void {
+                        let value = self.emit_expression(expression, &variables, &mut body)?;
+                        let bound = self.bind_name(name, value, &mut body);
+                        variables.insert(name.clone(), bound);
+                        continue;
+                    }
                     // `function(int): int fact = function(int n): int { ...
                     // fact(n - 1) ... };`: a closure that calls itself through
                     // the variable it's declared as. Nothing can call it until
@@ -7365,6 +7700,15 @@ impl Emitter {
                         ValueType::Class(class_id) if self.classes[class_id as usize].enumeration.is_some() => Some(class_id),
                         _ => None,
                     };
+                    if let ValueType::Class(class_id) = subject.value_type {
+                        if self.classes[class_id as usize].data_enum.is_some() {
+                            return Err(format!(
+                                "switch can't test {}, an enum whose cases carry values: use match, whose arms can name the values, as in `match (value) {{ {}(...) => ... }}`",
+                                self.type_name(subject.value_type),
+                                self.type_name(subject.value_type).split('<').next().unwrap_or_default().to_string() + "::Case"
+                            ));
+                        }
+                    }
                     if !subject.value_type.is_scalar() && enum_subject.is_none() {
                         return Err(format!(
                             "switch requires an int, double, bool, byte, string, char, or enum, found {}",
@@ -8006,6 +8350,23 @@ impl Emitter {
             return self.emit_contents_comparison(left, operator, right, body);
         }
         if let (ValueType::Class(a), ValueType::Class(b)) = (left.value_type, right.value_type) {
+            // An enum whose cases carry values: the same case, with equal
+            // values, for a case of it or the enum on each side.
+            let enum_of = |class_id: u32| match self.classes[class_id as usize].data_enum {
+                Some(DataEnum::Enum { .. }) => Some(class_id),
+                Some(DataEnum::Case { .. }) => self.classes[class_id as usize].parent_class,
+                None => None,
+            };
+            if enum_of(a).is_some() || enum_of(b).is_some() {
+                if enum_of(a) != enum_of(b) {
+                    return Err(format!(
+                        "comparison requires matching types, found {} and {}",
+                        self.type_name(left.value_type),
+                        self.type_name(right.value_type)
+                    ));
+                }
+                return self.emit_contents_comparison(left, operator, right, body);
+            }
             // `==` and `!=` on objects: the same object (PHP's ===), for two
             // values of the same class or of related ones (a class and its
             // subclass, or an interface and a class implementing it).
@@ -8400,6 +8761,9 @@ impl Emitter {
             ValueType::Class(_) if self.tuple_elements(value_type).is_some() => {
                 self.tuple_elements(value_type).expect("checked above").iter().all(|element| self.compares_by_contents(*element))
             }
+            // An enum whose cases carry values: the same case, with equal
+            // values (map.c compares them, whatever their types).
+            ValueType::Class(class_id) if self.classes[class_id as usize].data_enum.is_some() => true,
             ValueType::Class(_) | ValueType::Function(_) | ValueType::Null | ValueType::Void => false,
             ValueType::TypeParam(_) | ValueType::Applied(_) => false,
         }
@@ -9934,6 +10298,14 @@ impl Emitter {
             for interface in &template.applied_interfaces {
                 self.unify(*interface, expected, &mut bindings, "new")?;
             }
+            // A generic parent: a case of a generic enum used as its enum
+            // (`Result<int, string> r = Result::Ok(5)`).
+            if let Some(parent) = template.applied_parent {
+                let ValueType::Class(expected_id) = expected else { unreachable!("matched above") };
+                if matches!(self.classes[expected_id as usize].instance_of, Some((of, _)) if Some(of) == self.application_generic(parent)) {
+                    self.unify(parent, expected, &mut bindings, "new")?;
+                }
+            }
             let types: Vec<ValueType> = template.type_params.iter().filter_map(|param| bindings.types.iter().find(|(bound, _)| bound == param).map(|(_, value_type)| *value_type)).collect();
             if types.len() == template.type_params.len() {
                 from_expected = Some(types);
@@ -9952,6 +10324,95 @@ impl Emitter {
         };
         let class_id = self.monomorphize(|m| m.instance(generic, types))?;
         self.emit_expression(&Expr::NewObject(class_id, rewritten), &scope, body)
+    }
+
+    /// The generic class an applied type (`Box<int>`, as written) applies.
+    fn application_generic(&self, applied: ValueType) -> Option<u32> {
+        match applied {
+            ValueType::Applied(id) => self.generics.applications.get(id as usize).map(|application| application.generic),
+            _ => None,
+        }
+    }
+
+    /// A class as declared: a generic class's declaration (its entry in the
+    /// class table is a stub), or the class itself.
+    fn declared_class(&self, class_id: u32) -> &ClassDef {
+        self.generics.class_templates.get(&class_id).unwrap_or(&self.classes[class_id as usize])
+    }
+
+    /// The class of case `name` of the enum `enum_id`, if that's an enum
+    /// whose cases carry values and `name` is one of them: for a generic
+    /// enum, the generic case; for one made for type arguments, the case
+    /// made for the same ones (see Monomorphizer::instance).
+    fn case_class(&self, enum_id: u32, name: &str) -> Option<u32> {
+        let Some(DataEnum::Enum { cases }) = &self.declared_class(enum_id).data_enum else { return None };
+        if !cases.iter().any(|case| case == name) {
+            return None;
+        }
+        (0..self.classes.len() as u32).find(|&id| {
+            let declared = self.declared_class(id);
+            matches!(&declared.data_enum, Some(DataEnum::Case { name: case, .. }) if case == name)
+                && (self.classes[id as usize].parent_class == Some(enum_id)
+                    || (self.generics.class_templates.contains_key(&id) && declared.applied_parent.and_then(|parent| self.application_generic(parent)) == Some(enum_id)))
+        })
+    }
+
+    /// `case_id`, a case of a generic enum as declared, for a value of
+    /// `value_type`, one of the enum's types: that type's case. Any other
+    /// class is itself.
+    fn case_of_type(&self, case_id: u32, value_type: ValueType) -> u32 {
+        let declared = self.declared_class(case_id);
+        let (Some(DataEnum::Case { name, .. }), ValueType::Class(enum_id)) = (&declared.data_enum, value_type) else { return case_id };
+        if !self.generics.class_templates.contains_key(&case_id) {
+            return case_id;
+        }
+        let generic = declared.applied_parent.and_then(|parent| self.application_generic(parent));
+        match self.classes[enum_id as usize].instance_of.as_ref() {
+            Some((instance_of, _)) if Some(*instance_of) == generic => self.case_class(enum_id, name).unwrap_or(case_id),
+            _ => case_id,
+        }
+    }
+
+    /// `Enum::Case(values)`, or `Enum::Case` for a case without values: a new
+    /// object of the case's class, as the enum's type. A generic enum's
+    /// case takes its type arguments from the type it's used as, or else
+    /// from its values (see emit_new_generic).
+    fn emit_case(
+        &mut self,
+        enum_id: u32,
+        name: &str,
+        arguments: Option<&[Expr]>,
+        expected: Option<ValueType>,
+        variables: &HashMap<String, Value>,
+        body: &mut String,
+    ) -> Result<Value, String> {
+        let case_id = self.case_class(enum_id, name).expect("checked by the caller");
+        let enum_name = self.declared_class(enum_id).name.clone();
+        let carries = !self.declared_class(case_id).properties.is_empty();
+        let arguments = match (arguments, carries) {
+            (Some(arguments), true) => arguments,
+            (None, false) => &[][..],
+            (None, true) => {
+                let fields: Vec<String> = self.declared_class(case_id).properties.iter().map(|property| property.name.clone()).collect();
+                return Err(format!("{enum_name}::{name} carries values: write {enum_name}::{name}({})", fields.join(", ")));
+            }
+            (Some(_), false) => return Err(format!("{enum_name}::{name} carries no values: write {enum_name}::{name}, without parentheses")),
+        };
+        let expected = expected.map(|expected| self.without_null(expected));
+        let value = if self.generics.class_templates.contains_key(&case_id) {
+            self.emit_new_generic(case_id, None, arguments, expected, variables, body).map_err(|error| {
+                if error.contains("can't tell") || error.contains("cannot infer") || error.contains("give the type arguments") {
+                    format!("can't tell the type arguments of {enum_name}::{name}: use it where its type is known, as in `{enum_name}<...> value = {enum_name}::{name}(...)`")
+                } else {
+                    error
+                }
+            })?
+        } else {
+            self.emit_expression(&Expr::NewObject(case_id, arguments.to_vec()), variables, body)?
+        };
+        let ValueType::Class(made) = value.value_type else { unreachable!("a case is an object") };
+        let enum_type = self.classes[made as usize].parent_class.expect("a case extends its enum");
+        Ok(Value { value_type: ValueType::Class(enum_type), ..value })
     }
 
     /// The element types of `value_type` when it's a tuple type.
@@ -10184,6 +10645,7 @@ impl Emitter {
             static_properties: Vec::new(),
             constants: Vec::new(),
             methods: Vec::new(),
+            data_enum: None,
             enumeration: None,
             type_params: Vec::new(),
             instance_of: None,
@@ -10376,11 +10838,13 @@ impl Emitter {
             Some(parent_id) => self.class_field_count(parent_id)?,
             None => 0,
         };
+        // A value of a case by its position (see case_field).
+        let position = name.strip_prefix('\u{2}').filter(|_| matches!(class.data_enum, Some(DataEnum::Case { .. }))).and_then(|position| position.parse::<usize>().ok());
         if let Some((index, property)) = class
             .properties
             .iter()
             .enumerate()
-            .find(|(_, property)| property.name == name)
+            .find(|(index, property)| property.name == name || position == Some(*index))
         {
             return Ok((
                 OBJECT_HEADER_FIELDS + parent_fields + index,
@@ -10391,6 +10855,19 @@ impl Emitter {
         }
         if let Some(parent_id) = class.parent_class {
             return self.find_property(parent_id, name);
+        }
+        // A value of one of an enum's cases, read from the enum.
+        if let Some(DataEnum::Enum { cases }) = &self.declared_class(class_id).data_enum {
+            if let Some(case) = cases.iter().find(|case| self.case_class(class_id, case).is_some_and(|case_id| self.classes[case_id as usize].properties.iter().any(|property| property.name == name))) {
+                let enum_name = class.name.split_once('<').map_or(class.name.as_str(), |(generic, _)| generic);
+                let case_id = self.case_class(class_id, case).expect("found above");
+                let fields: Vec<&str> = self.classes[case_id as usize].properties.iter().map(|property| property.name.as_str()).collect();
+                return Err(format!(
+                    "enum '{}' has no property '{name}': only its case {enum_name}::{case} has it, so take that case apart with match or instanceof, as in `x instanceof {enum_name}::{case}({})`",
+                    class.name,
+                    fields.join(", ")
+                ));
+            }
         }
         Err(format!("class '{}' has no property '{name}'", class.name))
     }
@@ -13141,8 +13618,13 @@ impl Emitter {
             ValueType::Class(class_id) if self.classes[class_id as usize].enumeration.is_some() => Some(class_id),
             _ => None,
         };
+        // An enum whose cases carry values: its arms are cases, as patterns.
+        let data_subject = match subject.value_type {
+            ValueType::Class(class_id) if matches!(self.classes[class_id as usize].data_enum, Some(DataEnum::Enum { .. })) => Some(class_id),
+            _ => None,
+        };
         let nullable_scalar = subject.value_type.non_null().is_some();
-        if !subject.value_type.is_scalar() && enum_subject.is_none() && !nullable_scalar {
+        if !subject.value_type.is_scalar() && enum_subject.is_none() && data_subject.is_none() && !nullable_scalar {
             return Err(format!(
                 "match requires an int, double, bool, byte, string, char, or enum, found {}",
                 self.type_name(subject.value_type)
@@ -13206,6 +13688,80 @@ impl Emitter {
             .map(|arm| MatchArm { values: arm.values.iter().filter(|value| !matches!(value, Expr::Null)).cloned().collect(), ..arm.clone() })
             .collect();
         let arms = &arms_without_null[..];
+        // For an enum whose cases carry values: each arm's case classes, and
+        // the variables its pattern binds (each with its case's class and
+        // property), declared in the arm.
+        let mut case_bindings: Vec<Vec<(String, u32, String)>> = vec![Vec::new(); arms.len()];
+        let mut case_targets: Vec<(u32, usize)> = Vec::new();
+        if let Some(enum_id) = data_subject {
+            let enum_name = self.classes[enum_id as usize].name.clone();
+            let generic = self.classes[enum_id as usize].instance_of.as_ref().map(|(generic, _)| *generic);
+            let Some(DataEnum::Enum { cases: all_cases }) = self.classes[enum_id as usize].data_enum.clone() else { unreachable!("checked above") };
+            for (index, arm) in arms.iter().enumerate() {
+                for value in &arm.values {
+                    let (target, name, patterns) = match value {
+                        Expr::StaticCall(StaticTarget::Class { class_id, .. }, name, patterns) => (*class_id, name, Some(patterns)),
+                        Expr::StaticProperty(StaticTarget::Class { class_id, .. }, name) => (*class_id, name, None),
+                        _ => return Err(format!("a match on {enum_name} takes its cases as patterns, such as {enum_name}::{}", all_cases[0])),
+                    };
+                    if target != enum_id && Some(target) != generic {
+                        return Err(format!("a match on {enum_name} takes its cases as patterns, not a member of {}", self.declared_class(target).name));
+                    }
+                    let Some(case_id) = self.case_class(enum_id, name) else {
+                        return Err(format!("{name} isn't a case of enum {enum_name}"));
+                    };
+                    if case_targets.iter().any(|(existing, _)| *existing == case_id) {
+                        return Err(format!("duplicate match value {enum_name}::{name}"));
+                    }
+                    case_targets.push((case_id, index));
+                    let fields: Vec<String> = self.classes[case_id as usize].properties.iter().map(|property| property.name.clone()).collect();
+                    match patterns {
+                        None if !fields.is_empty() => {
+                            return Err(format!("{enum_name}::{name} carries values: name them, as in {enum_name}::{name}({}), or write _ for one not used", fields.join(", ")));
+                        }
+                        Some(_) if fields.is_empty() => {
+                            return Err(format!("{enum_name}::{name} carries no values: write {enum_name}::{name}, without parentheses"));
+                        }
+                        Some(patterns) if patterns.len() != fields.len() => {
+                            return Err(format!("{enum_name}::{name} carries {} value(s), but the pattern names {}", fields.len(), patterns.len()));
+                        }
+                        _ => {}
+                    }
+                    for (pattern, field) in patterns.into_iter().flatten().zip(&fields) {
+                        let Expr::Variable(binding) = pattern else {
+                            return Err(format!("a pattern names each value of {enum_name}::{name} with a new variable, or _ for one not used"));
+                        };
+                        if binding == "_" {
+                            continue;
+                        }
+                        if arm.values.len() > 1 {
+                            return Err(format!("an arm with more than one case can't name their values; give {enum_name}::{name} an arm of its own"));
+                        }
+                        if variables.contains_key(binding) {
+                            return Err(format!("variable '{binding}' is already declared"));
+                        }
+                        if case_bindings[index].iter().any(|(existing, ..)| existing == binding) {
+                            return Err(format!("the pattern for {enum_name}::{name} names '{binding}' twice"));
+                        }
+                        case_bindings[index].push((binding.clone(), case_id, field.clone()));
+                    }
+                }
+            }
+            if default.is_none() {
+                let missing: Vec<String> = all_cases
+                    .iter()
+                    .filter(|case| !case_targets.iter().any(|(id, _)| self.case_class(enum_id, case) == Some(*id)))
+                    .map(|case| format!("{enum_name}::{case}"))
+                    .collect();
+                if !missing.is_empty() {
+                    return Err(format!(
+                        "match on enum {enum_name} doesn't handle {}; add {}, or a default",
+                        missing.join(", "),
+                        if missing.len() == 1 { "an arm for it" } else { "arms for them" }
+                    ));
+                }
+            }
+        }
         let cases: Vec<SwitchCase> = arms.iter().map(|arm| SwitchCase { values: arm.values.clone(), body: Vec::new() }).collect();
         let exhaustive = match enum_subject {
             Some(class_id) if default.is_none() => {
@@ -13216,11 +13772,22 @@ impl Emitter {
                 self.check_enum_switch_values(class_id, &cases).map_err(|error| error.replacen("switch", "match", 1))?;
                 false
             }
-            None => false,
+            None => data_subject.is_some() && default.is_none(),
         };
+        // A case: one branch on the object's class id, its case's.
+        if data_subject.is_some() {
+            let (object, class_id) = (self.new_register(), self.new_register());
+            body.push_str(&format!("  {object} = getelementptr i8, ptr {}, i64 {CLASS_ID_OFFSET}\n{}", subject.operand, class_id_read(&class_id, &object)));
+            let targets: Vec<String> = case_targets.iter().map(|(case_id, index)| format!("i64 {case_id}, label %{}", arm_label(*index))).collect();
+            body.push_str(&format!("  switch i64 {class_id}, label %{unmatched} [ {} ]\n", targets.join(" ")));
+        }
         // Tests, in order; the first value equal to the subject picks its arm.
         let mut seen: Vec<String> = Vec::new();
-        let tests: Vec<(usize, &Expr)> = arms.iter().enumerate().flat_map(|(index, arm)| arm.values.iter().map(move |value| (index, value))).collect();
+        let tests: Vec<(usize, &Expr)> = if data_subject.is_some() {
+            Vec::new()
+        } else {
+            arms.iter().enumerate().flat_map(|(index, arm)| arm.values.iter().map(move |value| (index, value))).collect()
+        };
         for (position, (index, value_expression)) in tests.iter().enumerate() {
             let key = match value_expression {
                 Expr::Number(n) => Some(format!("{n}")),
@@ -13255,7 +13822,7 @@ impl Emitter {
                 body.push_str(&format!("{next}:\n"));
             }
         }
-        if tests.is_empty() {
+        if tests.is_empty() && data_subject.is_none() {
             body.push_str(&format!("  br label %{unmatched}\n"));
         }
         // The results: those that need a type to have one (`null`, `[]`,
@@ -13288,7 +13855,24 @@ impl Emitter {
                 }
                 body.push_str(&format!("{label}:\n"));
                 self.open_scope();
-                let value = self.emit_expecting(expression, result_type, arm_variables(*index), body)?;
+                // The values a case pattern names: read from the object,
+                // which the match holds, so borrowed.
+                let mut bound = None;
+                if let Some(bindings) = index.and_then(|index| case_bindings.get(index)).filter(|bindings| !bindings.is_empty()) {
+                    let mut scope = arm_variables(*index).clone();
+                    for (binding, case_id, field) in bindings {
+                        let (property_index, property_type, ..) = self.find_property(*case_id, field)?;
+                        let (address, encoded) = (self.new_register(), self.new_register());
+                        body.push_str(&format!(
+                            "  {address} = getelementptr inbounds i64, ptr {}, i64 {property_index}\n  {encoded} = load i64, ptr {address}, align 8\n",
+                            subject.operand
+                        ));
+                        let value = self.decode_payload(property_type, &encoded, body)?;
+                        scope.insert(binding.clone(), value);
+                    }
+                    bound = Some(scope);
+                }
+                let value = self.emit_expecting(expression, result_type, bound.as_ref().unwrap_or_else(|| arm_variables(*index)), body)?;
                 if value.value_type == ValueType::Void || (value.value_type == ValueType::Null && !matches!(expression, Expr::Null)) {
                     return Err("an arm of match has no value (it calls a void function)".to_string());
                 }
@@ -13328,7 +13912,7 @@ impl Emitter {
         if default.is_none() {
             body.push_str(&format!("{unmatched}:\n"));
             if exhaustive {
-                let enum_name = self.classes[enum_subject.expect("an enum match") as usize].name.clone();
+                let enum_name = self.classes[enum_subject.or(data_subject).expect("an enum match") as usize].name.clone();
                 let text = self.string_literal(format!("match on a null {enum_name}").as_bytes());
                 body.push_str(&format!("  call void @qiq_raise(i32 {LOGIC_EXCEPTION_KIND}, ptr {text}) {COLD}\n"));
                 self.emit_exception_check(body);
@@ -14802,6 +15386,13 @@ impl Emitter {
                 if class.enumeration.is_some() {
                     return Ok(());
                 }
+                // An enum whose cases carry values: the case its "type" names.
+                if matches!(class.data_enum, Some(DataEnum::Enum { .. })) {
+                    for case_id in self.json_cases(class_id)? {
+                        self.check_json_target(ValueType::Class(case_id), visited)?;
+                    }
+                    return Ok(());
+                }
                 if class.is_interface || class.is_abstract {
                     return Err(format!(
                         "json_decode can't create {}, which is {}; decode into a concrete class{}",
@@ -14821,6 +15412,25 @@ impl Emitter {
         }
     }
 
+    /// For an enum whose cases carry values, its cases' classes, which JSON
+    /// writes as objects with a "type" key naming the case: none can have a
+    /// value of that name. Empty for other classes.
+    fn json_cases(&self, class_id: u32) -> Result<Vec<u32>, String> {
+        let Some(DataEnum::Enum { cases }) = &self.classes[class_id as usize].data_enum else { return Ok(Vec::new()) };
+        let mut found = Vec::new();
+        for case in cases {
+            let Some(case_id) = self.case_class(class_id, case) else { continue };
+            if self.classes[case_id as usize].properties.iter().any(|property| property.name == "type") {
+                return Err(format!(
+                    "JSON can't hold {}::{case}: its value named type would clash with the \"type\" key that names the case",
+                    self.classes[class_id as usize].name
+                ));
+            }
+            found.push(case_id);
+        }
+        Ok(found)
+    }
+
     /// That json_encode can write `value_type`: not a function value, nor
     /// anything holding one in an array, map, tuple, or public property.
     fn check_json_source(&self, value_type: ValueType, visited: &mut Vec<u32>) -> Result<(), String> {
@@ -14834,6 +15444,9 @@ impl Emitter {
                     return Ok(());
                 }
                 visited.push(class_id);
+                for case_id in self.json_cases(class_id)? {
+                    self.check_json_source(ValueType::Class(case_id), visited)?;
+                }
                 for (property, _) in self.class_fields(class_id) {
                     if property.visibility == Visibility::Public {
                         self.check_json_source(property.value_type, visited)?;
@@ -15128,8 +15741,9 @@ impl Emitter {
         if let Expr::Tuple(elements) = expression {
             return self.emit_tuple(elements, expected, variables, body);
         }
-        // Taken at the start of the call's emission, if it turns out generic.
-        if matches!(expression, Expr::MethodCall(..) | Expr::StaticCall(..)) {
+        // Taken at the start of the call's emission, if it turns out generic
+        // (or, for a static property, a case of a generic enum).
+        if matches!(expression, Expr::MethodCall(..) | Expr::StaticCall(..) | Expr::StaticProperty(..)) {
             self.generic_expectation = expected;
         }
         match expression {
@@ -16080,6 +16694,30 @@ impl Emitter {
             boxes.len(),
             boxes.join(", ")
         ));
+        // For each case of an enum whose cases carry values: its name as
+        // printed, then '|' and its values' types (a tuple's descriptor),
+        // for print and == (print.c, map.c). Null for other classes.
+        let mut values = Vec::new();
+        for (class_id, class) in self.classes.iter().enumerate() {
+            let template = self.generics.class_templates.contains_key(&(class_id as u32));
+            match &class.data_enum {
+                Some(DataEnum::Case { name, .. }) if !template => {
+                    // A generic enum's case prints without its type arguments.
+                    let enum_name = class.name.rsplit_once("::").map_or(class.name.as_str(), |(enum_name, _)| enum_name);
+                    let enum_name = enum_name.split_once('<').map_or(enum_name, |(generic, _)| generic);
+                    let fields: String = class.properties.iter().map(|property| self.type_descriptor(property.value_type)).collect();
+                    let text = format!("{enum_name}::{name}|({fields})");
+                    ir.push_str(&format!(
+                        "@.class.values{class_id} = private unnamed_addr constant [{} x i8] c\"{}\\00\", align 1\n",
+                        text.len() + 1,
+                        llvm_escape(text.as_bytes())
+                    ));
+                    values.push(format!("ptr @.class.values{class_id}"));
+                }
+                _ => values.push("ptr null".to_string()),
+            }
+        }
+        ir.push_str(&format!("@qiq_class_values = unnamed_addr constant [{} x ptr] [{}], align 8\n", values.len(), values.join(", ")));
         // Which classes are enums, whose objects print as Enum::Case.
         let enums: Vec<String> = self.classes.iter().map(|class| format!("i8 {}", u8::from(class.enumeration.is_some()))).collect();
         ir.push_str(&format!(
@@ -16144,6 +16782,18 @@ impl Emitter {
                     Some(_) => format!("!EI{}", slot_of(&fields, "value").unwrap_or(0)),
                     None => format!("!ES{}", slot_of(&fields, "name").unwrap_or(0)),
                 };
+            } else if let Some(DataEnum::Enum { cases }) = &self.classes[class_id as usize].data_enum {
+                // An enum whose cases carry values: "!U", then each case's
+                // name and class, which json.c picks by the object's "type".
+                text = "!U".to_string();
+                for case in cases {
+                    if let Some(case_id) = self.case_class(class_id, case) {
+                        text.push_str(&format!("{case}:{case_id};"));
+                    }
+                }
+            } else if let Some(DataEnum::Case { name }) = &self.classes[class_id as usize].data_enum {
+                // A case: its name, written as "type" first.
+                text.push_str(&format!("={name};"));
             }
             let special = text.starts_with('!');
             for (property, slot) in fields.iter().filter(|(property, _)| property.visibility == Visibility::Public && !special) {
@@ -16679,10 +17329,10 @@ impl Emitter {
             )),
             Expr::InstanceOf(operand, target, None) => {
                 let value = self.emit_borrowed(operand, None, variables, body)?;
-                let target = *target;
-                let target_name = self.classes[target as usize].name.clone();
                 // A null `?User` isn't an instance of anything.
                 let value = Value { value_type: self.without_null(value.value_type), ..value };
+                let target = self.case_of_type(*target, value.value_type);
+                let target_name = self.classes[target as usize].name.clone();
                 let ValueType::Class(static_class) = value.value_type else {
                     return Err(format!("instanceof needs an object, found {}", self.type_name(value.value_type)));
                 };
@@ -16725,7 +17375,8 @@ impl Emitter {
             Expr::Nullsafe(..) => self.emit_nullsafe(expression, None, variables, body),
             Expr::Downcast(operand, target) => {
                 let value = self.emit_expression(operand, variables, body)?;
-                Ok(Value { value_type: ValueType::Class(*target), operand: value.operand, slot: value.slot })
+                let target = self.case_of_type(*target, self.without_null(value.value_type));
+                Ok(Value { value_type: ValueType::Class(target), operand: value.operand, slot: value.slot })
             }
             Expr::Number(value) => Ok(Value {
                 value_type: ValueType::Int,
@@ -17109,6 +17760,11 @@ impl Emitter {
                 let target = *target;
                 let generic_expectation = self.generic_expectation.take();
                 let explicit = self.explicit_type_arguments.take();
+                if let StaticTarget::Class { class_id, .. } = target {
+                    if self.case_class(class_id, method_name).is_some() {
+                        return self.emit_case(class_id, method_name, Some(arguments), generic_expectation, variables, body);
+                    }
+                }
                 self.note_database_open(target, method_name, arguments);
                 let class_id = Self::static_target_class(target);
                 let class_name = self.classes[class_id as usize].name.clone();
@@ -17249,6 +17905,12 @@ impl Emitter {
                 }))
             }
             Expr::StaticProperty(target, name) => {
+                let generic_expectation = self.generic_expectation.take();
+                if let StaticTarget::Class { class_id, .. } = target {
+                    if self.case_class(*class_id, name).is_some() {
+                        return self.emit_case(*class_id, name, None, generic_expectation, variables, body);
+                    }
+                }
                 if let Some(operand) = self.enum_case(Self::static_target_class(*target), name) {
                     return Ok(Value { value_type: ValueType::Class(Self::static_target_class(*target)), operand, slot: None });
                 }
@@ -17344,6 +18006,9 @@ impl Emitter {
                 if let Some(enumeration) = &self.classes[*class_id as usize].enumeration {
                     let example = enumeration.cases.first().map_or(String::new(), |case| format!(", such as {class}::{}", case.name));
                     return Err(format!("cannot create enum '{class}' with new; use its cases{example}"));
+                }
+                if let Some(DataEnum::Enum { cases }) = &self.classes[*class_id as usize].data_enum {
+                    return Err(format!("cannot create enum '{class}' with new; use its cases, such as {class}::{}", cases[0]));
                 }
                 if self.classes[*class_id as usize].is_interface {
                     return Err(format!("cannot instantiate interface '{class}'"));
@@ -17966,9 +18631,12 @@ impl Emitter {
                     // A literal `[]` or `{}` takes the other side's type, as
                     // in `list == []`; `null` stays a null test.
                     let literal = matches!(**right, Expr::ArrayLiteral(_) | Expr::MapLiteral(_));
-                    let expected = match left.value_type {
+                    // So does a generic enum's case, as in `result == Result::Ok(1)`.
+                    let case = matches!(**right, Expr::StaticCall(StaticTarget::Class { .. }, ..) | Expr::StaticProperty(StaticTarget::Class { .. }, _));
+                    let expected = match self.without_null(left.value_type) {
                         ValueType::Byte => Some(ValueType::Byte),
                         ValueType::Array(_) | ValueType::Map(_) if literal => Some(left.value_type),
+                        ValueType::Class(class_id) if case && self.classes[class_id as usize].data_enum.is_some() => Some(self.without_null(left.value_type)),
                         _ => None,
                     };
                     let right = self.emit_borrowed(right, expected, variables, body)?;
@@ -18369,6 +19037,9 @@ impl Monomorphizer<'_> {
         let mut class = template.clone();
         class.name = if self.generics.is_tuple_template(generic) {
             format!("({})", names.join(", "))
+        } else if let (Some(DataEnum::Case { name: case, .. }), Some((enum_name, _))) = (&template.data_enum, template.name.split_once("::")) {
+            // `Result<int, string>::Ok`, a case of Result<int, string>.
+            format!("{enum_name}<{}>::{case}", names.join(", "))
         } else {
             format!("{}<{}>", template.name, names.join(", "))
         };
@@ -18380,7 +19051,7 @@ impl Monomorphizer<'_> {
         self.classes.push(class.clone());
         self.generics.class_instances.push((generic, arguments.clone(), class_id));
         let bindings = Bindings { given: false,
-            types: template.type_params.iter().copied().zip(arguments).collect(),
+            types: template.type_params.iter().copied().zip(arguments.clone()).collect(),
             own_class: Some((generic, class_id)),
             parent: None,
         };
@@ -18397,6 +19068,22 @@ impl Monomorphizer<'_> {
         }
         self.classes[class_id as usize] = class;
         self.made.push(class_id);
+        // An enum whose cases carry values: its cases, for the same type
+        // arguments, so a match can test for each, whether or not the
+        // program makes one.
+        if matches!(template.data_enum, Some(DataEnum::Enum { .. })) {
+            let mut cases: Vec<u32> = self
+                .generics
+                .class_templates
+                .iter()
+                .filter(|(_, case)| matches!(case.data_enum, Some(DataEnum::Case { .. })) && matches!(case.applied_parent, Some(ValueType::Applied(application)) if self.generics.applications[application as usize].generic == generic))
+                .map(|(id, _)| *id)
+                .collect();
+            cases.sort_unstable();
+            for case in cases {
+                self.instance(case, arguments.clone())?;
+            }
+        }
         Ok(class_id)
     }
 
@@ -20705,6 +21392,7 @@ const STDLIB_MODULES: &[(&str, Option<&str>, &str)] = &[
     ("tuples.qiq", None, include_str!("../stdlib/tuples.qiq")),
     ("string.qiq", None, include_str!("../stdlib/string.qiq")),
     ("exceptions.qiq", None, include_str!("../stdlib/exceptions.qiq")),
+    ("result.qiq", None, include_str!("../stdlib/result.qiq")),
     ("iterators.qiq", None, include_str!("../stdlib/iterators.qiq")),
     ("arrays.qiq", None, include_str!("../stdlib/arrays.qiq")),
     ("file.qiq", Some("std/file"), include_str!("../stdlib/file.qiq")),
@@ -24138,7 +24826,7 @@ mod tests {
             ("class B<T> { public static int n = 0; } B<int>::n = 1;", "a generic class's static property can't be assigned with its type arguments"),
             ("final class F<T> {} class G extends F<int> {}", "cannot extend final class 'F'"),
             ("abstract class A<T> {} A<int> a = new A<int>();", "cannot instantiate abstract class 'A<int>'"),
-            ("enum E<T> { case A; }", "an enum can't be generic"),
+            ("enum E<T> { case A; }", "enum 'E' can't be generic: only an enum whose cases carry values can"),
             ("class A { function __construct<U>(U x) {} }", "a constructor can't have its own type parameters"),
             ("class A { function m<U>(U x): int { return x + 1; } }", "function 'm<U>': '+' requires two ints or two doubles"),
             // Generic interfaces: implementations must match with the arguments filled in.
@@ -24154,6 +24842,40 @@ mod tests {
             ("print(1 instanceof Box);", "instanceof can't test for generic class Box"),
             ("function f<T, T>(T x): void {}", "type parameter 'T' is declared more than once"),
             ("function f<int>(): void {}", "expected a type parameter's name"),
+        ];
+        for (code, message) in cases {
+            let source = format!("{declared}{code}");
+            let Err(error) = compile_source(&source) else { panic!("{code}: compiled, expected '{message}'") };
+            assert!(error.contains(message), "{code}: expected '{message}', got '{error}'");
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_data_enums() {
+        let declared = "enum Shape { case Circle(double radius); case Rect(double width, double height); case Empty; } Shape s = Shape::Empty; ";
+        let cases = [
+            ("println(match (s) { Shape::Circle(r) => r, Shape::Empty => 0.0 });", "match on enum Shape doesn't handle Shape::Rect; add an arm for it, or a default"),
+            ("println(match (s) { Shape::Circle => 1, default => 0 });", "Shape::Circle carries values: name them, as in Shape::Circle(radius)"),
+            ("println(match (s) { Shape::Empty() => 1, default => 0 });", "Shape::Empty carries no values: write Shape::Empty, without parentheses"),
+            ("println(match (s) { Shape::Rect(w) => 1, default => 0 });", "Shape::Rect carries 2 value(s), but the pattern names 1"),
+            ("println(match (s) { Shape::Circle(r), Shape::Rect(w, h) => 1, default => 0 });", "an arm with more than one case can't name their values"),
+            ("println(match (s) { Shape::Empty => 1, Shape::Empty => 2, default => 0 });", "duplicate match value Shape::Empty"),
+            ("println(match (s) { Shape::Square => 1, default => 0 });", "Square isn't a case of enum Shape"),
+            ("println(match (s) { Shape::Rect(w, w) => 1, default => 0 });", "the pattern for Shape::Rect names 'w' twice"),
+            ("println(match (s) { Shape::Circle(1.0) => 1, default => 0 });", "a pattern names each value of Shape::Circle with a new variable"),
+            ("double r = 1.0; println(match (s) { Shape::Circle(r) => 1, default => 0 });", "variable 'r' is already declared"),
+            ("if (s instanceof Shape::Circle c) { println(1); }", "name the case's values instead, as in `instanceof Shape::Circle(...)`"),
+            ("if (s instanceof Shape::Square(x)) { println(1); }", "Shape::Square isn't a case of an enum whose cases carry values"),
+            ("if (s instanceof Shape::Empty()) { println(1); }", "write Shape::Empty without parentheses"),
+            ("println(s->radius);", "enum 'Shape' has no property 'radius': only its case Shape::Circle has it"),
+            ("class Sq extends Shape {}", "class 'Sq' cannot extend enum 'Shape'"),
+            ("println(new Shape());", "cannot create enum 'Shape' with new; use its cases, such as Shape::Circle"),
+            ("enum B: string { case A(\"x\"); }", "case 'A' can't carry values: enum 'B' is backed"),
+            ("enum C { case A(); }", "case 'A' has no values: write `case A;`"),
+            ("enum D { case A(int x, int x); }", "case 'A' already has a value named 'x'"),
+            ("enum E { case A(string type); } println(json_encode(E::A(\"x\")));", "JSON can't hold E::A: its value named type would clash"),
+            ("enum O<T> { case Some(T value); case None; } println(O::None);", "can't tell the type arguments of O::None"),
+            ("switch (s) { case Shape::Empty: println(1); }", "switch can't test Shape, an enum whose cases carry values: use match"),
         ];
         for (code, message) in cases {
             let source = format!("{declared}{code}");
