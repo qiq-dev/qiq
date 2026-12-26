@@ -141,6 +141,8 @@ Everything else a test builds or writes under `tests/` is ignored by git.
 
 `tests/async_dns/run.sh` checks that DNS lookups let other tasks run, against a slow DNS server. musl only asks the servers in `/etc/resolv.conf`, so the script runs in a private user, mount, and network namespace (it needs `unshare`, `ip`, and `python3`, but not root); it isn't part of `cargo test`.
 
+A program must print the same however it's optimized. `QIQ_PASSES=none cargo test --release --test programs` runs the programs built without any optimization, and `QIQ_PASSES='default<O3>'` (or any other LLVM pass pipeline) with other optimization in place of qiq's own. `QIQ_PASSES` works for `qiq build` and `qiq run` too, and for `docs/generate.py --check`. Run these after changing the code the compiler generates; they aren't part of `cargo test`.
+
 `python3 tests/sanitize.py` runs the same programs with AddressSanitizer, which stops a program at the first read or write outside a block of memory, or of one already freed, and reports where. qiq's static musl builds can't use the sanitizer, so the script compiles each program's LLVM IR, and the C runtime from its sources, with the system's clang against glibc. It needs clang 18 and a `cargo build --release`. Give it names to run only the programs whose paths contain them, for example `python3 tests/sanitize.py strings async`. Run it after changing the C runtime; it isn't part of `cargo test`.
 
 ## Documentation

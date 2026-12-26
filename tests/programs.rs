@@ -34,6 +34,15 @@
 //! The report isn't part of the expected standard error. A program that
 //! ends early (exit(), an uncaught exception) still holds its variables, so
 //! its count isn't checked.
+//!
+//! A program must behave the same however it's optimized. QIQ_PASSES, which
+//! qiq passes to LLVM in place of its own optimization passes, tests that:
+//!
+//!   QIQ_PASSES=none cargo test --release --test programs
+//!   QIQ_PASSES='default<O3>' cargo test --release --test programs
+//!
+//! `none` compiles the program's code as the compiler wrote it, which
+//! finds code that works only because the optimizer removed something.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

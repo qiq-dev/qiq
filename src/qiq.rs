@@ -308,6 +308,25 @@ fn pass_options() -> PassBuilderOptions {
     options
 }
 
+/// The optimizer's passes. Hot/cold splitting first moves what only runs
+/// when an exception is thrown (code around the calls the compiler marks
+/// cold) into functions of its own, so that what's left inlines well. It
+/// runs after SROA, so that locals are values rather than stack slots the
+/// moved code would need the address of.
+const PASSES: &str = "function(sroa,early-cse,simplifycfg),hotcoldsplit,default<O2>";
+
+/// The passes to run: PASSES, unless QIQ_PASSES names others, for testing
+/// that programs behave the same however they're optimized (see
+/// tests/programs.rs). `none` means no optimization at all, the program's
+/// code compiled as the compiler wrote it; None then.
+fn optimization_passes() -> Option<String> {
+    match env::var("QIQ_PASSES") {
+        Ok(passes) if passes == "none" => None,
+        Ok(passes) if !passes.is_empty() => Some(passes),
+        _ => Some(PASSES.to_string()),
+    }
+}
+
 /// Optimizes the program's IR, with the runtime linked in, into an object file.
 fn emit_object(ir: &str, object: &Path, cpu: &Cpu) -> Result<(), String> {
     match cpu.arch {
@@ -317,8 +336,10 @@ fn emit_object(ir: &str, object: &Path, cpu: &Cpu) -> Result<(), String> {
     let name = cpu.arch.triple();
     let triple = TargetTriple::create(name);
     let target = Target::from_triple(&triple).map_err(|error| format!("LLVM could not set up the {name} target: {error}"))?;
+    let passes = optimization_passes();
+    let level = if passes.is_none() { OptimizationLevel::None } else { OptimizationLevel::Default };
     let machine = target
-        .create_target_machine(&triple, &cpu.name, &cpu.features, OptimizationLevel::Default, RelocMode::Static, CodeModel::Default)
+        .create_target_machine(&triple, &cpu.name, &cpu.features, level, RelocMode::Static, CodeModel::Default)
         .ok_or_else(|| format!("LLVM could not create a {name} target machine"))?;
     let context = Context::create();
     // An error here is a compiler bug: qiq generated IR that LLVM rejects.
@@ -380,14 +401,11 @@ fn emit_object(ir: &str, object: &Path, cpu: &Cpu) -> Result<(), String> {
     module
         .verify()
         .map_err(|error| internal("verifying the generated IR", error.to_string()))?;
-    module
-        // Hot/cold splitting first moves what only runs when an exception is
-        // thrown (code around the calls the compiler marks cold) into
-        // functions of its own, so that what's left inlines well. It runs
-        // after SROA, so that locals are values rather than stack slots the
-        // moved code would need the address of.
-        .run_passes("function(sroa,early-cse,simplifycfg),hotcoldsplit,default<O2>", &machine, pass_options())
-        .map_err(|error| internal("optimizing", error.to_string()))?;
+    if let Some(passes) = passes {
+        module
+            .run_passes(&passes, &machine, pass_options())
+            .map_err(|error| internal("optimizing", error.to_string()))?;
+    }
     // Hot/cold splitting's functions (`f.cold.1`) are private: left out of
     // the symbol table, where hundreds of them would add tens of kilobytes,
     // while the program's own functions keep their names for profilers.
