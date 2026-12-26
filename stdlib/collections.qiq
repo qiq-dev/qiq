@@ -59,7 +59,7 @@ abstract class AbstractCollection<T> implements Collection<T> {
     }
 
     function contains(T value): bool {
-        return in_array(value, this->toArray());
+        return in_array(this->toArray(), value);
     }
 
     function reduce<U>(function(U, T): U combine, U initial): U {
@@ -143,7 +143,7 @@ final class ArrayList<T> extends AbstractCollection<T> {
     }
 
     function contains(T value): bool {
-        return in_array(value, this->items);
+        return in_array(this->items, value);
     }
 
     // The value at `index`, counting from 0. An index outside the list
@@ -207,7 +207,7 @@ final class ArrayList<T> extends AbstractCollection<T> {
 
     // Removes the first value equal to `value`: whether there was one.
     function remove(T value): bool {
-        int index = array_search(value, this->items);
+        int index = array_search(this->items, value);
         if (index < 0) {
             return false;
         }
@@ -217,7 +217,7 @@ final class ArrayList<T> extends AbstractCollection<T> {
 
     // The index of the first value equal to `value`, or -1.
     function indexOf(T value): int {
-        return array_search(value, this->items);
+        return array_search(this->items, value);
     }
 
     // The index of the first value `test` returns true for, or -1.
@@ -306,12 +306,12 @@ final class Set<T: key> extends AbstractCollection<T> {
     }
 
     function contains(T value): bool {
-        return map_key_exists(value, this->items);
+        return map_key_exists(this->items, value);
     }
 
     // Adds `value`: whether it was new.
     function add(T value): bool {
-        if (map_key_exists(value, this->items)) {
+        if (map_key_exists(this->items, value)) {
             return false;
         }
         this->items[value] = true;
@@ -327,7 +327,7 @@ final class Set<T: key> extends AbstractCollection<T> {
 
     // Removes `value`: whether the set held it.
     function remove(T value): bool {
-        if (!map_key_exists(value, this->items)) {
+        if (!map_key_exists(this->items, value)) {
             return false;
         }
         unset(this->items[value]);
@@ -407,7 +407,7 @@ final class HashMap<K: key, V> extends AbstractCollection<(K, V)> {
 
     // The value for `key`; KeyNotFoundException if it has none.
     function get(K key): V {
-        if (!map_key_exists(key, this->entries)) {
+        if (!map_key_exists(this->entries, key)) {
             throw new KeyNotFoundException(f"key {key} is not in the map");
         }
         return this->entries[key];
@@ -415,7 +415,7 @@ final class HashMap<K: key, V> extends AbstractCollection<(K, V)> {
 
     // The value for `key`, or `fallback` if it has none.
     function getOr(K key, V fallback): V {
-        if (!map_key_exists(key, this->entries)) {
+        if (!map_key_exists(this->entries, key)) {
             return fallback;
         }
         return this->entries[key];
@@ -423,7 +423,7 @@ final class HashMap<K: key, V> extends AbstractCollection<(K, V)> {
 
     // Whether it has a value for `key`.
     function has(K key): bool {
-        return map_key_exists(key, this->entries);
+        return map_key_exists(this->entries, key);
     }
 
     // Sets the value for `key`, replacing any it had.
@@ -440,7 +440,7 @@ final class HashMap<K: key, V> extends AbstractCollection<(K, V)> {
 
     // Removes `key` and its value: whether it had one.
     function remove(K key): bool {
-        if (!map_key_exists(key, this->entries)) {
+        if (!map_key_exists(this->entries, key)) {
             return false;
         }
         unset(this->entries[key]);
@@ -645,7 +645,7 @@ final class PriorityQueue<T> extends AbstractCollection<T> {
     }
 
     function contains(T value): bool {
-        return in_array(value, this->heap);
+        return in_array(this->heap, value);
     }
 
     // Adds `value`.

@@ -43,7 +43,16 @@ OVERVIEW = (
     "<p>Names from these modules are free for your own code when you don't import them: a program can declare its own "
     "<code>File</code> class or <code>time</code> function. Each function's and class's page shows its import line. "
     "Modules nest by their paths: <code>std/net/http</code> is part of <code>std/net</code>, but each is imported by its "
-    "own path."
+    "own path.</p>\n"
+    "<p>Most names come from PHP, but the argument order follows one rule: the value a function searches, changes, "
+    "splits, or joins comes first, then what it looks for or does, then options, and a callback last. So it's "
+    "<code>explode(line, \",\")</code>, <code>in_array(names, \"ada\")</code>, <code>map_key_exists(ages, \"bob\")</code>, "
+    "<code>str_replace(text, \"a\", \"b\")</code>, <code>preg_replace(text, `/\\s+/`, \" \")</code>, "
+    "<code>hash(text, \"sha256\")</code>, and <code>array_map(items, fn(x) =&gt; x * 2)</code>, where PHP's order varies. "
+    "Named arguments, such as <code>explode(text: line, separator: \",\")</code>, work with every function. A call in PHP's "
+    "order is usually a compile error, as the types don't fit (<code>in_array(\"ada\", names)</code>), and the compiler "
+    "also catches the common ones where they would: a pattern literal first, as in <code>preg_match(`/\\d+/`, text)</code>; "
+    "an algorithm first, as in <code>hash(\"sha256\", text)</code>; and a separator first, as in <code>explode(\",\", line)</code>."
 )
 
 STRINGS = {
@@ -173,18 +182,19 @@ STRINGS = {
             "name": "str_replace",
             "purpose": "Replace all occurrences of a substring",
             "params": [
+                param("subject", "string", "The string to search and replace in."),
                 param("search", "string", "The value to look for."),
                 param("replace", "string", "The replacement for each occurrence of <code>search</code>."),
-                param("subject", "string", "The string to search and replace in."),
             ],
             "returns": "string",
-            "description": "Returns <code>subject</code> with every occurrence of <code>search</code> replaced by <code>replace</code>, scanning from left to right. The argument order is PHP's: what to find, what to put, where.",
+            "description": "Returns <code>subject</code> with every occurrence of <code>search</code> replaced by <code>replace</code>, scanning from left to right.",
+            "notes": ["The subject comes first, unlike PHP's <code>str_replace($search, $replace, $subject)</code>. In qiq the value a function searches, changes, splits, or joins always comes first."],
             "return_description": "The resulting string. If <code>search</code> is empty, <code>subject</code> is returned unchanged.",
             "errors": [],
             "examples": [
                 {
                     "title": "Replacing text",
-                    "code": 'println(str_replace("ö", "oe", "héllo wörld"));\nprintln(str_replace("a", "", "banana"));',
+                    "code": 'println(str_replace("héllo wörld", "ö", "oe"));\nprintln(str_replace("banana", "a", ""));',
                     "output": "héllo woerld\nbnn",
                 }
             ],
@@ -363,18 +373,19 @@ STRINGS = {
             "name": "explode",
             "purpose": "Split a string by a separator",
             "params": [
-                param("separator", "string", "The string to split at. It must not be empty."),
                 param("text", "string", "The string to split."),
+                param("separator", "string", "The string to split at. It must not be empty."),
                 param("limit", "int", "With a positive <code>limit</code>, at most that many pieces are returned, the last holding the rest of the string. With a negative <code>limit</code>, all pieces except the last <code>-limit</code> are returned. <code>0</code> counts as <code>1</code>.", "no limit"),
             ],
             "returns": "string[]",
             "description": "Splits <code>text</code> at each occurrence of <code>separator</code>, following PHP's rules.",
+            "notes": ["The text comes first, unlike PHP's <code>explode($separator, $string)</code>. In qiq the value a function searches, changes, splits, or joins always comes first."],
             "return_description": "The pieces. A <code>text</code> without the separator gives a one-element array.",
             "errors": ["<code>InvalidArgumentException</code> if <code>separator</code> is empty."],
             "examples": [
                 {
                     "title": "Splitting and limiting",
-                    "code": 'println(explode(",", "a,b,c,d"));\nprintln(explode(",", "a,b,c,d", 2));\nprintln(explode(",", "a,b,c,d", -1));\nprintln(explode(",", "no separator"));',
+                    "code": 'println(explode("a,b,c,d", ","));\nprintln(explode("a,b,c,d", ",", 2));\nprintln(explode("a,b,c,d", ",", -1));\nprintln(explode("no separator", ","));',
                     "output": '["a", "b", "c", "d"]\n["a", "b,c,d"]\n["a", "b", "c"]\n["no separator"]',
                 }
             ],
@@ -383,7 +394,7 @@ STRINGS = {
         {
             "name": "implode",
             "purpose": "Join array elements with a string",
-            "params": [param("separator", "string", "The string to put between elements."), param("pieces", "string[]", "The strings to join.")],
+            "params": [param("pieces", "string[]", "The strings to join."), param("separator", "string", "The string to put between elements.")],
             "returns": "string",
             "description": "Joins the strings in <code>pieces</code> with <code>separator</code> between each pair.",
             "return_description": "The joined string; an empty string for an empty array.",
@@ -391,11 +402,11 @@ STRINGS = {
             "examples": [
                 {
                     "title": "Joining words",
-                    "code": 'string[] words = ["red", "green", "blue"];\nprintln(implode(", ", words));\nprintln(implode("-", explode(" ", "a b c")));',
+                    "code": 'string[] words = ["red", "green", "blue"];\nprintln(implode(words, ", "));\nprintln(implode(explode("a b c", " "), "-"));',
                     "output": "red, green, blue\na-b-c",
                 }
             ],
-            "notes": ["The argument order is PHP's preferred one: separator first."],
+            "notes": ["The pieces come first, unlike PHP's <code>implode($separator, $array)</code>. In qiq the value a function searches, changes, splits, or joins always comes first."],
             "see_also": ["explode"],
         },
         {
@@ -575,7 +586,7 @@ no config file, using defaults
             "examples": [
                 {
                     "title": "Processing a CSV file line by line",
-                    "code": 'int written = file_put_contents("people.csv", "name,age\\nada,36\\nlin,29\\n");\nforeach (file("people.csv") as number => line) {\n    string[] fields = explode(",", line);\n    println(number, fields[0], fields[1]);\n}',
+                    "code": 'int written = file_put_contents("people.csv", "name,age\\nada,36\\nlin,29\\n");\nforeach (file("people.csv") as number => line) {\n    string[] fields = explode(line, ",");\n    println(number, fields[0], fields[1]);\n}',
                     "output": "0 name age\n1 ada 36\n2 lin 29",
                 }
             ],
@@ -1557,7 +1568,7 @@ MAPS = {
         {
             "name": "map_key_exists",
             "purpose": "Check whether a map has a key",
-            "params": [param("key", "K", "The key to look for, of the map's key type."), param("map", "map[K, V]", "The map.")],
+            "params": [param("map", "map[K, V]", "The map."), param("key", "K", "The key to look for, of the map's key type.")],
             "returns": "bool",
             "description": "Returns whether <code>map</code> has an entry for <code>key</code>. An entry whose value is <code>null</code> still counts.",
             "return_description": "<code>true</code> if the key is present.",
@@ -1565,11 +1576,11 @@ MAPS = {
             "examples": [
                 {
                     "title": "Before reading a key",
-                    "code": 'map[string, int] ages = {"ada" => 36};\nif (map_key_exists("ada", ages)) {\n    println(ages["ada"]);\n}\nprintln(map_key_exists("bob", ages));',
+                    "code": 'map[string, int] ages = {"ada" => 36};\nif (map_key_exists(ages, "ada")) {\n    println(ages["ada"]);\n}\nprintln(map_key_exists(ages, "bob"));',
                     "output": "36\nfalse",
                 }
             ],
-            "notes": ["To read a key or fall back to a default in one step, use <code>ages[\"bob\"] ?? 0</code>. PHP calls this function <code>array_key_exists</code>; the argument order is the same."],
+            "notes": ["The map comes first, unlike PHP's <code>array_key_exists($key, $array)</code>. In qiq the value a function searches, changes, splits, or joins always comes first.", "To read a key or fall back to a default in one step, use <code>ages[\"bob\"] ?? 0</code>. PHP calls this function <code>array_key_exists</code>."],
             "see_also": ["in_map", "unset", "map_keys"],
         },
         {
@@ -1609,7 +1620,7 @@ MAPS = {
         {
             "name": "in_map",
             "purpose": "Check whether a map has a value",
-            "params": [param("value", "V", "The value to look for, of the map's value type."), param("map", "map[K, V]", "The map.")],
+            "params": [param("map", "map[K, V]", "The map."), param("value", "V", "The value to look for, of the map's value type.")],
             "returns": "bool",
             "description": "Returns whether any entry of <code>map</code> has <code>value</code>. Values compare as <code>==</code> compares them: numbers and bools by value, strings and chars by content, and arrays and maps by contents (the same elements in order, or the same keys and values in any order). Objects and functions compare by identity: the same instance, not an equal one.",
             "return_description": "<code>true</code> if the value is present.",
@@ -1617,11 +1628,11 @@ MAPS = {
             "examples": [
                 {
                     "title": "Looking for a value",
-                    "code": 'map[string, string] capitals = {"France" => "Paris", "Japan" => "Tokyo"};\nprintln(in_map("Tokyo", capitals), in_map("Rome", capitals));',
+                    "code": 'map[string, string] capitals = {"France" => "Paris", "Japan" => "Tokyo"};\nprintln(in_map(capitals, "Tokyo"), in_map(capitals, "Rome"));',
                     "output": "true false",
                 }
             ],
-            "notes": ["This checks every entry, so it takes time proportional to the size of the map. PHP's equivalent is <code>in_array</code>."],
+            "notes": ["The map comes first, unlike PHP's <code>in_array($needle, $haystack)</code>. In qiq the value a function searches, changes, splits, or joins always comes first.", "This checks every entry, so it takes time proportional to the size of the map. PHP's equivalent is <code>in_array</code>."],
             "see_also": ["map_key_exists", "map_values"],
         },
         {
@@ -1948,24 +1959,26 @@ ARRAYS = {
         {
             "name": "in_array",
             "purpose": "Check whether an array has a value",
-            "params": [param("value", "T", "The value to look for, of the array's element type."), param("array", "T[]", "The array.")],
+            "params": [param("array", "T[]", "The array."), param("value", "T", "The value to look for, of the array's element type.")],
             "returns": "bool",
-            "description": "Returns whether any element equals <code>value</code>, as <code>==</code> compares them: numbers and strings by value, arrays and maps by their contents, and objects by identity. A value of another type is a compile error, so <code>in_array(\"1\", [1, 2])</code> can't quietly match, as PHP's non-strict mode would.",
+            "description": "Returns whether any element equals <code>value</code>, as <code>==</code> compares them: numbers and strings by value, arrays and maps by their contents, and objects by identity. A value of another type is a compile error, so <code>in_array([1, 2], \"1\")</code> can't quietly match, as PHP's non-strict mode would.",
+            "notes": ["The array comes first, unlike PHP's <code>in_array($needle, $haystack)</code>. In qiq the value a function searches, changes, splits, or joins always comes first."],
             "return_description": "<code>true</code> if it's there.",
             "errors": [],
-            "examples": [{"title": "Looking for a value", "code": 'string[] allowed = ["png", "jpg", "gif"];\nprintln(in_array("jpg", allowed), in_array("exe", allowed));',
+            "examples": [{"title": "Looking for a value", "code": 'string[] allowed = ["png", "jpg", "gif"];\nprintln(in_array(allowed, "jpg"), in_array(allowed, "exe"));',
                           "output": "true false"}],
             "see_also": ["array_search", "array_any", "in_map"],
         },
         {
             "name": "array_search",
             "purpose": "Find a value's index",
-            "params": [param("value", "T", "The value to look for, of the array's element type."), param("array", "T[]", "The array.")],
+            "params": [param("array", "T[]", "The array."), param("value", "T", "The value to look for, of the array's element type.")],
             "returns": "int",
             "description": "Returns the index of the first element equal to <code>value</code>, as <code>==</code> compares them, or -1 if there is none. PHP's <code>array_search</code> returns <code>false</code> instead, which is easy to mistake for index 0.",
+            "notes": ["The array comes first, unlike PHP's <code>array_search($needle, $haystack)</code>. In qiq the value a function searches, changes, splits, or joins always comes first."],
             "return_description": "The index, or -1.",
             "errors": [],
-            "examples": [{"title": "Where it is", "code": 'string[] steps = ["cart", "address", "payment"];\nprintln(array_search("payment", steps), array_search("done", steps));',
+            "examples": [{"title": "Where it is", "code": 'string[] steps = ["cart", "address", "payment"];\nprintln(array_search(steps, "payment"), array_search(steps, "done"));',
                           "output": "2 -1"}],
             "see_also": ["in_array", "array_find_index"],
         },
@@ -2812,11 +2825,11 @@ CRYPTO = {
             "purpose": "Compute a string's MD5 digest",
             "params": [param("text", "string", "The text to hash, as its UTF-8 bytes.")],
             "returns": "string",
-            "description": "Returns the MD5 digest of <code>text</code> as 32 lowercase hex digits, like PHP's <code>md5</code>. The same as <code>hash(\"md5\", text)</code>.",
+            "description": "Returns the MD5 digest of <code>text</code> as 32 lowercase hex digits, like PHP's <code>md5</code>. The same as <code>hash(text, \"md5\")</code>.",
             "return_description": "The digest, in hex.",
             "errors": [],
             "examples": [{"title": "Basic use", "code": 'println(md5("abc"));', "output": "900150983cd24fb0d6963f7d28e17f72"}],
-            "notes": ["MD5 isn't safe where someone could try to make two inputs with the same digest; use <code>hash(\"sha256\", text)</code> there."],
+            "notes": ["MD5 isn't safe where someone could try to make two inputs with the same digest; use <code>hash(text, \"sha256\")</code> there."],
             "see_also": ["sha1", "hash", "hash_bytes"],
         },
         {
@@ -2824,7 +2837,7 @@ CRYPTO = {
             "purpose": "Compute a string's SHA-1 digest",
             "params": [param("text", "string", "The text to hash, as its UTF-8 bytes.")],
             "returns": "string",
-            "description": "Returns the SHA-1 digest of <code>text</code> as 40 lowercase hex digits, like PHP's <code>sha1</code>. The same as <code>hash(\"sha1\", text)</code>.",
+            "description": "Returns the SHA-1 digest of <code>text</code> as 40 lowercase hex digits, like PHP's <code>sha1</code>. The same as <code>hash(text, \"sha1\")</code>.",
             "return_description": "The digest, in hex.",
             "errors": [],
             "examples": [{"title": "Basic use", "code": 'println(sha1("abc"));', "output": "a9993e364706816aba3e25717850c26c9cd0d89d"}],
@@ -2835,8 +2848,8 @@ CRYPTO = {
             "name": "hash",
             "purpose": "Compute a string's digest with a chosen algorithm",
             "params": [
-                param("algorithm", "string", "The algorithm: " + ALGORITHMS + "."),
                 param("text", "string", "The text to hash, as its UTF-8 bytes."),
+                param("algorithm", "string", "The algorithm: " + ALGORITHMS + "."),
             ],
             "returns": "string",
             "description": "Returns the digest of <code>text</code> as lowercase hex, like PHP's <code>hash</code>.",
@@ -2845,41 +2858,41 @@ CRYPTO = {
             "examples": [
                 {
                     "title": "SHA-256",
-                    "code": 'println(hash("sha256", "abc"));\nprintln(len(hash("sha512", "abc")));',
+                    "code": 'println(hash("abc", "sha256"));\nprintln(len(hash("abc", "sha512")));',
                     "output": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\n128",
                 }
             ],
-            "notes": ["To hash binary data, use <a href=\"function.hash-bytes.html\">hash_bytes</a>."],
+            "notes": ["The text comes first and the algorithm last, unlike PHP's <code>hash($algo, $data)</code>. In qiq the value a function searches, changes, splits, or joins always comes first.", "To hash binary data, use <a href=\"function.hash-bytes.html\">hash_bytes</a>."],
             "see_also": ["hash_hmac", "hash_bytes", "md5", "sha1"],
         },
         {
             "name": "hash_hmac",
             "purpose": "Compute an HMAC",
             "params": [
-                param("algorithm", "string", "The algorithm: " + ALGORITHMS + "."),
                 param("text", "string", "The message."),
                 param("key", "string", "The secret key."),
+                param("algorithm", "string", "The algorithm: " + ALGORITHMS + "."),
             ],
             "returns": "string",
-            "description": "Returns the HMAC of <code>text</code> with <code>key</code> as lowercase hex, like PHP's <code>hash_hmac</code>, with the arguments in the same order. An HMAC shows that a message came from someone who knows the key and wasn't changed on the way, which is how webhooks and many APIs sign requests.",
+            "description": "Returns the HMAC of <code>text</code> with <code>key</code> as lowercase hex, like PHP's <code>hash_hmac</code>. An HMAC shows that a message came from someone who knows the key and wasn't changed on the way, which is how webhooks and many APIs sign requests.",
             "return_description": "The HMAC, in hex.",
             "errors": [UNKNOWN_ALGORITHM],
             "examples": [
                 {
                     "title": "Signing a message",
-                    "code": 'println(hash_hmac("sha256", "what do ya want for nothing?", "Jefe"));',
+                    "code": 'println(hash_hmac("what do ya want for nothing?", "Jefe", "sha256"));',
                     "output": "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843",
                 }
             ],
-            "notes": ["To check a signature someone sent, compute it again and compare the two with <a href=\"function.hash-equals.html\">hash_equals</a>, not <code>==</code>, which can leak through its timing how much of a guess was right."],
+            "notes": ["The text and key come first and the algorithm last, unlike PHP's <code>hash_hmac($algo, $data, $key)</code>. In qiq the value a function searches, changes, splits, or joins always comes first.", "To check a signature someone sent, compute it again and compare the two with <a href=\"function.hash-equals.html\">hash_equals</a>, not <code>==</code>, which can leak through its timing how much of a guess was right."],
             "see_also": ["hash", "sha1"],
         },
         {
             "name": "hash_bytes",
             "purpose": "Compute the raw digest of bytes",
             "params": [
-                param("algorithm", "string", "The algorithm: " + ALGORITHMS + "."),
                 param("data", "byte[]", "The bytes to hash."),
+                param("algorithm", "string", "The algorithm: " + ALGORITHMS + "."),
             ],
             "returns": "byte[]",
             "description": "Returns the digest of <code>data</code> as bytes, like PHP's <code>hash</code> with <code>binary</code> set. Use it for data that isn't text, such as a file read with <code>file_get_bytes</code>, and where a raw digest is needed; <a href=\"function.bin2hex.html\">bin2hex</a> turns it into hex.",
@@ -2888,11 +2901,11 @@ CRYPTO = {
             "examples": [
                 {
                     "title": "Hashing bytes",
-                    "code": 'byte[] digest = hash_bytes("md5", string_to_bytes("abc"));\nprintln(len(digest), bin2hex(digest));',
+                    "code": 'byte[] digest = hash_bytes(string_to_bytes("abc"), "md5");\nprintln(len(digest), bin2hex(digest));',
                     "output": "16 900150983cd24fb0d6963f7d28e17f72",
                 }
             ],
-            "notes": ["A file's checksum: <code>bin2hex(hash_bytes(\"sha256\", file_get_bytes(path)))</code>."],
+            "notes": ["The data comes first and the algorithm last, unlike PHP's <code>hash($algo, $data, true)</code>. In qiq the value a function searches, changes, splits, or joins always comes first.", "A file's checksum: <code>bin2hex(hash_bytes(file_get_bytes(path), \"sha256\"))</code>."],
             "see_also": ["hash", "bin2hex"],
         },
         {
@@ -2926,7 +2939,7 @@ CRYPTO = {
             "description": "Returns <code>data</code> in base64, as <code>base64_encode</code> does for text. Use it for binary data such as images, keys, and digests.",
             "return_description": "The base64 text.",
             "errors": [],
-            "examples": [{"title": "Encoding bytes", "code": 'println(base64_encode_bytes([0, 255, 16]));\nprintln(base64_encode_bytes(hash_bytes("md5", string_to_bytes("abc"))));', "output": "AP8Q\nkAFQmDzST7DWlj99KOF/cg=="}],
+            "examples": [{"title": "Encoding bytes", "code": 'println(base64_encode_bytes([0, 255, 16]));\nprintln(base64_encode_bytes(hash_bytes(string_to_bytes("abc"), "md5")));', "output": "AP8Q\nkAFQmDzST7DWlj99KOF/cg=="}],
             "see_also": ["base64_decode_bytes", "base64_encode", "hash_bytes"],
         },
         {
@@ -3044,7 +3057,7 @@ CRYPTO = {
             "examples": [
                 {
                     "title": "Checking a webhook's signature",
-                    "code": 'string body = "{\\"event\\":\\"paid\\"}";\nstring sent = hash_hmac("sha256", body, "webhook secret");\nprintln(hash_equals(hash_hmac("sha256", body, "webhook secret"), sent), hash_equals(hash_hmac("sha256", body, "other"), sent));',
+                    "code": 'string body = "{\\"event\\":\\"paid\\"}";\nstring sent = hash_hmac(body, "webhook secret", "sha256");\nprintln(hash_equals(hash_hmac(body, "webhook secret", "sha256"), sent), hash_equals(hash_hmac(body, "other", "sha256"), sent));',
                     "output": "true false",
                 }
             ],
@@ -3185,7 +3198,7 @@ REGEX = {
 <ul>
 <li>Every pattern works on characters, as with PHP's <code>u</code> flag: <code>.</code> matches one character, and <code>\w</code>, <code>\d</code>, <code>\s</code>, and <code>\b</code> know letters and digits in every script (see <a href="#unicode">Letters and digits in every script</a>). Write <code>[0-9]</code> or start with <code>(?a)</code> for ASCII only.</li>
 <li>Positions count characters, as everywhere in qiq, rather than bytes, so they work with <code>substr</code>.</li>
-<li>A pattern written as a literal is checked when the program compiles: <code>preg_match(`/(\d+/`, text)</code> is a compile error (<code>invalid regular expression /(\d+/: missing closing parenthesis at offset 4</code>), even on a line that rarely runs, and so is a <code>preg_replace</code> replacement that refers to a group the pattern doesn't have. In VS Code, the qiq extension underlines it as you type.</li>
+<li>A pattern written as a literal is checked when the program compiles: <code>preg_match(text, `/(\d+/`)</code> is a compile error (<code>invalid regular expression /(\d+/: missing closing parenthesis at offset 4</code>), even on a line that rarely runs, and so is a <code>preg_replace</code> replacement that refers to a group the pattern doesn't have. In VS Code, the qiq extension underlines it as you type.</li>
 <li>A malformed pattern built while the program runs throws <code>RegexException</code> instead of returning <code>false</code> with a warning. So does a pattern that needs too much backtracking on its text, such as <code>`/(a+)+$/`</code> on a long run of <code>a</code>s, where PHP returns <code>false</code> and sets <code>preg_last_error()</code>.</li>
 <li>A group that took no part in a match is <code>null</code>, not an empty string.</li>
 <li><code>preg_match</code> and <code>preg_match_all</code> return matches; <code>preg_test</code> answers whether there is one.</li>
@@ -3196,12 +3209,13 @@ REGEX = {
             "name": "preg_match",
             "purpose": "Find the first match of a pattern",
             "params": [
-                param("pattern", "string", "The pattern, between delimiters: <code>`/\\d+/`</code>."),
                 param("subject", "string", "The text to search."),
+                param("pattern", "string", "The pattern, between delimiters: <code>`/\\d+/`</code>."),
                 param("offset", "int", "The character to start searching from.", "0"),
             ],
             "returns": "?RegexMatch",
-            "description": "Searches <code>subject</code> for <code>pattern</code> and returns the first match as a <a href=\"class.regexmatch.html\">RegexMatch</a>, with its text, position, and groups. Like PHP's <code>preg_match($pattern, $subject, $matches)</code>, but the match is returned rather than written into <code>$matches</code>.",
+            "description": "Searches <code>subject</code> for <code>pattern</code> and returns the first match as a <a href=\"class.regexmatch.html\">RegexMatch</a>, with its text, position, and groups. Like PHP's <code>preg_match($pattern, $subject, $matches)</code>, but the subject comes first and the match is returned rather than written into <code>$matches</code>.",
+            "notes": ["The subject comes first, unlike PHP's <code>preg_match($pattern, $subject)</code>. In qiq the value a function searches, changes, splits, or joins always comes first."],
             "return_description": "The first match, or <code>null</code> if there is none.",
             "errors": [
                 "<code>RegexException</code> if the pattern is malformed or needs too much backtracking.",
@@ -3210,7 +3224,7 @@ REGEX = {
             "examples": [
                 {
                     "title": "Groups",
-                    "code": r"""?RegexMatch m = preg_match(`/(\d{4})-(\d{2})-(\d{2})/`, "Released on 2026-11-23.");
+                    "code": r"""?RegexMatch m = preg_match("Released on 2026-11-23.", `/(\d{4})-(\d{2})-(\d{2})/`);
 if (m != null) {
     println(m->text, m->group(1), m->group(2), m->start);
 }""",
@@ -3218,7 +3232,7 @@ if (m != null) {
                 },
                 {
                     "title": "Named groups",
-                    "code": r"""?RegexMatch m = preg_match(`/(?<user>[\w.]+)@(?<host>[\w.]+)/`, "mail ada@example.com");
+                    "code": r"""?RegexMatch m = preg_match("mail ada@example.com", `/(?<user>[\w.]+)@(?<host>[\w.]+)/`);
 if (m != null) {
     println(m->named("user"), m->named("host"));
     println(m->namedGroups());
@@ -3227,7 +3241,7 @@ if (m != null) {
                 },
                 {
                     "title": "No match",
-                    "code": r"""string version = preg_match(`/v(\d+)/`, "no version here")?->group(1) ?? "unknown";
+                    "code": r"""string version = preg_match("no version here", `/v(\d+)/`)?->group(1) ?? "unknown";
 println(version);""",
                     "output": "unknown",
                 },
@@ -3238,25 +3252,26 @@ println(version);""",
             "name": "preg_match_all",
             "purpose": "Find every match of a pattern",
             "params": [
-                param("pattern", "string", "The pattern."),
                 param("subject", "string", "The text to search."),
+                param("pattern", "string", "The pattern."),
                 param("offset", "int", "The character to start searching from.", "0"),
             ],
             "returns": "RegexMatch[]",
             "description": "Returns every match of <code>pattern</code> in <code>subject</code>, in order, as <a href=\"class.regexmatch.html\">RegexMatch</a> objects. Matches don't overlap: each search starts where the previous match ended. This is PHP's <code>preg_match_all</code> with <code>PREG_SET_ORDER</code>: one object per match.",
+            "notes": ["The subject comes first, unlike PHP's <code>preg_match_all($pattern, $subject)</code>. In qiq the value a function searches, changes, splits, or joins always comes first."],
             "return_description": "The matches; an empty array if there are none.",
             "errors": ["<code>RegexException</code> if the pattern is malformed or needs too much backtracking."],
             "examples": [
                 {
                     "title": "Every match",
-                    "code": r"""foreach (preg_match_all(`/#(\w+)/`, "Tagged #qiq and #regex.") as tag) {
+                    "code": r"""foreach (preg_match_all("Tagged #qiq and #regex.", `/#(\w+)/`) as tag) {
     println(tag->group(1), tag->start);
 }""",
                     "output": "qiq 7\nregex 16",
                 },
                 {
                     "title": "Counting",
-                    "code": r"""println(len(preg_match_all(`/\b\w+\b/`, "one two three")));""",
+                    "code": r"""println(len(preg_match_all("one two three", `/\b\w+\b/`)));""",
                     "output": "3",
                 },
             ],
@@ -3265,23 +3280,24 @@ println(version);""",
         {
             "name": "preg_test",
             "purpose": "Check whether a pattern matches",
-            "params": [param("pattern", "string", "The pattern."), param("subject", "string", "The text to search.")],
+            "params": [param("subject", "string", "The text to search."), param("pattern", "string", "The pattern.")],
             "returns": "bool",
             "description": "Returns whether <code>pattern</code> matches anywhere in <code>subject</code>. Use it where PHP code writes <code>if (preg_match(...))</code>.",
+            "notes": ["The subject comes first, unlike PHP's <code>preg_match($pattern, $subject)</code>. In qiq the value a function searches, changes, splits, or joins always comes first."],
             "return_description": "<code>true</code> if there is a match.",
             "errors": ["<code>RegexException</code> if the pattern is malformed or needs too much backtracking."],
             "examples": [
                 {
                     "title": "Validating input",
                     "code": r"""foreach (["ada_99", "no spaces!", "ok"] as name) {
-    println(name, preg_test(`/^\w{3,16}$/`, name));
+    println(name, preg_test(name, `/^\w{3,16}$/`));
 }""",
                     "output": "ada_99 true\nno spaces! false\nok false",
                 },
                 {
                     "title": "Only ASCII digits",
                     "code": r"""foreach (["2026", "٢٠٢٦"] as year) {
-    println(year, preg_test(`/^\d+$/`, year), preg_test(`/^[0-9]+$/`, year), preg_test(`/^(?a)\d+$/`, year));
+    println(year, preg_test(year, `/^\d+$/`), preg_test(year, `/^[0-9]+$/`), preg_test(year, `/^(?a)\d+$/`));
 }""",
                     "output": "2026 true true true\n٢٠٢٦ true false false",
                 }
@@ -3292,9 +3308,9 @@ println(version);""",
             "name": "preg_replace",
             "purpose": "Replace matches of a pattern",
             "params": [
+                param("subject", "string", "The text to change."),
                 param("pattern", "string", "The pattern."),
                 param("replacement", "string", "The text for each match, in which <code>$1</code> stands for the first group."),
-                param("subject", "string", "The text to change."),
                 param("limit", "int", "The most matches to replace; -1 for all.", "-1 (all)"),
             ],
             "returns": "string",
@@ -3304,42 +3320,43 @@ println(version);""",
             "examples": [
                 {
                     "title": "Collapsing whitespace",
-                    "code": r"""println(preg_replace(`/\s+/`, " ", "too    many\n\nspaces"));""",
+                    "code": r"""println(preg_replace("too    many\n\nspaces", `/\s+/`, " "));""",
                     "output": "too many spaces",
                 },
                 {
                     "title": "Rearranging with groups",
-                    "code": r"""println(preg_replace(`/(\d{4})-(\d{2})-(\d{2})/`, "$3/$2/$1", "Due 2026-11-23."));
-println(preg_replace(`/(?<first>\w+) (?<last>\w+)/`, "${last}, ${first}", "Ada Lovelace"));""",
+                    "code": r"""println(preg_replace("Due 2026-11-23.", `/(\d{4})-(\d{2})-(\d{2})/`, "$3/$2/$1"));
+println(preg_replace("Ada Lovelace", `/(?<first>\w+) (?<last>\w+)/`, "${last}, ${first}"));""",
                     "output": "Due 23/11/2026.\nLovelace, Ada",
                 },
                 {
                     "title": "Only the first",
-                    "code": r"""println(preg_replace(`/o/`, "0", "foo boo", 1));""",
+                    "code": r"""println(preg_replace("foo boo", `/o/`, "0", 1));""",
                     "output": "f0o boo",
                 },
             ],
-            "notes": ["PHP's <code>preg_replace</code> also accepts arrays of patterns and replacements. In qiq, call it once for each."],
+            "notes": ["The subject comes first, unlike PHP's <code>preg_replace($pattern, $replacement, $subject)</code>. In qiq the value a function searches, changes, splits, or joins always comes first.", "PHP's <code>preg_replace</code> also accepts arrays of patterns and replacements. In qiq, call it once for each."],
             "see_also": ["preg_replace_callback", "str_replace"],
         },
         {
             "name": "preg_replace_callback",
             "purpose": "Replace matches with what a function returns",
             "params": [
+                param("subject", "string", "The text to change."),
                 param("pattern", "string", "The pattern."),
                 param("callback", "function(RegexMatch): string", "Called with each match; returns its replacement."),
-                param("subject", "string", "The text to change."),
                 param("limit", "int", "The most matches to replace; -1 for all.", "-1 (all)"),
             ],
             "returns": "string",
             "description": "Returns <code>subject</code> with each match of <code>pattern</code> replaced by what <code>callback</code> returns for it, for replacements that need computing.",
+            "notes": ["The subject comes first, unlike PHP's <code>preg_replace_callback($pattern, $callback, $subject)</code>. In qiq the value a function searches, changes, splits, or joins always comes first."],
             "return_description": "The new string.",
             "errors": ["<code>RegexException</code> if the pattern is malformed or needs too much backtracking, and whatever <code>callback</code> throws."],
             "examples": [
                 {
                     "title": "Computed replacements",
-                    "code": r"""println(preg_replace_callback(`/\d+/`, fn(RegexMatch m) => to_string(to_int(m->text) * 2), "3 apples and 10 pears"));
-println(preg_replace_callback(`/\b\w/`, fn(RegexMatch m) => strtoupper(m->text), "the quick brown fox"));""",
+                    "code": r"""println(preg_replace_callback("3 apples and 10 pears", `/\d+/`, fn(RegexMatch m) => to_string(to_int(m->text) * 2)));
+println(preg_replace_callback("the quick brown fox", `/\b\w/`, fn(RegexMatch m) => strtoupper(m->text)));""",
                     "output": "6 apples and 20 pears\nThe Quick Brown Fox",
                 }
             ],
@@ -3349,21 +3366,22 @@ println(preg_replace_callback(`/\b\w/`, fn(RegexMatch m) => strtoupper(m->text),
             "name": "preg_split",
             "purpose": "Split a string at matches of a pattern",
             "params": [
-                param("pattern", "string", "The pattern that separates the pieces."),
                 param("subject", "string", "The text to split."),
+                param("pattern", "string", "The pattern that separates the pieces."),
                 param("limit", "int", "Above 0, the most pieces to return, the last holding the rest; -1 for no limit.", "-1 (no limit)"),
                 param("skipEmpty", "bool", "Leave out empty pieces, as PHP's <code>PREG_SPLIT_NO_EMPTY</code>.", "false"),
             ],
             "returns": "string[]",
             "description": "Splits <code>subject</code> at each match of <code>pattern</code> and returns the pieces between them. Like <code>explode</code>, but the separator is a pattern.",
+            "notes": ["The subject comes first, unlike PHP's <code>preg_split($pattern, $subject)</code>. In qiq the value a function searches, changes, splits, or joins always comes first."],
             "return_description": "The pieces.",
             "errors": ["<code>RegexException</code> if the pattern is malformed or needs too much backtracking."],
             "examples": [
                 {
                     "title": "Several separators",
-                    "code": r"""println(preg_split(`/[\s,;]+/`, "red, green;blue  yellow"));
-println(preg_split(`/,/`, "a,,b,", skipEmpty: true));
-println(preg_split(`/=/`, "key=value=more", 2));""",
+                    "code": r"""println(preg_split("red, green;blue  yellow", `/[\s,;]+/`));
+println(preg_split("a,,b,", `/,/`, skipEmpty: true));
+println(preg_split("key=value=more", `/=/`, 2));""",
                     "output": "[\"red\", \"green\", \"blue\", \"yellow\"]\n[\"a\", \"b\"]\n[\"key\", \"value=more\"]",
                 }
             ],
@@ -3385,7 +3403,7 @@ println(preg_split(`/=/`, "key=value=more", 2));""",
                     "title": "Searching for user input",
                     "code": r"""string search = "$9.99 (sale)";
 println(preg_quote(search));
-println(preg_test("/" + preg_quote(search, "/") + "/i", "Now $9.99 (SALE)!"));""",
+println(preg_test("Now $9.99 (SALE)!", "/" + preg_quote(search, "/") + "/i"));""",
                     "output": "\\$9\\.99 \\(sale\\)\ntrue",
                 }
             ],
@@ -3422,7 +3440,7 @@ REGEXMATCH_CLASS = r"""<h1>The RegexMatch class</h1>
 </table>
 <p>Positions count characters, not bytes, as everywhere in qiq.</p>
 <h2>Example</h2>
-<pre class="code">?RegexMatch m = preg_match(`/(\w+)=(\d+)?/`, "width= height=40");
+<pre class="code">?RegexMatch m = preg_match("width= height=40", `/(\w+)=(\d+)?/`);
 if (m != null) {
     println(m-&gt;text, m-&gt;group(1), m-&gt;group(2) ?? "none", m-&gt;start, m-&gt;end);   // width= width none 0 6
 }</pre>

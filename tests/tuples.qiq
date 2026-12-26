@@ -69,7 +69,7 @@ map[string, (int, int)] points = {"a" => (1, 2), "b" => (3, 4)};
 foreach (points as key => (int px, int py)) {
     println(key, px + py);
 }
-println(in_array(("lin", 29), people), points);
+println(in_array(people, ("lin", 29)), points);
 
 // In generic code, properties, and function values.
 function swap<A, B>((A, B) p): (B, A) {

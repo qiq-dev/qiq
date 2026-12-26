@@ -36,7 +36,7 @@ println(show(apply(values, fn(int x) => x + offset)));
 // usort calls its comparison through a function value too.
 string[] words = ["pear", "fig", "banana", "kiwi"];
 words = usort(words, fn(string a, string b) => len(a) - len(b));
-println(implode(",", words));
+println(implode(words, ","));
 
 // Pushing: growing from empty, past the first few capacities, for 8-byte
 // and 1-byte elements.

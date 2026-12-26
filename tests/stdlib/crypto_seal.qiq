@@ -13,7 +13,7 @@ string PYTHON_SEALED_EMPTY = "ARCnH02i8aswQV3qnNX607CH97nbV9dfxaDuZeFZNVfb9XfUWH
 
 // The draft's key: its public key, and boxes sealed by Python.
 SealingKey vector = SealingKey::fromBytes(base64_decode_bytes(VECTOR_SEED));
-println(bin2hex(hash_bytes("sha256", vector->publicKey()->toBytes())) == VECTOR_PUBLIC_SHA256);
+println(bin2hex(hash_bytes(vector->publicKey()->toBytes(), "sha256")) == VECTOR_PUBLIC_SHA256);
 println(bytes_to_string(vector->open(base64_decode_bytes(PYTHON_SEALED))),
     len(vector->open(base64_decode_bytes(PYTHON_SEALED_EMPTY))));
 

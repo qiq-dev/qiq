@@ -200,7 +200,7 @@ final class Duration {
             }
             array_push(parts, part + "s");
         }
-        return text + implode(" ", parts);
+        return text + implode(parts, " ");
     }
 }
 

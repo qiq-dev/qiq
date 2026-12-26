@@ -1,7 +1,7 @@
 // A variadic parameter, `T ...name`, takes any number of T values (or none)
 // and is a T[] inside the function. It must be the last parameter.
 function join(string separator, string ...parts): string {
-    return implode(separator, parts);
+    return implode(parts, separator);
 }
 
 println(join("/", "usr", "local", "bin"));
@@ -59,7 +59,7 @@ class Shape {
 }
 class Circle extends Shape {
     function describe(string ...tags): string {
-        return "circle " + implode(" ", tags);
+        return "circle " + implode(tags, " ");
     }
 }
 Shape shape = new Circle();

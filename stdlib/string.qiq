@@ -21,7 +21,7 @@ extern function strcmp(string a, string b): int;
 extern function str_ends_with(string haystack, string needle): bool;
 
 // Replaces every occurrence of `search` in `subject`.
-extern function str_replace(string search, string replace, string subject): string;
+extern function str_replace(string subject, string search, string replace): string;
 
 extern function str_repeat(string text, int times): string;
 
@@ -40,10 +40,10 @@ extern function trim(string text, string characters = " \t\n\r"): string;
 // Splits `text` at each `separator`. A positive `limit` returns at most that
 // many pieces (the last holds the rest); a negative one drops that many from
 // the end. Throws InvalidArgumentException for an empty separator.
-extern function explode(string separator, string text, int limit = 9223372036854775807): string[];
+extern function explode(string text, string separator, int limit = 9223372036854775807): string[];
 
 // Joins `pieces` with `separator` between them.
-extern function implode(string separator, string[] pieces): string;
+extern function implode(string[] pieces, string separator): string;
 
 // The text in pieces of `length` characters (the last may be shorter), or
 // [] for "". Throws InvalidArgumentException for a length below 1.
@@ -85,9 +85,9 @@ function str_starts_with(string haystack, string needle): bool {
 
 // Escapes &, <, >, ", and ' as HTML entities, so text can be put in HTML.
 function htmlspecialchars(string text): string {
-    string escaped = str_replace("&", "&amp;", text);
-    escaped = str_replace("<", "&lt;", escaped);
-    escaped = str_replace(">", "&gt;", escaped);
-    escaped = str_replace("\"", "&quot;", escaped);
-    return str_replace("'", "&#039;", escaped);
+    string escaped = str_replace(text, "&", "&amp;");
+    escaped = str_replace(escaped, "<", "&lt;");
+    escaped = str_replace(escaped, ">", "&gt;");
+    escaped = str_replace(escaped, "\"", "&quot;");
+    return str_replace(escaped, "'", "&#039;");
 }

@@ -4,74 +4,74 @@ import preg_match, preg_match_all, preg_test, preg_replace, preg_replace_callbac
     RegexMatch from "std/regex";
 
 // A match, its groups, and their positions.
-?RegexMatch m = preg_match(`/(?<year>\d{4})-(\d{2})/`, "due 2026-11, paid 2026-12");
+?RegexMatch m = preg_match("due 2026-11, paid 2026-12", `/(?<year>\d{4})-(\d{2})/`);
 println(m?->text, m?->group(0), m?->group(1), m?->named("year"), m?->group(2), m?->start, m?->end);
 println(m?->groupStart(2), m?->groupEnd(2), m?->groups, m?->namedGroups());
-println(preg_match(`/x/`, "abc") == null);
+println(preg_match("abc", `/x/`) == null);
 
 // Positions count characters, not bytes.
-m = preg_match(`/b+/`, "ééé abbb");
+m = preg_match("ééé abbb", `/b+/`);
 println(m?->start, m?->end, m?->text);
-println(preg_match(`/\w+/`, "café crème", 5)?->text);
+println(preg_match("café crème", `/\w+/`, 5)?->text);
 
 // A group that takes no part is null.
-m = preg_match(`/(a)|(b)/`, "b");
+m = preg_match("b", `/(a)|(b)/`);
 println(m?->group(1) == null, m?->group(2), m?->groupStart(1));
 
 // Flags.
-println(preg_test(`/HELLO/i`, "say hello"), preg_test(`/HELLO/`, "say hello"));
-println(len(preg_match_all(`/^\w+/m`, "one\ntwo\nthree")));
-println(preg_match(`/a.b/s`, "a\nb") != null, preg_match(`/a.b/`, "a\nb") == null);
-println(preg_match(`/ (\d+) \s* (px|em) /x`, "width: 12 px")?->group(2));
-println(preg_match(`/a+/U`, "aaa")?->text, preg_match(`#/usr/(\w+)#`, "/usr/bin")?->group(1),
-    preg_match(`{a}`, "a")?->text);
+println(preg_test("say hello", `/HELLO/i`), preg_test("say hello", `/HELLO/`));
+println(len(preg_match_all("one\ntwo\nthree", `/^\w+/m`)));
+println(preg_match("a\nb", `/a.b/s`) != null, preg_match("a\nb", `/a.b/`) == null);
+println(preg_match("width: 12 px", `/ (\d+) \s* (px|em) /x`)?->group(2));
+println(preg_match("aaa", `/a+/U`)?->text, preg_match("/usr/bin", `#/usr/(\w+)#`)?->group(1),
+    preg_match("a", `{a}`)?->text);
 
 // Unicode: \w and \d know other scripts, and . is a whole character.
-println(preg_match(`/\w+/`, "  Ünïcödé!")?->text, len(preg_match(`/./`, "界")?->text ?? ""),
-    preg_test(`/^\p{Lu}/`, "Émile"));
+println(preg_match("  Ünïcödé!", `/\w+/`)?->text, len(preg_match("界", `/./`)?->text ?? ""),
+    preg_test("Émile", `/^\p{Lu}/`));
 
 // All matches, including empty ones, without looping forever.
-foreach (preg_match_all(`/#(\w+)/`, "#qiq and #php, #c") as tag) {
+foreach (preg_match_all("#qiq and #php, #c", `/#(\w+)/`) as tag) {
     println(tag->group(1), tag->start);
 }
-println(len(preg_match_all(`/x*/`, "axb")), len(preg_match_all(`/\d/`, "none")));
+println(len(preg_match_all("axb", `/x*/`)), len(preg_match_all("none", `/\d/`)));
 
 // Replacing.
-println(preg_replace(`/\s+/`, " ", "a   b \t\n c"));
-println(preg_replace(`/(\w+)@(\w+)/`, "$2 at $1, \\1 ${2} $$5 $0", "ada@home"));
-println(preg_replace(`/(?<first>\w+) (?<last>\w+)/`, "${last}, ${first}", "Ada Lovelace"));
-println(preg_replace(`/o/`, "0", "foo boo", 2), preg_replace(`/x*/`, "-", "abc"));
-println(preg_replace(`/(a)|b/`, "[$1]", "ab"));
-println(preg_replace_callback(`/\b[a-z]/`, fn(RegexMatch x) => strtoupper(x->text), "the quick fox"));
-println(preg_replace_callback(`/\d+/`, fn(RegexMatch x) => to_string(to_int(x->text) * 2), "3 apples, 10 pears", 1));
+println(preg_replace("a   b \t\n c", `/\s+/`, " "));
+println(preg_replace("ada@home", `/(\w+)@(\w+)/`, "$2 at $1, \\1 ${2} $$5 $0"));
+println(preg_replace("Ada Lovelace", `/(?<first>\w+) (?<last>\w+)/`, "${last}, ${first}"));
+println(preg_replace("foo boo", `/o/`, "0", 2), preg_replace("abc", `/x*/`, "-"));
+println(preg_replace("ab", `/(a)|b/`, "[$1]"));
+println(preg_replace_callback("the quick fox", `/\b[a-z]/`, fn(RegexMatch x) => strtoupper(x->text)));
+println(preg_replace_callback("3 apples, 10 pears", `/\d+/`, fn(RegexMatch x) => to_string(to_int(x->text) * 2), 1));
 
 // Splitting.
-println(preg_split(`/[\s,]+/`, "a, b  c,d"));
-println(preg_split(`/,/`, "a,,b,", skipEmpty: true), preg_split(`/,/`, "a,b,c,d", 2));
-println(preg_split(`//`, "abc", skipEmpty: true));
+println(preg_split("a, b  c,d", `/[\s,]+/`));
+println(preg_split("a,,b,", `/,/`, skipEmpty: true), preg_split("a,b,c,d", `/,/`, 2));
+println(preg_split("abc", `//`, skipEmpty: true));
 
 // Quoting.
 println(preg_quote("1.5*2 (x)? #/"), preg_quote("a/b", "/"));
-println(preg_test("/" + preg_quote("$9.99 (sale)") + "/", "now $9.99 (sale)!"));
+println(preg_test("now $9.99 (sale)!", "/" + preg_quote("$9.99 (sale)") + "/"));
 
 // Errors at run time, for patterns that aren't literals (a literal's
 // mistakes are compile errors).
 string[] bad = [`/(\d+/`, `/x/q`, `abc`, `/abc`, ``, `/[z-a]/`];
 foreach (bad as pattern) {
-    try { preg_match(pattern, "x"); } catch (RegexException e) { println("error:", e->getMessage()); }
+    try { preg_match("x", pattern); } catch (RegexException e) { println("error:", e->getMessage()); }
 }
-try { preg_match(`/(a+)+$/`, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab"); } catch (RegexException e) { println("error:", e->getMessage()); }
+try { preg_match("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab", `/(a+)+$/`); } catch (RegexException e) { println("error:", e->getMessage()); }
 string[] replacements = ["$2", "${nope}"];
-try { preg_replace(`/(a)/`, replacements[0], "a"); } catch (RegexException e) { println("error:", e->getMessage()); }
-try { preg_replace(`/(a)/`, replacements[1], "a"); } catch (RegexException e) { println("error:", e->getMessage()); }
-try { preg_match(`/(a)/`, "a")?->group(2); } catch (OutOfRangeException e) { println("error:", e->getMessage()); }
-try { preg_match(`/(a)/`, "a")?->named("x"); } catch (InvalidArgumentException e) { println("error:", e->getMessage()); }
-try { preg_match(`/a/`, "abc", 9); } catch (InvalidArgumentException e) { println("error:", e->getMessage()); }
+try { preg_replace("a", `/(a)/`, replacements[0]); } catch (RegexException e) { println("error:", e->getMessage()); }
+try { preg_replace("a", `/(a)/`, replacements[1]); } catch (RegexException e) { println("error:", e->getMessage()); }
+try { preg_match("a", `/(a)/`)?->group(2); } catch (OutOfRangeException e) { println("error:", e->getMessage()); }
+try { preg_match("a", `/(a)/`)?->named("x"); } catch (InvalidArgumentException e) { println("error:", e->getMessage()); }
+try { preg_match("abc", `/a/`, 9); } catch (InvalidArgumentException e) { println("error:", e->getMessage()); }
 
 // The cache: many patterns, and the same one many times.
 int total = 0;
 foreach (range(1, 5000) as n) {
-    if (preg_test("/^" + to_string(n % 4100) + "$/", to_string(n % 4100))) {
+    if (preg_test(to_string(n % 4100), "/^" + to_string(n % 4100) + "$/")) {
         total = total + 1;
     }
 }
@@ -80,8 +80,8 @@ println(total);
 // Replacing, checked against PHP: empty matches between multi-byte
 // characters, \K, two-digit groups, groups that took no part, and text
 // that isn't ASCII.
-println(preg_replace(`//`, "-", "éa界"), preg_replace(`/x*/`, "→", "éxxa"), preg_replace(`/a\Kb/`, "[$0]", "abab"));
-println(preg_replace(`/(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)(k)/`, "$11-${11}-$1-\\10-$10", "abcdefghijk"),
-    preg_replace(`/(x)?y/`, "<$1>", "y xy"));
-println(preg_replace(`/é/u`, "$$1 é→e", "café é"), preg_replace(`/b/`, "B", "abcb", 0),
-    preg_replace(`/b/`, "B", "abcb", 1));
+println(preg_replace("éa界", `//`, "-"), preg_replace("éxxa", `/x*/`, "→"), preg_replace("abab", `/a\Kb/`, "[$0]"));
+println(preg_replace("abcdefghijk", `/(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)(k)/`, "$11-${11}-$1-\\10-$10"),
+    preg_replace("y xy", `/(x)?y/`, "<$1>"));
+println(preg_replace("café é", `/é/u`, "$$1 é→e"), preg_replace("abcb", `/b/`, "B", 0),
+    preg_replace("abcb", `/b/`, "B", 1));

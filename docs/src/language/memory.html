@@ -27,7 +27,7 @@ int total = 0;
 int i = 0;
 while (i < 100000) {
     // Each round's array and strings are freed before the next round.
-    string[] words = explode(" ", "round " + to_string(i) + " of the loop");
+    string[] words = explode("round " + to_string(i) + " of the loop", " ");
     total += len(longest(words));
     i++;
 }

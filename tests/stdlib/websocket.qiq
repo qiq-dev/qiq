@@ -74,7 +74,7 @@ foreach (range(8) as t) {
 map[int, int] expected = {};
 bool intact = true;
 foreach (range(200) as n) {
-    string[] parts = explode(":", got(client->receive())->text());
+    string[] parts = explode(got(client->receive())->text(), ":");
     int t = to_int(parts[0]);
     int i = to_int(parts[1]);
     if (i != (expected[t] ?? 0) || len(parts[2]) != (i * 3571 + t * 977) % 90000) {

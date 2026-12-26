@@ -74,7 +74,7 @@ int k = 1;
 string w = words[k + 1];
 words[k + 1] = words[k * 3];
 words[k * 3] = w;
-println(implode("", words));
+println(implode(words, ""));
 
 int[] numbers = [5, 6, 7];
 int t = numbers[0];

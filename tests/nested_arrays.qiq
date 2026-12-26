@@ -24,14 +24,14 @@ function identity(int size): int[][] {
 }
 int[][] id = identity(3);
 foreach (id as row) {
-    println(implode(" ", [substr("01", row[0], 1), substr("01", row[1], 1), substr("01", row[2], 1)]));
+    println(implode([substr("01", row[0], 1), substr("01", row[1], 1), substr("01", row[2], 1)], " "));
 }
 
 // Parsing CSV text into rows of fields.
-string[] lines = explode("\n", "name,age\nada,36\nlin,29");
+string[] lines = explode("name,age\nada,36\nlin,29", "\n");
 string[][] table = new string[][3];
 foreach (lines as index => line) {
-    table[index] = explode(",", line);
+    table[index] = explode(line, ",");
 }
 println(table[2][0] + " is " + table[2][1]);
 

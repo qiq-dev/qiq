@@ -41,7 +41,7 @@ function work(int round): int {
     total = total + len(text);
 
     // Arrays and maps, including nested ones and reassignment.
-    string[] words = explode(" ", "the quick brown fox");
+    string[] words = explode("the quick brown fox", " ");
     map[string, int[]] lengths = {};
     foreach (words as word) {
         lengths[word] = [len(word), round];

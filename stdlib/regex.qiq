@@ -4,7 +4,7 @@
 //
 //   import preg_match, preg_replace, RegexMatch from "std/regex";
 //
-//   RegexMatch m = preg_match(`/(\d{4})-(\d{2})/`, "due 2026-11");
+//   RegexMatch m = preg_match("due 2026-11", `/(\d{4})-(\d{2})/`);
 //   if (m != null) { println(m->group(1)); }
 //
 // A pattern is written as in PHP: between delimiters, usually /, followed by
@@ -79,7 +79,7 @@ class RegexMatch {
     function namedGroups(): map[string, ?string] {
         map[string, ?string] named = {};
         foreach (this->names as number => name) {
-            if (name != "" && (!map_key_exists(name, named) || named[name] == null)) {
+            if (name != "" && (!map_key_exists(named, name) || named[name] == null)) {
                 named[name] = this->groups[number];
             }
         }
@@ -145,7 +145,7 @@ function __regex_matches(int count, ?string[] texts, int[] offsets, string[] nam
 
 // The first match of `pattern` in `subject`, searching from character
 // `offset`, or null if there is none.
-function preg_match(string pattern, string subject, int offset = 0): ?RegexMatch {
+function preg_match(string subject, string pattern, int offset = 0): ?RegexMatch {
     int handle = __regex_compile(pattern);
     string[] names = __regex_names(handle);
     int count = __regex_scan(handle, subject, offset, 1, 6);
@@ -161,7 +161,7 @@ function preg_match(string pattern, string subject, int offset = 0): ?RegexMatch
 
 // Every match of `pattern` in `subject`, in order, searching from character
 // `offset`. Matches don't overlap.
-function preg_match_all(string pattern, string subject, int offset = 0): RegexMatch[] {
+function preg_match_all(string subject, string pattern, int offset = 0): RegexMatch[] {
     int handle = __regex_compile(pattern);
     string[] names = __regex_names(handle);
     int count = __regex_scan(handle, subject, offset, -1, 6);
@@ -169,7 +169,7 @@ function preg_match_all(string pattern, string subject, int offset = 0): RegexMa
 }
 
 // Whether `pattern` matches anywhere in `subject`.
-function preg_test(string pattern, string subject): bool {
+function preg_test(string subject, string pattern): bool {
     int handle = __regex_compile(pattern);
     int count = __regex_scan(handle, subject, 0, 1, 0);
     __regex_texts();
@@ -181,13 +181,13 @@ function preg_test(string pattern, string subject): bool {
 // $1 (or ${1}, or \1) stands for the first group's text, $0 for the whole
 // match, ${name} for a named group, and $$ for a dollar sign. Replaces
 // every match, or the first `limit` if it isn't negative.
-function preg_replace(string pattern, string replacement, string subject, int limit = -1): string {
+function preg_replace(string subject, string pattern, string replacement, int limit = -1): string {
     return __regex_replace(__regex_compile(pattern), subject, replacement, limit);
 }
 
 // Replaces matches of `pattern` in `subject` with what `callback` returns
 // for each. Replaces every match, or the first `limit` if it isn't negative.
-function preg_replace_callback(string pattern, function(RegexMatch): string callback, string subject,
+function preg_replace_callback(string subject, string pattern, function(RegexMatch): string callback,
     int limit = -1): string {
     int handle = __regex_compile(pattern);
     string[] names = __regex_names(handle);
@@ -201,13 +201,13 @@ function preg_replace_callback(string pattern, function(RegexMatch): string call
         array_push(pieces, callback(match));
     }
     array_push(pieces, texts[count * (size + 1)] ?? "");
-    return implode("", pieces);
+    return implode(pieces, "");
 }
 
 // Splits `subject` at each match of `pattern`. With a `limit` above 0, it
 // returns at most that many pieces, the last holding the rest of the
 // subject. With `skipEmpty`, empty pieces are left out.
-function preg_split(string pattern, string subject, int limit = -1, bool skipEmpty = false): string[] {
+function preg_split(string subject, string pattern, int limit = -1, bool skipEmpty = false): string[] {
     int handle = __regex_compile(pattern);
     string[] names = __regex_names(handle);
     int matches = -1;
@@ -248,5 +248,5 @@ function preg_quote(string text, ?string delimiter = null): string {
         }
         array_push(pieces, character);
     }
-    return implode("", pieces);
+    return implode(pieces, "");
 }

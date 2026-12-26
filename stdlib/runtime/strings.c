@@ -661,7 +661,7 @@ bool qiq_stdlib_str_ends_with(const char *haystack, const char *needle) {
 
 // Replaces every occurrence of `search` in `subject` (PHP argument order).
 // Matching whole UTF-8 sequences byte-for-byte never splits a character.
-QIQ_GUARDED(char *, qiq_stdlib_str_replace, NULL, (const char *search, const char *replace, const char *subject), (search, replace, subject)) {
+QIQ_GUARDED(char *, qiq_stdlib_str_replace, NULL, (const char *subject, const char *search, const char *replace), (subject, search, replace)) {
     qiq_require_string(search);
     qiq_require_string(replace);
     qiq_require_string(subject);
@@ -777,7 +777,7 @@ static const char *qiq_find_separator(const char *start, const char *end, const 
     return memmem(start, (size_t)(end - start), separator, separator_length);
 }
 
-QIQ_GUARDED(void *, qiq_stdlib_explode, NULL, (const char *separator, const char *text, int64_t limit), (separator, text, limit)) {
+QIQ_GUARDED(void *, qiq_stdlib_explode, NULL, (const char *text, const char *separator, int64_t limit), (text, separator, limit)) {
     qiq_require_string(separator);
     qiq_require_string(text);
     size_t separator_length = qiq_validated_length(separator);
@@ -840,7 +840,7 @@ QIQ_GUARDED(void *, qiq_stdlib_str_split, NULL, (const char *text, int64_t lengt
     return pieces;
 }
 
-QIQ_GUARDED(char *, qiq_stdlib_implode, NULL, (const char *separator, void *pieces), (separator, pieces)) {
+QIQ_GUARDED(char *, qiq_stdlib_implode, NULL, (void *pieces, const char *separator), (pieces, separator)) {
     qiq_require_string(separator);
     if (pieces == NULL) qiq_throw(QIQ_RUNTIME_EXCEPTION, "array is null (declared without a value)");
     int64_t count = QIQ_ARRAY_LENGTH(pieces);

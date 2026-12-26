@@ -176,7 +176,7 @@ function http_build_query(map[string, string] fields): string {
     foreach (fields as name => value) {
         array_push(pairs, urlencode(name) + "=" + urlencode(value));
     }
-    return implode("&", pairs);
+    return implode(pairs, "&");
 }
 
 function __http_encode(string text, string safe, bool plus_for_space): string {
@@ -352,7 +352,7 @@ function __http_send(string method, string url, ?string body, map[string, string
             if (line == null) {
                 throw new NetworkException(parts[1] + " closed the connection without responding");
             }
-            string[] words = explode(" ", line, 3);
+            string[] words = explode(line, " ", 3);
             if (len(words) < 2 || !str_starts_with(words[0], "HTTP/")) {
                 throw new NetworkException("invalid response from " + parts[1] + ": " + line);
             }

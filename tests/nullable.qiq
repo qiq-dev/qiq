@@ -40,7 +40,7 @@ foreach (readings as reading) {
     }
     sum += reading;
 }
-println(sum, len(readings), in_array(null, readings), array_search(7, readings));
+println(sum, len(readings), in_array(readings, null), array_search(readings, 7));
 
 // Functions, defaults, properties, and maps.
 function halve(int n): ?int {

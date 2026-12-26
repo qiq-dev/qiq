@@ -145,7 +145,7 @@ Hey, Lin!
 
 ```qiq
 function join(string separator, string ...parts): string {
-    return implode(separator, parts);
+    return implode(parts, separator);
 }
 println(join("/", "usr", "local", "bin"));
 string[] path = ["home", "ada"];

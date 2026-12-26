@@ -20,7 +20,7 @@ println(settings["theme"]);
 
 // Without a declared type, the type comes from the contents.
 words = ["x", "y"];
-println(implode("+", words));
+println(implode(words, "+"));
 scores = {"ada" => 1.5};
 println(scores["ada"]);
 foreach ([3, 1, 2] as value) { println(value); }
@@ -33,7 +33,7 @@ ages = {};
 function empty(): string[] {
     return [];
 }
-println(implode(",", empty()) == "");
+println(implode(empty(), ",") == "");
 
 // Nested: map values can be arrays or maps.
 map[string, int[]] groups = {"small" => [1, 2], "none" => []};

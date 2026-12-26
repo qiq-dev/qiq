@@ -8,7 +8,7 @@ map[int, int] m = {};
 // Looked up while missing, then added; looked up again, then changed.
 println(m[5] ?? -1);
 m[5] = (m[5] ?? 0) + 1;
-println(m[5] ?? -1, map_key_exists(5, m));
+println(m[5] ?? -1, map_key_exists(m, 5));
 m[5] = (m[5] ?? 0) + 1;
 m[5] += 10;
 println(m[5]);
@@ -16,9 +16,9 @@ println(m[5]);
 // Removed right after a lookup: a lookup after that sees it gone, and
 // adding it again puts it last.
 m[6] = 60;
-println(map_key_exists(5, m));
+println(map_key_exists(m, 5));
 unset(m[5]);
-println(map_key_exists(5, m), m[5] ?? -1, len(m));
+println(map_key_exists(m, 5), m[5] ?? -1, len(m));
 m[5] = 7;
 string order = "";
 foreach (map_keys(m) as key) {
@@ -42,7 +42,7 @@ println(m[6]);
 // Adding enough keys to grow the map, each looked up just before.
 int i = 0;
 while (i < 1000) {
-    if (!map_key_exists(i * 7, m)) {
+    if (!map_key_exists(m, i * 7)) {
         m[i * 7] = i;
     }
     i++;
@@ -62,7 +62,7 @@ while (i < 3000) {
     m[100000 + i] = (m[100000 + i] ?? 0) + i;
     i++;
 }
-println(len(m), m[0], m[70], m[102999], map_key_exists(14, m));
+println(len(m), m[0], m[70], m[102999], map_key_exists(m, 14));
 
 // Bool and double keys, including 0.0 and -0.0, which are the same key.
 map[bool, string] flags = {};
@@ -100,7 +100,7 @@ function strings(): void {
         if (i % 3 == 0) {
             unset(seen[key]);
         }
-        if (map_key_exists(key, seen) && seen[key] > 2) {
+        if (map_key_exists(seen, key) && seen[key] > 2) {
             println("WRONG for", key);
         }
         i++;
@@ -141,7 +141,7 @@ function shortKeys(): void {
     while (i < len(keys)) {
         // Rebuilt from bytes, so not the stored string itself.
         string fresh = "" + keys[i] + "";
-        if (m[fresh] != i || !map_key_exists(fresh, m)) {
+        if (m[fresh] != i || !map_key_exists(m, fresh)) {
             right = false;
             println("WRONG for", keys[i]);
         }
@@ -149,7 +149,7 @@ function shortKeys(): void {
     }
     println("short keys", right, len(m));
     foreach (["abcdefgx", "abcdefgh!", "abcde", "abcdefgi", "b", "日", "x\tz"] as absent) {
-        if (map_key_exists("" + absent, m)) {
+        if (map_key_exists(m, "" + absent)) {
             println("WRONG: found", absent);
         }
     }
@@ -192,7 +192,7 @@ while (step < 200000) {
         model[key] = present[key] ? model[key] + 1 : 1;
         present[key] = true;
     } else if (action == 2) {
-        if (map_key_exists(key, checked) != present[key] || (present[key] && checked[key] != model[key])) {
+        if (map_key_exists(checked, key) != present[key] || (present[key] && checked[key] != model[key])) {
             println("WRONG at step", step);
         }
     } else if (action == 3) {

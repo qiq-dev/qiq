@@ -96,7 +96,7 @@ PrivateKey rsa = PrivateKey::fromPem(RSA_KEY);
 PublicKey rsaPublic = PublicKey::fromPem(RSA_PUBLIC);
 byte[] signedByQiq = string_to_bytes("signed by qiq");
 byte[] rsaSignature = rsa->sign(signedByQiq);
-println(rsa->type(), rsaPublic->type(), len(rsaSignature), bin2hex(hash_bytes("sha256", rsaSignature)));
+println(rsa->type(), rsaPublic->type(), len(rsaSignature), bin2hex(hash_bytes(rsaSignature, "sha256")));
 println(rsaPublic->verify(signedByQiq, rsaSignature),
     rsaPublic->verify(signedByPython, base64_decode_bytes(PYTHON_RSA_SIGNATURE)),
     rsaPublic->verify(signedByPython, rsaSignature), rsaPublic->verify(signedByQiq, rsaSignature[:255]),

@@ -21,16 +21,16 @@ extern function md5(string text): string;
 // The SHA-1 digest of `text`, in hex.
 extern function sha1(string text): string;
 
-// The digest of `text` with `algorithm`, in hex: hash("sha256", text).
-extern function hash(string algorithm, string text): string;
+// The digest of `text` with `algorithm`, in hex: hash(text, "sha256").
+extern function hash(string text, string algorithm): string;
 
-// The HMAC of `text` with `key` (PHP's argument order), in hex: for signing
+// The HMAC of `text` with `key`, in hex: for signing
 // messages, such as webhooks and API requests.
-extern function hash_hmac(string algorithm, string text, string key): string;
+extern function hash_hmac(string text, string key, string algorithm): string;
 
 // The digest of `data` with `algorithm`, as raw bytes: for binary data, such
-// as hash_bytes("sha256", file_get_bytes(path)).
-extern function hash_bytes(string algorithm, byte[] data): byte[];
+// as hash_bytes(file_get_bytes(path), "sha256").
+extern function hash_bytes(byte[] data, string algorithm): byte[];
 
 // Bytes as lowercase hex, two digits per byte: bin2hex([1, 171]) is "01ab".
 extern function bin2hex(byte[] data): string;
@@ -225,7 +225,7 @@ extern function __box_open(byte[] seed, byte[] sealed): byte[];
 // URL-safe base64 without padding, for sealText and encrypt_text.
 function __base64url(byte[] data): string {
     // '=' only appears as padding.
-    return str_replace("=", "", str_replace("/", "_", str_replace("+", "-", base64_encode_bytes(data))));
+    return str_replace(str_replace(str_replace(base64_encode_bytes(data), "+", "-"), "/", "_"), "=", "");
 }
 
 // A private key for opening sealed boxes. Keep it secret: anyone with it

@@ -329,7 +329,7 @@ function groupBy<T, K: key>(T[] items, function(T): K keyOf): map[K, T[]] {
     map[K, T[]] groups = {};
     foreach (items as item) {
         K k = keyOf(item);
-        if (!map_key_exists(k, groups)) {
+        if (!map_key_exists(groups, k)) {
             groups[k] = [];
         }
         array_push(groups[k], item);

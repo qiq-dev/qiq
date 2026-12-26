@@ -107,7 +107,7 @@ final class __Result {
         // Empty until built: there are more than 8 columns here.
         if (len(this->positions) == 0) {
             foreach (this->columns as index => name) {
-                if (!map_key_exists(name, this->positions)) {
+                if (!map_key_exists(this->positions, name)) {
                     this->positions[name] = index;
                 }
             }
@@ -133,7 +133,7 @@ final class Row {
         int position = this->result->position(column);
         if (position < 0) {
             throw new DatabaseException(sprintf("the result has no column '%s'; its columns are: %s", column,
-                implode(", ", this->result->columns)));
+                implode(this->result->columns, ", ")));
         }
         return this->first + position;
     }
@@ -362,7 +362,7 @@ final class Row {
     function toMap(): map[string, ?string] {
         map[string, ?string] row = {};
         foreach (this->result->columns as index => name) {
-            if (map_key_exists(name, row)) {
+            if (map_key_exists(row, name)) {
                 continue;
             }
             int cell = this->first + index;

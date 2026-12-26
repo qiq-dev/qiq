@@ -21,7 +21,7 @@ class Page implements Template {
     }
 
     function getHtml(string template): string {
-        return str_replace("{title}", this->title, template);
+        return str_replace(template, "{title}", this->title);
     }
 }
 ```

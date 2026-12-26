@@ -53,13 +53,13 @@ println(names);
 ```qiq
 map[string, int] stock = {"apples" => 3, "pears" => 0, "plums" => 12};
 
-if (map_key_exists("pears", stock)) {
+if (map_key_exists(stock, "pears")) {
     println("pears are listed");
 }
 int kiwis = stock["kiwis"] ?? 0;     // a default instead of KeyNotFoundException
 unset(stock["pears"]);               // no error if the key isn't there
 println(stock, kiwis);
-println(map_keys(stock), map_values(stock), in_map(12, stock));
+println(map_keys(stock), map_values(stock), in_map(stock, 12));
 ```
 ```output
 pears are listed
@@ -68,7 +68,7 @@ pears are listed
 ```
 
 <ul>
-<li><a href="function.map-key-exists.html"><code>map_key_exists(key, map)</code></a> tests for a key, and <a href="function.in-map.html"><code>in_map(value, map)</code></a> for a value.</li>
+<li><a href="function.map-key-exists.html"><code>map_key_exists(map, key)</code></a> tests for a key, and <a href="function.in-map.html"><code>in_map(map, value)</code></a> for a value.</li>
 <li><code>map[key] ?? default</code> reads a key, or gives <code>default</code> when the key is missing (or its value is <code>null</code>); see <a href="operators.html">Operators</a>.</li>
 <li><a href="function.unset.html"><code>unset(map[key])</code></a> removes an entry.</li>
 <li><a href="function.map-keys.html"><code>map_keys</code></a> and <a href="function.map-values.html"><code>map_values</code></a> return the keys and values as arrays, in order.</li>

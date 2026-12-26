@@ -5306,6 +5306,54 @@ struct FinallyContext {
     loop_depth: usize,
 }
 
+/// Catches the stdlib calls most often written in PHP's argument order,
+/// which qiq changed to put the value worked on first, where the arguments
+/// have the same type and so would otherwise compile: a regex pattern
+/// literal first (`preg_match(`/\d+/`, text)`), an algorithm name first
+/// (`hash("sha256", text)`), or a short separator first (`explode(",", line)`).
+/// Each is an error only when the literal can't sensibly be the first argument
+/// in qiq's order.
+fn check_php_argument_order(function: &str, arguments: &[(usize, &Expr)]) -> Result<(), String> {
+    let literal = |parameter: usize| {
+        arguments.iter().find(|(index, _)| *index == parameter).and_then(|(_, argument)| match argument {
+            Expr::Text(text) => Some(text.as_str()),
+            _ => None,
+        })
+    };
+    let is_pattern = |text: &str| crate::regex_check::check_pattern(text).is_ok();
+    match function {
+        "preg_match" | "preg_match_all" | "preg_test" | "preg_split" | "preg_replace" | "preg_replace_callback" => {
+            let first_is_pattern = literal(0).is_some_and(is_pattern);
+            let second_is_pattern = literal(1).is_some_and(is_pattern);
+            if first_is_pattern && !second_is_pattern {
+                let usage = match function {
+                    "preg_replace" => "preg_replace(subject, pattern, replacement)",
+                    "preg_replace_callback" => "preg_replace_callback(subject, pattern, callback)",
+                    other => return Err(format!("{other} takes the subject first and the pattern second, unlike PHP: {other}(subject, pattern)")),
+                };
+                return Err(format!("{function} takes the subject first, unlike PHP: {usage}"));
+            }
+        }
+        "hash" | "hash_hmac" => {
+            const ALGORITHMS: [&str; 6] = ["md5", "sha1", "sha224", "sha256", "sha384", "sha512"];
+            let last = if function == "hash" { 1 } else { 2 };
+            let algorithm = |text: &str| ALGORITHMS.contains(&text.to_ascii_lowercase().as_str());
+            if literal(0).is_some_and(algorithm) && !literal(last).is_some_and(algorithm) {
+                let usage = if function == "hash" { "hash(text, algorithm)" } else { "hash_hmac(text, key, algorithm)" };
+                return Err(format!("{function} takes the algorithm last, unlike PHP: {usage}"));
+            }
+        }
+        "explode" => {
+            let separator_like = |text: &str| !text.is_empty() && text.chars().count() <= 2 && !text.chars().any(char::is_alphanumeric);
+            if literal(0).is_some_and(separator_like) && literal(1).is_none() {
+                return Err("explode takes the text first and the separator second, unlike PHP: explode(text, separator)".to_string());
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 /// For a call to a std/regex function: checks a pattern written as a
 /// literal, and a preg_replace replacement written as one, so mistakes are
 /// compile errors rather than a RegexException when the line runs.
@@ -5321,10 +5369,12 @@ fn check_regex_literals(function: &str, arguments: &[(usize, &Expr)]) -> Result<
             _ => None,
         })
     };
-    let Some(pattern) = literal(0) else { return Ok(()) };
+    // preg_*(subject, pattern, ...): the pattern is second, and a
+    // preg_replace replacement third.
+    let Some(pattern) = literal(1) else { return Ok(()) };
     let checked = crate::regex_check::check_pattern(pattern)?;
     if function == "preg_replace" {
-        if let Some(replacement) = literal(1) {
+        if let Some(replacement) = literal(2) {
             crate::regex_check::check_replacement(replacement, &checked)?;
         }
     }
@@ -13720,8 +13770,8 @@ impl Emitter {
         Ok(self.own(Value { value_type, operand: object, slot: None }))
     }
 
-    /// The map functions: `map_key_exists(key, map)`, `map_keys(map)`,
-    /// `map_values(map)`, `in_map(value, map)`, and `unset(map[key])`. Built
+    /// The map functions: `map_key_exists(map, key)`, `map_keys(map)`,
+    /// `map_values(map)`, `in_map(map, value)`, and `unset(map[key])`. Built
     /// in because they work with any key and value types.
     /// sort, rsort, usort, in_array, array_search, array_slice, array_reverse,
     /// array_unique, and array_sum, done by the runtime (array.c) on the
@@ -13771,7 +13821,7 @@ impl Emitter {
         }
         let (fewest, most, usage) = match name {
             "usort" => (2, 2, "an array and a comparison function"),
-            "in_array" | "array_search" => (2, 2, "a value and an array"),
+            "in_array" | "array_search" => (2, 2, "an array and a value"),
             "array_slice" => (2, 3, "an array, an offset, and optionally a length"),
             SLICE => (3, 3, "an array, a start, and an end"),
             _ => (1, 1, "an array"),
@@ -13779,16 +13829,18 @@ impl Emitter {
         if arguments.len() < fewest || arguments.len() > most {
             return Err(format!("{name} expects {usage}, found {} argument{}", arguments.len(), if arguments.len() == 1 { "" } else { "s" }));
         }
-        // in_array(value, array): the value first, as in PHP.
-        let (array_expression, value_expression) = if matches!(name, "in_array" | "array_search") { (&arguments[1], Some(&arguments[0])) } else { (&arguments[0], None) };
-        let value = match value_expression {
-            Some(expression) => Some(self.emit_expression(expression, variables, body)?),
-            None => None,
+        // in_array(array, value): the array first, so its element type
+        // decides how the value is read (null, an int literal for a double).
+        let looks_for = matches!(name, "in_array" | "array_search");
+        let array = if looks_for && is_pure(&arguments[1]) {
+            self.emit_borrowed(&arguments[0], None, variables, body)?
+        } else {
+            self.emit_expression(&arguments[0], variables, body)?
         };
-        let array = self.emit_expression(array_expression, variables, body)?;
         let Some(element) = self.element_of(array.value_type) else {
             return Err(format!("{name} expects an array, found {}", self.type_name(array.value_type)));
         };
+        let value = if looks_for { Some(self.emit_borrowed(&arguments[1], Some(element), variables, body)?) } else { None };
         // Looking for an int (or null) among ?ints.
         let value = match (value, element) {
             (Some(value), ValueType::Nullable(scalar)) if value.value_type == scalar.value_type() => Some(self.emit_box(&value, body)),
@@ -14220,36 +14272,19 @@ impl Emitter {
                 Ok(self.own(result(array_type, array)))
             }
             _ => {
-                // map_key_exists(key, map) and in_map(value, map): the value
-                // looked for comes first, as in PHP.
-                let map = {
-                    // Evaluated in order, but the map's type decides how the
-                    // first argument is read (e.g. a null literal).
-                    let first = arguments[0].clone();
-                    let looked_for_first = !matches!(first, Expr::Null | Expr::ArrayLiteral(_) | Expr::MapLiteral(_));
-                    if looked_for_first {
-                        None
-                    } else {
-                        Some(self.emit_expression(&arguments[1], variables, body)?)
-                    }
-                };
-                let (looked_for, map) = match map {
-                    Some(map) => {
-                        let signature = map_signature(self, &map)?;
-                        let expected = if name == "in_map" { signature.value_type } else { signature.key_type };
-                        (self.emit_expecting(&arguments[0], Some(expected), variables, body)?, map)
-                    }
-                    None => {
-                        // Borrowed when evaluating the map can't change anything.
-                        let looked_for = if is_pure(&arguments[1]) {
-                            self.emit_borrowed(&arguments[0], None, variables, body)?
-                        } else {
-                            self.emit_expression(&arguments[0], variables, body)?
-                        };
-                        (looked_for, self.emit_expression(&arguments[1], variables, body)?)
-                    }
+                // map_key_exists(map, key) and in_map(map, value): the map
+                // first, so its type decides how the second argument is read
+                // (a null or [] literal, an int literal for a double). The
+                // map is borrowed when evaluating the second can't change
+                // anything; the second always is, as the lookup uses it at once.
+                let map = if is_pure(&arguments[1]) {
+                    self.emit_borrowed(&arguments[0], None, variables, body)?
+                } else {
+                    self.emit_expression(&arguments[0], variables, body)?
                 };
                 let signature = map_signature(self, &map)?;
+                let expected = if name == "in_map" { signature.value_type } else { signature.key_type };
+                let looked_for = self.emit_borrowed(&arguments[1], Some(expected), variables, body)?;
                 let register = self.new_register();
                 if name == "map_key_exists" {
                     if looked_for.value_type != signature.key_type {
@@ -17311,7 +17346,12 @@ impl Emitter {
                 let arguments = Self::pack_variadic_arguments(&parameters, arguments, &callee_name)?;
                 let resolved = Self::resolve_arguments(&parameters, &arguments, &callee_name)?;
                 if let Some(function) = symbol.strip_prefix("qiq.stdlib.regex.") {
+                    check_php_argument_order(function, &resolved)?;
                     check_regex_literals(function, &resolved)?;
+                }
+                // hash, hash_hmac, and explode are externs, named for their C functions.
+                if let Some(function) = symbol.strip_prefix("qiq_stdlib_") {
+                    check_php_argument_order(function, &resolved)?;
                 }
                 self.borrow_arguments = self.harmless.contains(&symbol);
                 let operands = self.emit_arguments(
@@ -20910,13 +20950,13 @@ mod tests {
     #[test]
     fn compiles_regex_functions() {
         let source = "import preg_match, preg_match_all, preg_replace, preg_replace_callback, preg_split, preg_quote, preg_test, RegexMatch from \"std/regex\";\n\
-            ?RegexMatch m = preg_match(`/(\\d+)/`, \"a1\");\n\
+            ?RegexMatch m = preg_match(\"a1\", `/(\\d+)/`);\n\
             if (m != null) { print(m->text, m->group(1), m->start, m->groups); }\n\
-            print(len(preg_match_all(`/a/i`, \"Aa\")), preg_test(`/a/`, \"a\"), preg_quote(\"a.b\"));\n\
-            print(preg_replace(`/a/`, \"$0$0\", \"a\"), preg_split(`/,/`, \"a,b\", skipEmpty: true));\n\
-            print(preg_replace_callback(`/\\w/`, fn(RegexMatch x) => strtoupper(x->text), \"ab\"));\n\
+            print(len(preg_match_all(\"Aa\", `/a/i`)), preg_test(\"a\", `/a/`), preg_quote(\"a.b\"));\n\
+            print(preg_replace(\"a\", `/a/`, \"$0$0\"), preg_split(\"a,b\", `/,/`, skipEmpty: true));\n\
+            print(preg_replace_callback(\"ab\", `/\\w/`, fn(RegexMatch x) => strtoupper(x->text)));\n\
             string open = `/(/`;\n\
-            try { preg_match(open, \"\"); } catch (RegexException e) { print(e->getMessage()); }";
+            try { preg_match(\"\", open); } catch (RegexException e) { print(e->getMessage()); }";
         let ir = compile_source(source).unwrap();
         assert!(ir.contains("@qiq_stdlib___regex_scan"));
         // A pattern without a subject is a type error.
@@ -20925,7 +20965,7 @@ mod tests {
 
     #[test]
     fn array_basics_check_their_types() {
-        assert!(compile_source("int[] a = sort([3, 1]); string[] b = rsort([\"x\"]); bool f = in_array(1, [1]); int i = array_search(\"a\", [\"a\"]); int[] s = array_slice([1, 2], 1); int[] r = array_reverse([1]); double d = array_sum([1.5]); int[] u = array_unique([1, 1]);").is_ok());
+        assert!(compile_source("int[] a = sort([3, 1]); string[] b = rsort([\"x\"]); bool f = in_array([1], 1); int i = array_search([\"a\"], \"a\"); int[] s = array_slice([1, 2], 1); int[] r = array_reverse([1]); double d = array_sum([1.5]); int[] u = array_unique([1, 1]);").is_ok());
         let ir = compile_source("class P { public int n; } P[] p = []; P[] q = usort(p, fn(a, b) => a->n - b->n); int[] r = usort([1], fn(x, y) => x - y);").unwrap();
         // One comparison adapter per comparison written in place, calling it
         // directly.
@@ -20938,7 +20978,7 @@ mod tests {
         assert_eq!(ir.matches("%result = call i64 %function(").count(), 1, "{ir}");
         let error = |source: &str| compile_source(source).unwrap_err();
         assert!(error("print(sort([[1], [2]]));").contains("for other types, use usort with a comparison function"));
-        assert!(error("print(in_array(\"1\", [1, 2]));").contains("in_array looks for an int in a int[], found string"));
+        assert!(error("print(in_array([1, 2], \"1\"));").contains("in_array looks for an int in a int[], found string"));
         assert!(error("print(usort([1], fn(a) => 1));").contains("usort's callback takes 2 parameters (int, int)"));
         assert!(error("print(array_sum([\"a\"]));").contains("array_sum adds ints or doubles (or their ? forms), found string[]"));
     }
@@ -21168,30 +21208,30 @@ mod tests {
             compile_source(&format!("import preg_match, preg_match_all, preg_test, preg_replace, preg_split from \"std/regex\";\n{call};"))
                 .unwrap_err()
         };
-        assert_eq!(error("preg_match(`/(\\d+/`, \"x\")"), "2:1: invalid regular expression /(\\d+/: missing closing parenthesis at offset 4");
-        assert_eq!(error("preg_test(`/x/q`, \"x\")"), "2:1: unknown flag 'q' in /x/q; the flags are i, m, s, x, u, U, D, A, n, and J");
-        assert_eq!(error("preg_split(`abc`, \"x\")"), "2:1: the delimiter can't be a letter, digit, or backslash: write the pattern between delimiters, as in \"/abc/\"");
-        assert_eq!(error("preg_match_all(`/abc`, \"x\")"), "2:1: no ending delimiter '/' in /abc");
-        assert_eq!(error("preg_match(``, \"x\")"), "2:1: empty regular expression; write it between delimiters, as in `/\\d+/`");
+        assert_eq!(error("preg_match(\"x\", `/(\\d+/`)"), "2:1: invalid regular expression /(\\d+/: missing closing parenthesis at offset 4");
+        assert_eq!(error("preg_test(\"x\", `/x/q`)"), "2:1: unknown flag 'q' in /x/q; the flags are i, m, s, x, u, U, D, A, n, and J");
+        assert_eq!(error("preg_split(\"x\", `abc`)"), "2:1: the delimiter can't be a letter, digit, or backslash: write the pattern between delimiters, as in \"/abc/\"");
+        assert_eq!(error("preg_match_all(\"x\", `/abc`)"), "2:1: no ending delimiter '/' in /abc");
+        assert_eq!(error("preg_match(\"x\", ``)"), "2:1: empty regular expression; write it between delimiters, as in `/\\d+/`");
         // Offsets count characters, before and in the pattern.
-        assert_eq!(error("preg_match(`/é[z-a]/`, \"x\")"), "2:1: invalid regular expression /é[z-a]/: range out of order in character class at offset 5");
+        assert_eq!(error("preg_match(\"x\", `/é[z-a]/`)"), "2:1: invalid regular expression /é[z-a]/: range out of order in character class at offset 5");
         // Named arguments, and the replacement of preg_replace.
         assert_eq!(error("preg_match(subject: \"x\", pattern: `/[/`)").contains("missing terminating ]"), true);
-        assert_eq!(error("preg_replace(`/(a)(b)/`, \"$3\", \"ab\")"), "2:1: the replacement refers to group 3, but the pattern has 2 group(s)");
-        assert_eq!(error("preg_replace(`/(?<x>a)/`, \"${y}\", \"a\")"), "2:1: the replacement refers to a group named 'y', which the pattern doesn't have");
-        assert_eq!(error("preg_replace(`/a/`, \"${0\", \"a\")"), "2:1: the replacement has a '${' without a closing '}'");
+        assert_eq!(error("preg_replace(\"ab\", `/(a)(b)/`, \"$3\")"), "2:1: the replacement refers to group 3, but the pattern has 2 group(s)");
+        assert_eq!(error("preg_replace(\"a\", `/(?<x>a)/`, \"${y}\")"), "2:1: the replacement refers to a group named 'y', which the pattern doesn't have");
+        assert_eq!(error("preg_replace(\"a\", `/a/`, \"${0\")"), "2:1: the replacement has a '${' without a closing '}'");
 
         // Valid patterns and replacements, including ones the checks must
         // not misread.
         let fine = "import preg_match, preg_replace from \"std/regex\";\n\
-            print(preg_match(`#^/a/(\\d+)$#i`, \"/a/1\"), preg_match(`{a{2}}`, \"aa\"), preg_match(`/\\//`, \"/\"));\n\
-            print(preg_replace(`/(?<x>a)(b)/`, \"$$1 $0 $2 \\\\1 ${2} ${x} $12\", \"ab\"));";
+            print(preg_match(\"/a/1\", `#^/a/(\\d+)$#i`), preg_match(\"aa\", `{a{2}}`), preg_match(\"/\", `/\\//`));\n\
+            print(preg_replace(\"ab\", `/(?<x>a)(b)/`, \"$$1 $0 $2 \\\\1 ${2} ${x} $12\"));";
         let fine = fine.replace("$12", "$1");
         assert!(compile_source(&fine).is_ok(), "{:?}", compile_source(&fine).err());
         // Patterns that aren't literals are checked when the program runs;
         // a function of your own named preg_match isn't checked at all.
-        assert!(compile_source("import preg_match from \"std/regex\";\nstring p = `/(/`; print(preg_match(p, \"x\") == null);").is_ok());
-        assert!(compile_source("function preg_match(string a, string b): bool { return true; } print(preg_match(`/(/`, \"x\"));").is_ok());
+        assert!(compile_source("import preg_match from \"std/regex\";\nstring p = `/(/`; print(preg_match(\"x\", p) == null);").is_ok());
+        assert!(compile_source("function preg_match(string a, string b): bool { return true; } print(preg_match(\"x\", `/(/`));").is_ok());
     }
 
     #[test]
@@ -22614,7 +22654,7 @@ mod tests {
 
     #[test]
     fn map_functions_work_with_any_key_and_value_types() {
-        let main = main_ir(&compile_source("map[string, int[]] m = {}; bool a = map_key_exists(\"k\", m); string[] ks = map_keys(m); int[][] vs = map_values(m); bool b = in_map([1], m); unset(m[\"k\"]);").unwrap()).to_string();
+        let main = main_ir(&compile_source("map[string, int[]] m = {}; bool a = map_key_exists(m, \"k\"); string[] ks = map_keys(m); int[][] vs = map_values(m); bool b = in_map(m, [1]); unset(m[\"k\"]);").unwrap()).to_string();
         assert!(main.contains("call zeroext i1 @qiq_map_has(ptr"), "{main}");
         assert!(main.contains("call ptr @qiq_map_keys(ptr") && main.contains(", i64 8, i32 1)"), "{main}");
         // map_values of int[] values: elements are references that can't cycle.
@@ -22623,8 +22663,8 @@ mod tests {
         assert!(main.contains("call void @qiq_map_remove(ptr"), "{main}");
         for (source, error) in [
             ("int[] xs = [1]; unset(xs[0]);", "unset can't remove array elements"),
-            ("map[string, int] m = {}; bool b = map_key_exists(1, m);", "map key requires string, found int"),
-            ("map[string, int] m = {}; bool b = in_map(\"a\", m);", "in_map: this map's values are int, found string"),
+            ("map[string, int] m = {}; bool b = map_key_exists(m, 1);", "map key requires string, found int"),
+            ("map[string, int] m = {}; bool b = in_map(m, \"a\");", "in_map: this map's values are int, found string"),
             ("int[] k = map_keys([1]);", "map_keys expects a map, found int[]"),
             ("map[string, int] m = {}; unset(m);", "unset expects a map entry"),
         ] {
@@ -22765,7 +22805,7 @@ mod tests {
         );
         assert_eq!(compile_source("import __socket_close from \"std/net\";").unwrap_err(), "1:8: 'std/net' does not declare '__socket_close'");
         // std/crypto: hashing, with its names free when it isn't imported.
-        let crypto = compile_source("import sha1, hash_hmac, hash_bytes, bin2hex from \"std/crypto\"; string a = sha1(\"x\"); string b = hash_hmac(\"sha256\", \"m\", \"k\"); string c = bin2hex(hash_bytes(\"md5\", [1]));").unwrap();
+        let crypto = compile_source("import sha1, hash_hmac, hash_bytes, bin2hex from \"std/crypto\"; string a = sha1(\"x\"); string b = hash_hmac(\"m\", \"k\", \"sha256\"); string c = bin2hex(hash_bytes([1], \"md5\"));").unwrap();
         let base64 = compile_source("import base64_encode, base64_decode_bytes from \"std/crypto\"; byte[] b = base64_decode_bytes(base64_encode(\"x\"));").unwrap();
         assert!(base64.contains("@qiq_stdlib_base64_encode(") && base64.contains("@qiq_stdlib_base64_decode_bytes("), "{base64}");
         assert_eq!(
@@ -24398,6 +24438,32 @@ mod tests {
     }
 
     #[test]
+    fn catches_calls_in_php_argument_order() {
+        let rejected = [
+            ("import preg_match from \"std/regex\"; string t = \"a1\"; print(preg_match(`/\\d/`, t) != null);", "preg_match takes the subject first"),
+            ("import preg_replace from \"std/regex\"; string t = \"a1\"; print(preg_replace(`/\\d/`, \"x\", t));", "preg_replace takes the subject first"),
+            ("import hash from \"std/crypto\"; string t = \"x\"; print(hash(\"sha256\", t));", "hash takes the algorithm last"),
+            ("import hash_hmac from \"std/crypto\"; string t = \"x\"; print(hash_hmac(\"SHA256\", t, \"key\"));", "hash_hmac takes the algorithm last"),
+            ("string line = \"a,b\"; print(explode(\",\", line));", "explode takes the text first"),
+            ("string line = \"a,b\"; print(in_array(\"a\", explode(line, \",\")));", "in_array expects an array, found string"),
+        ];
+        for (source, message) in rejected {
+            let error = compile_source(source).unwrap_err();
+            assert!(error.contains(message), "{source}: expected '{message}', got '{error}'");
+        }
+        // qiq's order, named arguments, and literals that can't be PHP's order.
+        let accepted = [
+            "import preg_match, preg_test from \"std/regex\"; string t = \"a1\"; print(preg_match(t, `/\\d/`) != null, preg_test(\"/usr/bin\", `/bin/`));",
+            "import preg_match from \"std/regex\"; string t = \"a1\"; print(preg_match(pattern: `/\\d/`, subject: t) != null);",
+            "import hash from \"std/crypto\"; string a = \"md5\"; print(hash(a, \"sha256\"), hash(\"x\", \"sha256\"), hash(\"sha256\", \"md5\"));",
+            "string sep = \",\"; print(explode(\"a,b\", sep), explode(separator: \",\", text: sep));",
+        ];
+        for source in accepted {
+            compile_source(source).unwrap_or_else(|error| panic!("{source}: {error}"));
+        }
+    }
+
+    #[test]
     fn int_literals_stand_for_doubles_where_doubles_go() {
         let accepted = [
             "double d = 2; print(d);",
@@ -24576,7 +24642,7 @@ mod tests {
 
     #[test]
     fn array_stdlib_functions_take_and_return_arrays() {
-        let ir = compile_source("import file, scandir from \"std/file\"; string[] parts = explode(\",\", \"a,b\"); string joined = implode(\"-\", parts); string[] lines = file(\"x\"); string[] names = scandir(\".\");").unwrap();
+        let ir = compile_source("import file, scandir from \"std/file\"; string[] parts = explode(\"a,b\", \",\"); string joined = implode(parts, \"-\"); string[] lines = file(\"x\"); string[] names = scandir(\".\");").unwrap();
         assert!(ir.contains("declare ptr @qiq_stdlib_explode(ptr, ptr, i64)"));
         assert!(ir.contains("declare ptr @qiq_stdlib_implode(ptr, ptr)"));
         assert!(ir.contains("declare ptr @qiq_stdlib_file(ptr)"));
@@ -24592,7 +24658,7 @@ mod tests {
         // xs lives in a stack slot; the assignment stores the other array's pointer there.
         assert!(main_ir(&ir).contains("store ptr %v"), "{ir}");
         assert!(ir.contains("define void @f(ptr %arg0)"));
-        assert!(compile_source("string[] later; later = explode(\",\", \"a,b\");").is_ok());
+        assert!(compile_source("string[] later; later = explode(\"a,b\", \",\");").is_ok());
         let cases = [
             ("int[] xs = [1]; string[] ys = [\"a\"]; xs = ys;", "cannot assign string[] to int[] variable 'xs'"),
             ("int[] xs = [1]; xs = 5;", "cannot assign int to int[] variable 'xs'"),

@@ -50,7 +50,7 @@ map[string, map[string, int]] nested = {"x" => {"y" => 1}};
 println(nested == {"x" => {"y" => 1}}, nested == {"x" => {"y" => 2}});
 
 // in_map compares values the same way.
-println(in_map([2, 3], lists), in_map([3, 2], lists), in_map({"y" => 1}, nested));
+println(in_map(lists, [2, 3]), in_map(lists, [3, 2]), in_map(nested, {"y" => 1}));
 
 // Elements read from containers, in conditions.
 if (lists["b"] == [2, 3] && grid[0] != grid[1]) {

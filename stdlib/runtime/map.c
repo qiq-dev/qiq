@@ -48,7 +48,7 @@ typedef struct {
     // The last key searched for, and what the search found (see
     // qiq_lookup), good while `shape` is `recent_shape`. Code often searches
     // for the same key twice in a row: `m[k] = (m[k] ?? 0) + 1`, `m[k] += 1`,
-    // or map_key_exists(k, m) then m[k]. A string key is held (a reference
+    // or map_key_exists(m, k) then m[k]. A string key is held (a reference
     // the map keeps until it remembers another key, or is freed), so no
     // other string can take its address meanwhile, and the same address
     // means the same key.
@@ -424,7 +424,7 @@ __attribute__((always_inline)) bool qiq_map_find(void *handle, uint64_t key, uin
     return qiq_map_find_slow(handle, key, value);
 }
 
-// map_key_exists(key, map)
+// map_key_exists(map, key)
 __attribute__((noinline, cold)) bool qiq_map_has_slow(void *handle, uint64_t key);
 QIQ_GUARDED(bool, qiq_map_has_slow, false, (void *handle, uint64_t key), (handle, key)) {
     QiqMap *map = qiq_require_map(handle, "map_key_exists: the map is null");
@@ -686,7 +686,7 @@ bool qiq_values_equal(const char *descriptor, void *left, void *right) {
     return qiq_payloads_equal(descriptor, (uint64_t)(uintptr_t)left, (uint64_t)(uintptr_t)right);
 }
 
-// in_map(value, map): whether an entry's value equals `value` as == would
+// in_map(map, value): whether an entry's value equals `value` as == would
 // say (by contents for arrays and maps), or for objects, the same object.
 // `descriptor` describes the map's values, as above, or is "o" for objects.
 QIQ_GUARDED(bool, qiq_map_contains_value, false, (void *handle, uint64_t value, const char *descriptor), (handle, value, descriptor)) {

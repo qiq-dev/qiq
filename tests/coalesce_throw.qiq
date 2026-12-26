@@ -16,14 +16,14 @@ map[string, int] ages = {"ada" => 36};
 println(ages["ada"] ?? throw new RuntimeException("missing"));
 string[] words = ["a", "b"];
 println(words[1] ?? throw new RuntimeException("short"), first(words, 0), first([1, 2, 3], 2));
-println(preg_match(`/(\d{4})/`, "in 2026")?->group(1) ?? throw new RuntimeException("no year"));
+println(preg_match("in 2026", `/(\d{4})/`)?->group(1) ?? throw new RuntimeException("no year"));
 println(ages["bob"] ?? (ages["ada"] ?? throw new RuntimeException("none")));
 
 foreach ([0, 1, 2] as i) {
     try {
         if (i == 0) { println(name(null)); }
         if (i == 1) { println(count(null)); }
-        if (i == 2) { println(join("left" + to_string(i), preg_match(`/x/`, "y")?->group(0) ?? throw new RuntimeException("no x"))); }
+        if (i == 2) { println(join("left" + to_string(i), preg_match("y", `/x/`)?->group(0) ?? throw new RuntimeException("no x"))); }
     } catch (Exception e) {
         println(e::class, e->getMessage());
     }

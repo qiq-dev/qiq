@@ -11,7 +11,7 @@ function hex(int[] values): string {
     foreach (values as value) {
         parts[] = sprintf("%02x", value);
     }
-    return implode(" ", parts);
+    return implode(parts, " ");
 }
 
 function bytes(int[] values): byte[] {

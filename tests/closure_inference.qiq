@@ -63,7 +63,7 @@ function(int, string): string label = fn(int n, unit) => f"{n} {unit}";
 println(label(3, "apples"));
 
 // The standard library's callbacks.
-println(preg_replace_callback(`/\d+/`, fn(m) => to_string(to_int(m->text) * 2), "3 and 4"));
+println(preg_replace_callback("3 and 4", `/\d+/`, fn(m) => to_string(to_int(m->text) * 2)));
 Router router = new Router();
 router->handle("GET /hello/{name}", fn(r, w) => w->write(f"hello {r->pathValue("name")}"));
 ResponseWriter writer = new ResponseWriter();

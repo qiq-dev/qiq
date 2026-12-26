@@ -34,7 +34,7 @@ class ReversedBag<T> implements Bag<T> {
 
 function describeBag(Bag<int> numbers): string {
     Bag<string> labels = numbers->convert(fn(n) => f"#{n}");
-    return implode(",", labels->toArray());
+    return implode(labels->toArray(), ",");
 }
 
 println(describeBag(new ListBag<int>([1, 2, 3])));

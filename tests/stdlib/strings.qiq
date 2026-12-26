@@ -11,7 +11,7 @@ println(str_contains(text, "ö"));
 println(str_starts_with(text, "hé"));
 println(str_starts_with(text, "wö"));
 println(str_ends_with(text, "örld"));
-println(str_replace("ö", "oe", text));
+println(str_replace(text, "ö", "oe"));
 println(str_repeat("ab", 3));
 println(strtoupper(text));
 println(strtolower("ÀÉÎÕÜ ΑΒΓ АБВ"));
@@ -31,9 +31,9 @@ foreach (strrev("ab界") as letter) {
 }
 
 // explode and implode split and join with a separator.
-string[] parts = explode(",", "a,b,c");
-println(implode(" + ", parts));
-println(implode("|", explode(",", "a,b,c,d", 2)));
+string[] parts = explode("a,b,c", ",");
+println(implode(parts, " + "));
+println(implode(explode("a,b,c,d", ",", 2), "|"));
 
 // sprintf: PHP's format specifiers, counting characters for widths.
 println(sprintf("%-6s|%6s|%06.2f|%+d|%x|%b|%e", "héllo", "ab", 3.14159, 42, 255, 5, 1234.5));

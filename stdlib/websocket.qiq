@@ -198,7 +198,7 @@ final class WebSocket implements Iterator<WebSocketMessage> {
             "Sec-WebSocket-Version" => "13"
         };
         if (protocols != null && len(protocols) > 0) {
-            fields["Sec-WebSocket-Protocol"] = implode(", ", protocols);
+            fields["Sec-WebSocket-Protocol"] = implode(protocols, ", ");
         }
         // Without client_max_window_bits: then the server can't ask for a
         // window zlib can't compress with (8 bits).
@@ -224,7 +224,7 @@ final class WebSocket implements Iterator<WebSocketMessage> {
                 throw new NetworkException("WebSocket::connect: " + url
                     + " closed the connection during the handshake");
             }
-            string[] words = explode(" ", status);
+            string[] words = explode(status, " ");
             if (len(words) < 2 || !str_contains(words[0], "HTTP/")) {
                 throw new NetworkException("WebSocket::connect: " + url + " didn't answer with HTTP: " + status);
             }
@@ -241,12 +241,12 @@ final class WebSocket implements Iterator<WebSocketMessage> {
                 if (colon > 0) {
                     string name = strtolower(trim(substr(line, 0, colon)));
                     string value = trim(substr(line, colon + 1));
-                    answer[name] = map_key_exists(name, answer) ? answer[name] + ", " + value : value;
+                    answer[name] = map_key_exists(answer, name) ? answer[name] + ", " + value : value;
                 }
                 line = __socket_read_line(handle);
             }
             if (code != 101) {
-                throw new HttpException("WebSocket::connect: " + url + " answered " + trim(implode(" ", words[1:]))
+                throw new HttpException("WebSocket::connect: " + url + " answered " + trim(implode(words[1:], " "))
                     + " instead of switching to WebSocket", code);
             }
             if (!__websocket_has_token(answer["upgrade"] ?? "", "websocket")
@@ -258,7 +258,7 @@ final class WebSocket implements Iterator<WebSocketMessage> {
                 throw new NetworkException("WebSocket::connect: " + url + " sent the wrong Sec-WebSocket-Accept");
             }
             ? __WebSocketDeflate deflate = null;
-            if (map_key_exists("sec-websocket-extensions", answer)) {
+            if (map_key_exists(answer, "sec-websocket-extensions")) {
                 deflate = compression ? __WebSocketDeflate::fromAnswer(answer["sec-websocket-extensions"]) : null;
                 if (deflate == null) {
                     throw new NetworkException("WebSocket::connect: " + url
@@ -266,7 +266,7 @@ final class WebSocket implements Iterator<WebSocketMessage> {
                 }
             }
             string agreed = answer["sec-websocket-protocol"] ?? "";
-            if (agreed != "" && (protocols == null || !in_array(agreed, protocols))) {
+            if (agreed != "" && (protocols == null || !in_array(protocols, agreed))) {
                 throw new NetworkException("WebSocket::connect: " + url + " chose a subprotocol that wasn't offered: "
                     + agreed);
             }
@@ -726,9 +726,9 @@ function websocket_accept(Request r, ResponseWriter w, ?(string[]) protocols = n
     }
     string agreed = "";
     if (protocols != null) {
-        foreach (explode(",", r->header("Sec-WebSocket-Protocol") ?? "") as offered) {
+        foreach (explode(r->header("Sec-WebSocket-Protocol") ?? "", ",") as offered) {
             string name = trim(offered);
-            if (name != "" && in_array(name, protocols)) {
+            if (name != "" && in_array(protocols, name)) {
                 agreed = name;
                 break;
             }
@@ -780,12 +780,12 @@ function websocket_accept(Request r, ResponseWriter w, ?(string[]) protocols = n
 // Sec-WebSocket-Accept for `key`: SHA-1 of it and the protocol's GUID, in
 // base64.
 function __websocket_accept_key(string key): string {
-    return base64_encode_bytes(hash_bytes("sha1", string_to_bytes(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")));
+    return base64_encode_bytes(hash_bytes(string_to_bytes(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"), "sha1"));
 }
 
 // Whether a comma-separated header value has `token`, in any case.
 function __websocket_has_token(string value, string token): bool {
-    foreach (explode(",", value) as part) {
+    foreach (explode(value, ",") as part) {
         if (strtolower(trim(part)) == token) {
             return true;
         }
@@ -853,7 +853,7 @@ final class __WebSocketDeflate {
     // or null for none. An offer asking for an 8-bit window is declined,
     // since zlib can't compress with one.
     static function fromOffers(string header): ? __WebSocketDeflate {
-        foreach (explode(",", header) as offer) {
+        foreach (explode(header, ",") as offer) {
             ?(map[string, string]) parameters = __websocket_extension(offer, "permessage-deflate");
             if (parameters == null) {
                 continue;
@@ -915,16 +915,16 @@ final class __WebSocketDeflate {
 // name (a parameter without a value has ""), or null if it's another
 // extension or names a parameter twice.
 function __websocket_extension(string text, string extension): ?(map[string, string]) {
-    string[] parts = explode(";", text);
+    string[] parts = explode(text, ";");
     if (strtolower(trim(parts[0])) != extension) {
         return null;
     }
     map[string, string] parameters = {};
     foreach (parts[1:] as part) {
-        string[] pair = explode("=", part);
+        string[] pair = explode(part, "=");
         string name = strtolower(trim(pair[0]));
         string value = len(pair) > 1 ? trim(trim(pair[1]), "\"") : "";
-        if (name == "" || map_key_exists(name, parameters) || len(pair) > 2) {
+        if (name == "" || map_key_exists(parameters, name) || len(pair) > 2) {
             return null;
         }
         parameters[name] = value;

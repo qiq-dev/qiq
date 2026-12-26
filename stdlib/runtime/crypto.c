@@ -69,13 +69,13 @@ QIQ_GUARDED(char *, qiq_stdlib_sha1, NULL, (const char *text), (text)) {
     return qiq_hash_hex("sha1", qiq_digest("sha1", "sha1"), qiq_require_text("sha1", text, "text"));
 }
 
-QIQ_GUARDED(char *, qiq_stdlib_hash, NULL, (const char *algorithm, const char *text), (algorithm, text)) {
+QIQ_GUARDED(char *, qiq_stdlib_hash, NULL, (const char *text, const char *algorithm), (text, algorithm)) {
     const mbedtls_md_info_t *info = qiq_digest("hash", algorithm);
     return qiq_hash_hex("hash", info, qiq_require_text("hash", text, "text"));
 }
 
-QIQ_GUARDED(char *, qiq_stdlib_hash_hmac, NULL, (const char *algorithm, const char *text, const char *key),
-            (algorithm, text, key)) {
+QIQ_GUARDED(char *, qiq_stdlib_hash_hmac, NULL, (const char *text, const char *key, const char *algorithm),
+            (text, key, algorithm)) {
     const mbedtls_md_info_t *info = qiq_digest("hash_hmac", algorithm);
     qiq_require_text("hash_hmac", text, "text");
     qiq_require_text("hash_hmac", key, "key");
@@ -86,7 +86,7 @@ QIQ_GUARDED(char *, qiq_stdlib_hash_hmac, NULL, (const char *algorithm, const ch
     return qiq_hex(digest, mbedtls_md_get_size(info));
 }
 
-QIQ_GUARDED(void *, qiq_stdlib_hash_bytes, NULL, (const char *algorithm, void *data), (algorithm, data)) {
+QIQ_GUARDED(void *, qiq_stdlib_hash_bytes, NULL, (void *data, const char *algorithm), (data, algorithm)) {
     const mbedtls_md_info_t *info = qiq_digest("hash_bytes", algorithm);
     if (data == NULL) qiq_throw(QIQ_RUNTIME_EXCEPTION, "hash_bytes: the array is null (declared without a value)");
     size_t size = mbedtls_md_get_size(info);

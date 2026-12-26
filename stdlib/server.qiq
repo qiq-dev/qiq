@@ -131,7 +131,7 @@ class Request {
         return this->params[name] ?? throw new InvalidArgumentException(len(this->params) == 0
             ? sprintf("Request::pathValue: the route that matched has no wildcards, so none is called '%s'", name)
             : sprintf("Request::pathValue: the route that matched has no wildcard '%s'; it has: %s", name,
-                implode(", ", map_keys(this->params))));
+                implode(map_keys(this->params), ", ")));
     }
 }
 
@@ -444,7 +444,7 @@ final class Router {
         if (!str_starts_with(path, "/")) {
             throw new InvalidArgumentException("route pattern '" + pattern + "' must have a path starting with /");
         }
-        string[] segments = explode("/", substr(path, 1));
+        string[] segments = explode(substr(path, 1), "/");
         foreach (segments as index => segment) {
             bool last = index == len(segments) - 1;
             if (str_starts_with(segment, "{") || str_ends_with(segment, "}")) {
@@ -475,7 +475,7 @@ final class Router {
 
     // Handles a request: finds the best route and calls its handler.
     function serve(Request r, ResponseWriter w): void {
-        string[] path = explode("/", substr(r->rawPath, 1));
+        string[] path = explode(substr(r->rawPath, 1), "/");
         ? __Route best = null;
         ?map[string, string] bestParams = null;
         string[] allowed;
@@ -502,7 +502,7 @@ final class Router {
         // a pattern more specific than a shorter "/.../" subtree matched.
         if (!str_ends_with(r->rawPath, "/")
             && (best == null || __router_rank(best->segments[len(best->segments) - 1]) == 0)) {
-            string[] withSlash = explode("/", substr(r->rawPath, 1) + "/");
+            string[] withSlash = explode(substr(r->rawPath, 1) + "/", "/");
             foreach (this->routes as route) {
                 int count = len(route->segments);
                 bool methodMatches = route->method == "" || route->method == r->method
@@ -525,7 +525,7 @@ final class Router {
             return;
         }
         if (len(allowed) > 0) {
-            w->setHeader("Allow", implode(", ", allowed));
+            w->setHeader("Allow", implode(allowed, ", "));
             w->error(405);
             return;
         }
@@ -568,7 +568,7 @@ function __router_shape(string[] segments): string {
             array_push(shape, segment);
         }
     }
-    return implode("/", shape);
+    return implode(shape, "/");
 }
 
 // How specific a pattern segment is: a fixed name 3, {name} 2, {name...} 1,
@@ -635,7 +635,7 @@ function __router_match(string[] pattern, string[] path): ?(map[string, string])
             foreach (range(i, len(path) - 1) as j) {
                 array_push(rest, path[j]);
             }
-            params[substr(segment, 1, len(segment) - 5)] = rawurldecode(implode("/", rest));
+            params[substr(segment, 1, len(segment) - 5)] = rawurldecode(implode(rest, "/"));
             return params;
         }
         string value = rawurldecode(path[i]);
@@ -697,7 +697,7 @@ function http_file_server(string directory): function(Request, ResponseWriter): 
         if (!str_starts_with(path, "/")) {
             path = "/" + path;
         }
-        foreach (explode("/", path) as segment) {
+        foreach (explode(path, "/") as segment) {
             if (segment == "..") {
                 w->error(404);
                 return;
@@ -710,7 +710,7 @@ function http_file_server(string directory): function(Request, ResponseWriter): 
         if (info == -2) {
             if (!str_ends_with(path, "/")) {
                 // Relative, so it works behind http_strip_prefix.
-                string[] names = explode("/", path);
+                string[] names = explode(path, "/");
                 string target = rawurlencode(names[len(names) - 1]) + "/";
                 if (r->rawQuery != "") {
                     target = target + "?" + r->rawQuery;
@@ -929,15 +929,15 @@ function http_gzip(function(Request, ResponseWriter): void handler, int minLengt
 // Whether an Accept-Encoding header accepts gzip: "gzip" or "*", without
 // q=0.
 function __server_accepts_gzip(string header): bool {
-    foreach (explode(",", header) as part) {
-        string[] pieces = explode(";", part);
+    foreach (explode(header, ",") as part) {
+        string[] pieces = explode(part, ";");
         string name = strtolower(trim(pieces[0]));
         if (name != "gzip" && name != "x-gzip" && name != "*") {
             continue;
         }
         bool refused = false;
         foreach (pieces[1:] as parameter) {
-            string[] pair = explode("=", parameter);
+            string[] pair = explode(parameter, "=");
             if (strtolower(trim(pair[0])) == "q" && len(pair) == 2) {
                 try {
                     refused = to_double(trim(pair[1])) <= 0.0;
@@ -957,7 +957,7 @@ function __server_accepts_gzip(string header): bool {
 // text underneath. Images, video, archives, and fonts are compressed
 // already.
 function __server_compressible(string contentType): bool {
-    string type = strtolower(trim(explode(";", contentType)[0]));
+    string type = strtolower(trim(explode(contentType, ";")[0]));
     if (str_starts_with(type, "text/")) {
         return true;
     }
@@ -1072,7 +1072,7 @@ final class __ServerWebSockets {
     }
 
     function remove(int id): void {
-        if (map_key_exists(id, this->closers)) {
+        if (map_key_exists(this->closers, id)) {
             unset(this->closers[id]);
             this->open--;
         }
@@ -1182,7 +1182,7 @@ function __server_open(string address): int {
 function __server_apply_proxy(Request r): void {
     ?string forwarded = r->header("X-Forwarded-For") ?? r->header("X-Real-IP");
     if (forwarded != null) {
-        string[] addresses = explode(",", forwarded);
+        string[] addresses = explode(forwarded, ",");
         string last = trim(addresses[len(addresses) - 1]);
         if (last != "") {
             r->remoteAddress = last;
@@ -1190,7 +1190,7 @@ function __server_apply_proxy(Request r): void {
     }
     ?string proto = r->header("X-Forwarded-Proto");
     if (proto != null) {
-        string[] schemes = explode(",", proto);
+        string[] schemes = explode(proto, ",");
         string last = strtolower(trim(schemes[len(schemes) - 1]));
         if (last == "http" || last == "https") {
             r->scheme = last;
@@ -1237,7 +1237,7 @@ function __server_serve_one(int connection, function(Request, ResponseWriter): v
 // client doesn't send another request on a connection about to close.
 function __server_request(int connection, string line, string peer, function(Request, ResponseWriter): void handler,
     bool trustProxy, bool last, function(): void release, ? __ServerWebSockets sockets) : int {
-    string[] words = explode(" ", line);
+    string[] words = explode(line, " ");
     if (len(words) != 3 || (words[2] != "HTTP/1.1" && words[2] != "HTTP/1.0") || words[0] == "") {
         __server_reply_error(connection, 400, "HTTP/1.1");
         return __ServerNext::CLOSE;
@@ -1293,7 +1293,7 @@ function __server_request(int connection, string line, string peer, function(Req
             target = substr(target, slash);
         }
     }
-    if (!str_starts_with(target, "/") || (protocol == "HTTP/1.1" && !map_key_exists("host", headers))) {
+    if (!str_starts_with(target, "/") || (protocol == "HTTP/1.1" && !map_key_exists(headers, "host"))) {
         __server_reply_error(connection, 400, protocol);
         return __ServerNext::CLOSE;
     }
@@ -1512,11 +1512,11 @@ function __http_parse_query(string query): map[string, string] {
     if (query == "") {
         return fields;
     }
-    foreach (explode("&", query) as pair) {
+    foreach (explode(query, "&") as pair) {
         if (pair == "") {
             continue;
         }
-        string[] parts = explode("=", pair, 2);
+        string[] parts = explode(pair, "=", 2);
         string name = "";
         string value = "";
         try {
@@ -1527,7 +1527,7 @@ function __http_parse_query(string query): map[string, string] {
         } catch (InvalidUtf8Exception e) {
             continue;
         }
-        if (!map_key_exists(name, fields)) {
+        if (!map_key_exists(fields, name)) {
             fields[name] = value;
         }
     }

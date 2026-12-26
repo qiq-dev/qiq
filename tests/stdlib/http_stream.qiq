@@ -69,9 +69,9 @@ while (line != null && line != "") {
     head[] = line;
     line = s->readLine();
 }
-println(head[0], "|", in_array("Transfer-Encoding: chunked", head), "| no Content-Length:",
-    !in_array("Content-Length", head),
-    "| not gzipped:", !in_array("Content-Encoding: gzip", head));
+println(head[0], "|", in_array(head, "Transfer-Encoding: chunked"), "| no Content-Length:",
+    !in_array(head, "Content-Length"),
+    "| not gzipped:", !in_array(head, "Content-Encoding: gzip"));
 foreach (range(4) as i) {
     ?string size = s->readLine();
     ?string data = s->readLine();

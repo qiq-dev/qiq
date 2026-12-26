@@ -221,7 +221,7 @@ final class Url {
         if (this->queryRaw == null || this->queryRaw == "") {
             return kept;
         }
-        foreach (explode("&", this->queryRaw) as pair) {
+        foreach (explode(this->queryRaw, "&") as pair) {
             if (pair != "") {
                 array_push(kept, pair);
             }
@@ -278,7 +278,7 @@ final class Url {
         map[string, bool] seen = {};
         foreach (this->pairs() as pair) {
             string name = Url::pairName(pair);
-            if (!map_key_exists(name, seen)) {
+            if (!map_key_exists(seen, name)) {
                 seen[name] = true;
                 array_push(names, name);
             }
@@ -289,7 +289,7 @@ final class Url {
     private function withQueryPairs(string[] pairs): Url {
         ?string raw = null;
         if (len(pairs) > 0) {
-            raw = implode("&", pairs);
+            raw = implode(pairs, "&");
         }
         return new Url(this->schemeName, this->userName, this->userPassword, this->hostName, this->portNumber,
             this->pathRaw, raw, this->fragmentText);

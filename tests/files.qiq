@@ -40,8 +40,8 @@ try {
 // file() returns the lines, without line endings.
 int lines_written = file_put_contents(path, "name,age\nada,36\nlin,29\n");
 foreach (file(path) as number => line) {
-    string[] fields = explode(",", line);
-    println(implode(" is ", fields));
+    string[] fields = explode(line, ",");
+    println(implode(fields, " is "));
 }
 
 // scandir() returns a directory's names, sorted, without "." and "..".

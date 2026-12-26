@@ -7,22 +7,22 @@ string[] texts = ["", "abc", "The quick brown fox jumps over the lazy dog", "hé
 foreach (texts as text) {
     println(md5(text), sha1(text));
     foreach (["md5", "sha1", "sha224", "sha256", "sha384", "sha512"] as algorithm) {
-        println(algorithm, hash(algorithm, text));
+        println(algorithm, hash(text, algorithm));
     }
 }
-println(hash("SHA256", "abc") == hash("sha256", "abc"));
+println(hash("abc", "SHA256") == hash("abc", "sha256"));
 
 // HMAC: RFC 4231 test case 2, and an empty key.
-println(hash_hmac("sha256", "what do ya want for nothing?", "Jefe"));
-println(hash_hmac("sha1", "message", ""), hash_hmac("md5", "", "key"));
+println(hash_hmac("what do ya want for nothing?", "Jefe", "sha256"));
+println(hash_hmac("message", "", "sha1"), hash_hmac("", "key", "md5"));
 
 // Raw digests of binary data, and bytes as hex.
 byte[] all = new byte[256];
 foreach (range(0, 255) as i) {
     all[i] = to_byte(i);
 }
-println(bin2hex(hash_bytes("sha256", all)), len(hash_bytes("sha512", all)), len(hash_bytes("md5", [])));
-println(bin2hex(hash_bytes("sha1", string_to_bytes("abc"))) == sha1("abc"));
+println(bin2hex(hash_bytes(all, "sha256")), len(hash_bytes(all, "sha512")), len(hash_bytes([], "md5")));
+println(bin2hex(hash_bytes(string_to_bytes("abc"), "sha1")) == sha1("abc"));
 println(bin2hex([]), bin2hex([0, 1, 15, 16, 171, 255]));
 
 // Base64: text of every length up to 9, multi-byte text, and binary data.
@@ -119,7 +119,7 @@ try {
 
 // Errors.
 try {
-    println(hash("sha3", "abc"));
+    println(hash("abc", "sha3"));
 } catch (InvalidArgumentException e) {
     println(e->getMessage());
 }

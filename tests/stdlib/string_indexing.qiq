@@ -95,16 +95,16 @@ foreach (texts as text) {
     }
     foreach (positions as a) {
         foreach (positions as b) {
-            if (text[a:b] != implode("", chars[a:b])) {
+            if (text[a:b] != implode(chars[a:b], "")) {
                 println(f"text[{a}:{b}] is wrong for a {len(chars)}-character string");
                 mismatches++;
             }
-            if (substr(text, a, b) != implode("", array_slice(chars, a, b))) {
+            if (substr(text, a, b) != implode(array_slice(chars, a, b), "")) {
                 println(f"substr(text, {a}, {b}) is wrong for a {len(chars)}-character string");
                 mismatches++;
             }
         }
-        if (text[a:] != implode("", chars[a:]) || substr(text, a) != implode("", array_slice(chars, a))) {
+        if (text[a:] != implode(chars[a:], "") || substr(text, a) != implode(array_slice(chars, a), "")) {
             println(f"the rest from {a} is wrong for a {len(chars)}-character string");
             mismatches++;
         }
