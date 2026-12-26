@@ -228,20 +228,25 @@ typedef struct {
     size_t capacity;
 } QiqBuffer;
 
-static void qiq_buffer_add(QiqBuffer *buffer, const char *bytes, size_t length) {
-    if (buffer->length + length + 1 > buffer->capacity) {
-        size_t capacity = buffer->capacity ? buffer->capacity : 256;
-        while (buffer->length + length + 1 > capacity) capacity *= 2;
-        char *grown = realloc(buffer->data, capacity);
-        if (grown == NULL) qiq_fatal("out of memory");
-        buffer->data = grown;
-        buffer->capacity = capacity;
-    }
+__attribute__((noinline, cold)) static void qiq_buffer_grow(QiqBuffer *buffer, size_t length) {
+    size_t capacity = buffer->capacity ? buffer->capacity : 256;
+    while (buffer->length + length + 1 > capacity) capacity *= 2;
+    char *grown = realloc(buffer->data, capacity);
+    if (grown == NULL) qiq_fatal("out of memory");
+    buffer->data = grown;
+    buffer->capacity = capacity;
+}
+
+// Inlined everywhere, so an append of a constant length (a comma, a quote,
+// a brace) is a store rather than a call to memcpy. Left to the compiler,
+// whether it gets that depends on how big its callers are.
+__attribute__((always_inline)) static inline void qiq_buffer_add(QiqBuffer *buffer, const char *bytes, size_t length) {
+    if (buffer->length + length + 1 > buffer->capacity) qiq_buffer_grow(buffer, length);
     memcpy(buffer->data + buffer->length, bytes, length);
     buffer->length += length;
 }
 
-static void qiq_buffer_text(QiqBuffer *buffer, const char *text) {
+__attribute__((always_inline)) static inline void qiq_buffer_text(QiqBuffer *buffer, const char *text) {
     qiq_buffer_add(buffer, text, strlen(text));
 }
 
