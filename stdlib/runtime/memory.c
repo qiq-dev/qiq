@@ -142,6 +142,11 @@ static char *qiq_slab_end = NULL;
 // carve. Blocks of class `c` are QIQ_CLASS_BYTES(c) bytes long.
 #define QIQ_CLASS_BYTES(class) ((size_t)(class) * 8)
 static uint32_t qiq_size_class(size_t bytes) {
+#ifdef QIQ_ADDRESS_SANITIZER
+    // Every block from malloc, so the sanitizer sees each one's bounds.
+    (void)bytes;
+    return 0;
+#endif
     return bytes <= QIQ_SMALL_MAX ? (uint32_t)((bytes + 7) / 8) : 0;
 }
 
@@ -198,6 +203,9 @@ static size_t qiq_large_total = 0;
 // or NULL. (This and the rest of the large-block code are kept out of line,
 // so the small-block paths compile as they would without them.)
 __attribute__((noinline)) static char *qiq_large_take(size_t bytes) {
+#ifdef QIQ_ADDRESS_SANITIZER
+    return NULL;
+#endif
     if (bytes < QIQ_LARGE_MIN) return NULL;
     int best = -1;
     for (int i = 0; i < qiq_large_count; i++) {
@@ -215,6 +223,11 @@ __attribute__((noinline)) static char *qiq_large_take(size_t bytes) {
 // Frees a block from malloc: kept for reuse if it's large and there's room,
 // else given back to free().
 __attribute__((noinline)) static void qiq_large_free(char *block) {
+#ifdef QIQ_ADDRESS_SANITIZER
+    // Freed at once, so a later use of it is reported.
+    free(block);
+    return;
+#endif
     size_t size = malloc_usable_size(block);
     if (size >= QIQ_LARGE_MIN && size <= QIQ_LARGE_BYTES) {
         // Full: the smallest kept block makes room for a larger one.

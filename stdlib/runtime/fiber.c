@@ -62,6 +62,15 @@ int qiq_poll(struct pollfd *fds, nfds_t count, int timeout_ms);
 // Finished fibers' stacks kept for reuse.
 #define QIQ_STACK_POOL 64
 
+#ifdef QIQ_ADDRESS_SANITIZER
+// AddressSanitizer needs to know which stack is in use (see its
+// common_interface_defs.h): before each switch the stack being switched
+// to, and after it, in the fiber that now runs, the stack switched from.
+void __sanitizer_start_switch_fiber(void **fake_stack_save, const void *bottom, size_t size);
+void __sanitizer_finish_switch_fiber(void *fake_stack_save, const void **bottom_old, size_t *size_old);
+void __asan_unpoison_memory_region(const volatile void *address, size_t size);
+#endif
+
 typedef enum { QIQ_FIBER_READY, QIQ_FIBER_RUNNING, QIQ_FIBER_PARKED, QIQ_FIBER_DONE } QiqFiberState;
 
 typedef struct QiqFiber QiqFiber;
@@ -84,6 +93,12 @@ struct QiqFiber {
     bool cancel_requested;
     bool cancel_delivered;
     struct QiqFiber *next;  // in the ready queue, or the free list
+#ifdef QIQ_ADDRESS_SANITIZER
+    // The main fiber's stack, as the sanitizer reports it when a fiber
+    // first switches away from it.
+    const void *sanitizer_bottom;
+    size_t sanitizer_size;
+#endif
 };
 
 static QiqFiber qiq_main_fiber = {.state = QIQ_FIBER_RUNNING};
@@ -594,9 +609,28 @@ static void qiq_give_stack(QiqFiber *fiber) {
         // program, rather than overwriting other memory.
         mprotect(stack, QIQ_FIBER_GUARD, PROT_NONE);
     }
+#ifdef QIQ_ADDRESS_SANITIZER
+    // A reused stack's shadow still marks the last fiber's frames.
+    __asan_unpoison_memory_region(stack + QIQ_FIBER_GUARD, QIQ_FIBER_STACK);
+#endif
     fiber->stack = stack;
     fiber->sp = qiq_initial_frame((uint64_t *)(stack + QIQ_FIBER_GUARD + QIQ_FIBER_STACK), fiber);
 }
+
+#ifdef QIQ_ADDRESS_SANITIZER
+// (The sanitizer's functions are declared at the top.)
+static QiqFiber *qiq_switched_from = NULL;
+
+static void qiq_sanitizer_arrived(void *fake_stack) {
+    const void *bottom;
+    size_t size;
+    __sanitizer_finish_switch_fiber(fake_stack, &bottom, &size);
+    if (qiq_switched_from != NULL && qiq_switched_from->stack == NULL) {
+        qiq_switched_from->sanitizer_bottom = bottom;
+        qiq_switched_from->sanitizer_size = size;
+    }
+}
+#endif
 
 // Runs `to` in place of the current fiber, carrying each fiber's own
 // pending exception and guarded call with it.
@@ -614,7 +648,21 @@ static void qiq_switch_to(QiqFiber *to) {
     qiq_pending_exception = to->pending;
     to->pending = NULL;
     qiq_guard_set(to->guard);
+#ifdef QIQ_ADDRESS_SANITIZER
+    void *fake_stack = NULL;
+    qiq_switched_from = from;
+    // An ended fiber's stack is done with: NULL lets the sanitizer free
+    // what it kept for it.
+    if (to->stack != NULL) {
+        __sanitizer_start_switch_fiber(from->state == QIQ_FIBER_DONE ? NULL : &fake_stack, to->stack + QIQ_FIBER_GUARD, QIQ_FIBER_STACK);
+    } else {
+        __sanitizer_start_switch_fiber(from->state == QIQ_FIBER_DONE ? NULL : &fake_stack, to->sanitizer_bottom, to->sanitizer_size);
+    }
+#endif
     qiq_fiber_switch(&from->sp, to->sp);
+#ifdef QIQ_ADDRESS_SANITIZER
+    qiq_sanitizer_arrived(fake_stack);
+#endif
     // Back in `from`: whichever fiber ran before may have ended.
     qiq_reclaim_finished();
 }
@@ -698,6 +746,9 @@ static void qiq_wait(void) {
 // (qiq_fiber_start calls it through r13, which spawn sets, so the reference
 // is in C and link-time optimization keeps it.)
 void qiq_fiber_main(QiqFiber *fiber) {
+#ifdef QIQ_ADDRESS_SANITIZER
+    qiq_sanitizer_arrived(NULL);
+#endif
     // A fiber that ended just before this one started.
     qiq_reclaim_finished();
     void *body = fiber->body;

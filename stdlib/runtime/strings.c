@@ -88,7 +88,7 @@ static bool qiq_word_ends_ascii(uint64_t word) {
 // The number of ASCII bytes (1 to 0x7f) at the start of `text`. Reads whole
 // aligned words, which never cross into another page, so reading past the
 // terminating NUL within one is safe.
-static size_t qiq_ascii_prefix(const unsigned char *text) {
+QIQ_READS_PAST_END static size_t qiq_ascii_prefix(const unsigned char *text) {
     const unsigned char *cursor = text;
     while ((uintptr_t)cursor % sizeof(qiq_word) != 0) {
         if (*cursor == 0 || *cursor >= 0x80) return (size_t)(cursor - text);

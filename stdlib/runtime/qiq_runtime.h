@@ -7,6 +7,24 @@
 #include <stddef.h>
 #include <stdint.h>
 
+// Whether the runtime is compiled with AddressSanitizer (tests/sanitize.py):
+// memory.c then allocates every block with malloc and frees it at once, and
+// fiber.c tells the sanitizer when it switches stacks.
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define QIQ_ADDRESS_SANITIZER 1
+#endif
+#endif
+
+// For a function that reads whole aligned words past the end of a string
+// on purpose (they never cross into another page, so that's safe), as
+// libc's strlen does: the sanitizer doesn't check its reads.
+#ifdef QIQ_ADDRESS_SANITIZER
+#define QIQ_READS_PAST_END __attribute__((no_sanitize("address")))
+#else
+#define QIQ_READS_PAST_END
+#endif
+
 // Which exception class a runtime failure raises. The compiler maps each kind
 // to a class in stdlib/exceptions.qiq; keep the two lists in the same order.
 typedef enum {
