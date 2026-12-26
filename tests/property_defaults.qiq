@@ -1,0 +1,80 @@
+// Property defaults that a constructor or json_decode replaces aren't made:
+// new leaves the properties a constructor sets first empty for it, and
+// json_decode stores defaults only for the properties the JSON leaves out.
+function fail(): string[] {
+    throw new RuntimeException("no tags");
+}
+class Order {
+    public int[] counts;
+    function __construct(public int id, public string[] tags) {}
+}
+class Pusher {
+    public int[] items;
+    function __construct() {
+        this->items[] = 1;
+        this->items[] = 2;
+    }
+}
+class Thrower {
+    public string[] tags;
+    function __construct() {
+        this->tags = fail();
+    }
+}
+class Base {
+    function __construct(public string[] names) {}
+}
+class Child extends Base {
+    public int[] extra;
+}
+class Late extends Base {
+    public int[] mine;
+    function __construct() {
+        parent::__construct(["p"]);
+        this->mine[] = 7;
+    }
+}
+class Item {
+    public int count = 5;
+    public ?(int[]) maybe = [1];
+    public string[] tags = ["default"];
+    private int[] hidden = [9];
+    public Order[] orders;
+    function hiddenCount(): int {
+        return len(this->hidden);
+    }
+}
+function check(): void {
+    Order o = new Order(1, ["a"]);
+    println(o->id, implode(o->tags, ","), len(o->counts));
+    Pusher p = new Pusher();
+    println(array_sum(p->items));
+    try {
+        Thrower t = new Thrower();
+    } catch (RuntimeException e) {
+        println("caught", e->getMessage());
+    }
+    Child c = new Child(["n"]);
+    println(implode(c->names, ","), len(c->extra));
+    Late l = new Late();
+    println(implode(l->names, ","), array_sum(l->mine));
+    Item a = json_decode("{\"count\": 0, \"maybe\": null}");
+    println(a->count, a->maybe == null, implode(a->tags, ","), a->hiddenCount(), len(a->orders));
+    Item b = json_decode("{\"tags\": [\"x\"], \"tags\": [\"y\", \"z\"], \"orders\": [{\"id\": 2, \"tags\": []}]}");
+    println(b->count, array_sum(b->maybe ?? []), implode(b->tags, ","), len(b->orders), b->orders[0]->id,
+        len(b->orders[0]->counts));
+    Order[] list = json_decode("[{\"id\": 3, \"tags\": [\"q\"], \"counts\": [4]}, {\"id\": 4, \"tags\": []}]");
+    println(list[0]->counts[0], len(list[1]->counts));
+    try {
+        Order bad = json_decode("{\"id\": 1}");
+        println(len(bad->tags));
+    } catch (JsonException e) {
+        println(e->getMessage());
+    }
+    try {
+        Item broken = json_decode("{\"count\": \"x\", \"tags\": [\"t\"]}");
+    } catch (JsonException e) {
+        println(e->getMessage());
+    }
+}
+check();

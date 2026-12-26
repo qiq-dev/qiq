@@ -6150,7 +6150,7 @@ impl Emitter {
         for class_id in 0..self.classes.len() as u32 {
             if !self.classes[class_id as usize].is_interface && self.has_property_defaults(class_id) {
                 let module = self.classes[class_id as usize].module;
-                let ir = self.emit_defaults_function(class_id).map_err(|error| self.in_module(module, error))?;
+                let ir = self.emit_defaults_functions(class_id).map_err(|error| self.in_module(module, error))?;
                 functions_ir.push_str(&ir);
                 functions_ir.push('\n');
             }
@@ -11011,38 +11011,107 @@ impl Emitter {
     }
 
     /// Whether objects of `class_id` have property defaults to set (its own
-    /// or inherited), in qiq_defaults.<class>.
+    /// or inherited), in qiq_fill_defaults.<class> (see emit_defaults_functions).
     fn has_property_defaults(&self, class_id: u32) -> bool {
         self.class_fields(class_id).iter().any(|(property, _)| property.default.is_some())
     }
 
-    /// `define void @qiq_defaults.<class>(ptr %object)`: stores the default
-    /// of each property that has one (inherited ones too) in a new object,
-    /// before its constructor runs. Each object gets its own arrays and maps.
-    fn emit_defaults_function(&mut self, class_id: u32) -> Result<String, String> {
-        let mut body = String::new();
+    /// Whether `new` has property defaults to set, in qiq_defaults.<class>:
+    /// those its constructor doesn't set first (see constructor_sets_first).
+    fn has_new_defaults(&self, class_id: u32) -> bool {
+        let set_first = self.constructor_sets_first(class_id);
+        self.class_fields(class_id).iter().any(|(property, slot)| property.default.is_some() && !set_first.contains(slot))
+    }
+
+    /// The slots of the properties that the constructor `new` runs for
+    /// `class_id` sets before anything could read them: in its opening
+    /// statements, each `this->name = value;` (a promoted parameter is one)
+    /// whose value doesn't use `this`. A default for one of them would only
+    /// be made and let go of, such as the empty array an array property
+    /// without a default starts as, so `new` leaves the slot empty for the
+    /// constructor to set. If the value throws, the object is let go of
+    /// with the slot empty, as a property that can be null might be.
+    fn constructor_sets_first(&self, class_id: u32) -> std::collections::BTreeSet<usize> {
+        let mut slots = std::collections::BTreeSet::new();
+        let Some(owner) = self.find_implementation(class_id, "__construct") else { return slots };
+        let Some(constructor) = self.classes[owner as usize].methods.iter().find(|method| method.name == "__construct") else { return slots };
+        for statement in &constructor.body {
+            let StatementKind::AssignMember(Expr::Variable(this), name, value) = &statement.kind else { break };
+            if this != "this" {
+                break;
+            }
+            let mut used = std::collections::BTreeSet::new();
+            let mut declared = std::collections::BTreeSet::new();
+            let probe = Statement { kind: StatementKind::Expression(value.clone()), line: statement.line, column: statement.column };
+            statement_names(&probe, &mut used, &mut declared);
+            if used.contains("this") {
+                break;
+            }
+            let Ok((slot, ..)) = self.find_property(owner, name) else { break };
+            slots.insert(slot);
+        }
+        slots
+    }
+
+    /// A class's defaults functions: `@qiq_defaults.<class>(ptr %object)`,
+    /// which `new` calls before the constructor runs, stores the default of
+    /// each property that has one (inherited ones too), except those the
+    /// constructor sets first (see constructor_sets_first); and
+    /// `@qiq_fill_defaults.<class>(ptr %object, ptr %seen)`, which
+    /// json_decode calls once it has read an object, stores the defaults of
+    /// the properties whose slot `seen` doesn't mark (with a nonzero byte),
+    /// those the JSON didn't give. Each object gets its own arrays and maps.
+    fn emit_defaults_functions(&mut self, class_id: u32) -> Result<String, String> {
+        let set_first = self.constructor_sets_first(class_id);
+        let symbol = self.classes[class_id as usize].symbol.clone();
         let saved_method = self.current_method.take();
+        let mut new_body = String::new();
+        let mut fill_body = String::new();
+        let mut any_new = false;
         for (property, slot) in self.class_fields(class_id) {
             let Some(default) = &property.default else { continue };
-            let (line, column) = property.default_at;
-            // Checked already (see validate_constants_and_defaults).
-            let value = self
-                .emit_default(default, property.value_type, &HashMap::new(), &mut body)
-                .map_err(|error| at(line, column, error))?;
-            if is_reference(property.value_type) {
-                self.take(&value, &mut body);
+            for fill in [false, true] {
+                if !fill && set_first.contains(&slot) {
+                    continue;
+                }
+                let mut body = String::new();
+                let skip = format!("defaults.skip{slot}");
+                if fill {
+                    let seen_address = self.new_register();
+                    let seen = self.new_register();
+                    let unset = self.new_register();
+                    body.push_str(&format!(
+                        "  {seen_address} = getelementptr inbounds i8, ptr %seen, i64 {slot}\n  {seen} = load i8, ptr {seen_address}, align 1\n  {unset} = icmp eq i8 {seen}, 0\n  br i1 {unset}, label %defaults.set{slot}, label %{skip}\ndefaults.set{slot}:\n"
+                    ));
+                }
+                let (line, column) = property.default_at;
+                // Checked already (see validate_constants_and_defaults).
+                let value = self
+                    .emit_default(default, property.value_type, &HashMap::new(), &mut body)
+                    .map_err(|error| at(line, column, error))?;
+                if is_reference(property.value_type) {
+                    self.take(&value, &mut body);
+                }
+                let encoded = self.encode_payload(&value, &mut body)?;
+                let address = self.new_register();
+                body.push_str(&format!(
+                    "  {address} = getelementptr inbounds i64, ptr %object, i64 {slot}\n  store i64 {encoded}, ptr {address}, align 8\n"
+                ));
+                if fill {
+                    body.push_str(&format!("  br label %{skip}\n{skip}:\n"));
+                    fill_body.push_str(&body);
+                } else {
+                    any_new = true;
+                    new_body.push_str(&body);
+                }
             }
-            let encoded = self.encode_payload(&value, &mut body)?;
-            let address = self.new_register();
-            body.push_str(&format!(
-                "  {address} = getelementptr inbounds i64, ptr %object, i64 {slot}\n  store i64 {encoded}, ptr {address}, align 8\n"
-            ));
         }
         self.current_method = saved_method;
-        Ok(format!(
-            "define void @qiq_defaults.{}(ptr %object) {{\nentry:\n{body}  ret void\nunwind:\n  ret void\n}}\n",
-            self.classes[class_id as usize].symbol
-        ))
+        let mut ir = format!("define void @qiq_fill_defaults.{symbol}(ptr %object, ptr %seen) {{\nentry:\n{fill_body}  ret void\nunwind:\n  ret void\n}}\n");
+        if any_new {
+            ir.push_str(&format!("define void @qiq_defaults.{symbol}(ptr %object) {{\nentry:\n{new_body}  ret void\nunwind:\n  ret void\n}}\n"));
+        }
+        Ok(ir)
     }
 
     fn static_target_class(target: StaticTarget) -> u32 {
@@ -15716,7 +15785,7 @@ impl Emitter {
             body.push_str(&format!(
                 "  %object = call nonnull ptr @qiq_object_new(i64 {field_count}, i64 {class_id})\n"
             ));
-            if self.has_property_defaults(class_id) {
+            if self.has_new_defaults(class_id) {
                 body.push_str(&format!("  call void @qiq_defaults.{}(ptr %object)\n", class.symbol));
             }
             if let Some(owner) = owner {
@@ -15853,7 +15922,7 @@ impl Emitter {
             if kind > 0 {
                 cases.push_str(&format!(" i32 {kind}, label %kind{kind}"));
             }
-            let defaults = if self.has_property_defaults(class_id) {
+            let defaults = if self.has_new_defaults(class_id) {
                 format!("  call void @qiq_defaults.{}(ptr %object{kind})\n", self.classes[class_id as usize].symbol)
             } else {
                 String::new()
@@ -16092,10 +16161,11 @@ impl Emitter {
             json.len(),
             json.join(", ")
         ));
-        // Each class's defaults function, or null when it has no property
-        // defaults: json_decode builds objects without
-        // their constructors, but with their defaults, as `new` does, so a
-        // property the JSON doesn't mention keeps the default its class gives.
+        // Each class's fill-defaults function, or null when it has no
+        // property defaults: json_decode builds objects without their
+        // constructors, but with their defaults, as `new` does, so a
+        // property the JSON doesn't mention keeps the default its class
+        // gives (see emit_defaults_functions).
         // Only for the classes the program creates (used_classes, which has
         // every class a decode can reach): an entry here keeps the function
         // in the program, so listing every class would keep the defaults of
@@ -16105,7 +16175,7 @@ impl Emitter {
             .map(|class_id| {
                 let class = &self.classes[class_id];
                 if !class.is_interface && used.contains(&(class_id as u32)) && self.has_property_defaults(class_id as u32) {
-                    format!("ptr @qiq_defaults.{}", class.symbol)
+                    format!("ptr @qiq_fill_defaults.{}", class.symbol)
                 } else {
                     "ptr null".to_string()
                 }
@@ -17295,7 +17365,7 @@ impl Emitter {
                 body.push_str(&format!(
                     "  {object} = call nonnull ptr @qiq_object_new(i64 {field_count}, i64 {class_id})\n"
                 ));
-                if self.has_property_defaults(*class_id) {
+                if self.has_new_defaults(*class_id) {
                     body.push_str(&format!("  call void @qiq_defaults.{}(ptr {object})\n", self.classes[*class_id as usize].symbol));
                 }
                 self.own(Value {
@@ -22800,6 +22870,25 @@ mod tests {
     }
 
     #[test]
+    fn new_leaves_out_defaults_the_constructor_sets_first() {
+        // O's only default, the empty array xs would start as, is replaced by
+        // the promoted parameter, so new sets no defaults; P's constructor
+        // pushes onto its array, so P keeps its default; and Q's sets xs
+        // from a value that uses this, so Q keeps it too.
+        let ir = compile_source(
+            "class O { function __construct(public int[] xs) {} }
+             class P { public int[] xs; function __construct() { this->xs[] = 1; } }
+             class Q { public int[] xs; public int n = 1; function __construct() { this->xs = [this->n]; } }
+             O o = new O([1]); P p = new P(); Q q = new Q(); println(json_encode(o), len(p->xs), len(q->xs));",
+        )
+        .unwrap();
+        let main = main_ir(&ir);
+        assert!(!ir.contains("define void @qiq_defaults.O(") && !main.contains("@qiq_defaults.O"), "{ir}");
+        assert!(ir.contains("define void @qiq_fill_defaults.O(ptr %object, ptr %seen)"), "{ir}");
+        assert!(main.contains("call void @qiq_defaults.P(ptr") && main.contains("call void @qiq_defaults.Q(ptr"), "{ir}");
+    }
+
+    #[test]
     fn class_defaults_table_lists_only_classes_the_program_creates() {
         // json_decode reads defaults from @qiq_class_defaults, so whatever it
         // lists stays in the program: only classes the program can create,
@@ -22807,8 +22896,8 @@ mod tests {
         let ir = compile_source("class Point { public int x = 1; public ?Inner inner = null; } class Inner { public int[] tags = []; } \
             class Unused { public int n = 5; } Point p = json_decode(\"{}\"); println(p->x);").unwrap();
         let table = ir.lines().find(|line| line.starts_with("@qiq_class_defaults = ")).expect("the defaults table");
-        assert!(table.contains("@qiq_defaults.Point") && table.contains("@qiq_defaults.Inner"), "{table}");
-        assert!(!table.contains("@qiq_defaults.Unused") && !table.contains("Channel") && !table.contains("CsvReader"), "{table}");
+        assert!(table.contains("@qiq_fill_defaults.Point") && table.contains("@qiq_fill_defaults.Inner"), "{table}");
+        assert!(!table.contains("@qiq_fill_defaults.Unused") && !table.contains("Channel") && !table.contains("CsvReader"), "{table}");
     }
 
     #[test]

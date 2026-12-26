@@ -1,0 +1,10 @@
+1 a 0
+3
+caught no tags
+n 0
+p 7
+0 true default 1 0
+5 1 y,z 1 2 0
+4 0
+0
+$.count: expected int, found a string

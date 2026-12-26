@@ -26,7 +26,8 @@
 extern const char *const qiq_class_json[];
 // Per class, the function that sets its property defaults in a new object,
 // or NULL when it has none; defined by the compiler.
-extern void (*const qiq_class_defaults[])(void *object);
+// Stores the defaults of the properties whose slots `seen` doesn't mark.
+extern void (*const qiq_class_defaults[])(void *object, const uint8_t *seen);
 // DateTime's formatter (time.c), or NULL when the program has no DateTimes;
 // defined by the compiler.
 extern char *(*const qiq_json_datetime_format)(const char *format, int64_t micros, const char *zone);
@@ -1257,6 +1258,9 @@ static bool qiq_decode_object(QiqDecoder *decoder, const char *descriptor, uint6
     // Keys usually come in the class's order: the field after the last one
     // is tried first.
     size_t next_field = 0;
+    // For a class with defaults: a nonzero byte for each slot the JSON set.
+    uint8_t seen_here[64];
+    uint8_t *seen = NULL;
     if (is_map) {
         static const char key_tags[] = {['i'] = 0, ['d'] = 1, ['b'] = 2, ['s'] = 3, ['c'] = 4};
         container = qiq_map_new((uint32_t)key_tags[(unsigned char)*key_descriptor], qiq_contents_flags(value_descriptor));
@@ -1264,9 +1268,14 @@ static bool qiq_decode_object(QiqDecoder *decoder, const char *descriptor, uint6
         class_id = strtol(descriptor + 1, NULL, 10);
         class = qiq_json_class(class_id);
         container = qiq_object_new(class->field_count, class_id);
-        // The properties' defaults, as `new` sets them; the JSON's values
-        // replace them (releasing them), and the others keep them.
-        if (qiq_class_defaults[class_id] != NULL) qiq_class_defaults[class_id](container);
+        // The properties' defaults are stored once the object is read, for
+        // the properties the JSON didn't give (see seen), so a default the
+        // JSON replaces, such as an empty array, isn't made for nothing.
+        if (qiq_class_defaults[class_id] != NULL) {
+            seen = (size_t)class->field_count <= sizeof seen_here ? seen_here : calloc((size_t)class->field_count, 1);
+            if (seen == NULL) qiq_fatal("out of memory");
+            memset(seen, 0, (size_t)class->field_count);
+        }
     }
     decoder->cursor++;  // '{'
     qiq_skip_space(decoder);
@@ -1341,6 +1350,7 @@ static bool qiq_decode_object(QiqDecoder *decoder, const char *descriptor, uint6
                         void *old = qiq_is_reference_descriptor(*field->descriptor) ? (void *)(intptr_t)slots[field->slot] : NULL;
                         slots[field->slot] = (int64_t)value;
                         qiq_release(old);
+                        if (seen != NULL) seen[field->slot] = 1;
                     }
                 }
             }
@@ -1361,6 +1371,8 @@ static bool qiq_decode_object(QiqDecoder *decoder, const char *descriptor, uint6
             break;
         }
     }
+    if (ok && seen != NULL) qiq_class_defaults[class_id](container, seen);
+    if (seen != NULL && seen != seen_here) free(seen);
     // A property that can't be null, missing, with no default to keep.
     for (size_t index = 0; ok && !is_map && index < class->count; index++) {
         const QiqJsonField *field = &class->fields[index];
