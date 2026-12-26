@@ -98,12 +98,12 @@ final class Test {
     }
 
     // Fails the test with `message`.
-    function fail(string message, string at = ""): void {
+    function fail(string message, string at = ""): never {
         this->__fail(message, at);
     }
 
     // Stops the test, which counts as skipped rather than failed.
-    function skip(string reason = "", string at = ""): void {
+    function skip(string reason = "", string at = ""): never {
         throw new __TestSkipped(this->__located(reason, at));
     }
 
@@ -127,7 +127,7 @@ final class Test {
         }
     }
 
-    function __fail(string message, string at): void {
+    function __fail(string message, string at): never {
         throw new __TestFailed(this->__located(message, at));
     }
 

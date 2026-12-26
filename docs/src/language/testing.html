@@ -65,6 +65,20 @@ FAIL	slug.qiq	0.74s
 </table>
 <p><code>equal</code> and <code>notEqual</code> take any two values of the same type, and comparing values of different types, such as <code>t-&gt;equal(count, "3")</code>, is a compile error. A failure shows both values as <code>print</code> writes them inside an array, with strings quoted, so <code>"3"</code> and <code>3</code> look different, and with doubles in full: <code>expected 0.3, found 0.30000000000000004</code>.</p>
 <p>Two more methods don't fail: <code>t-&gt;log(message)</code> notes something, shown if the test fails (or with <code>-v</code>), and <code>t-&gt;skip(reason)</code> stops the test, which counts as skipped. <code>t-&gt;name()</code> is the test's function name.</p>
+<p><code>fail</code> and <code>skip</code> never return: their return type is <code>never</code>, so the compiler knows that a value checked before them isn't null after:</p>
+
+```qiq
+import Test from "std/testing";
+import getenv from "std/os";
+
+function test_needs_a_server(Test t): void {
+    ?string url = getenv("SERVER_URL");
+    if (url == null) {
+        t->skip("SERVER_URL isn't set");
+    }
+    t->isTrue(str_starts_with(url, "http"));    // url is a string here
+}
+```
 
 <h2>Test classes</h2>
 <p>Tests can also be public methods named <code>test_...</code> in a class, which suits tests that share a setup. Each test runs on a new instance of its class, so tests can't leak state into each other through its properties: its constructor and <code>setUp()</code>, if it has one, run first, and <code>tearDown()</code> runs after the test, even when the test fails. Both can come from a parent class.</p>
