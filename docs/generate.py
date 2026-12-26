@@ -697,11 +697,22 @@ def check(examples):
             source = os.path.join(work, "example.qiq")
             with open(source, "w", encoding="utf-8") as file:
                 file.write(code + "\n")
-            result = subprocess.run([QIQ, "run", source], cwd=work, capture_output=True, text=True)
-            actual = (result.stdout + result.stderr).rstrip("\n")
+            # With QIQ_DEBUG_MEMORY, a use of a freed value stops the example,
+            # and an example that reaches its end must have leaked nothing
+            # (as tests/programs.rs checks the test programs). Its report
+            # isn't part of the output.
+            environment = dict(os.environ, QIQ_DEBUG_MEMORY="1")
+            result = subprocess.run([QIQ, "run", source], cwd=work, capture_output=True, text=True, env=environment)
+            reports = [line for line in result.stderr.splitlines() if line.startswith("qiq memory: ")]
+            stderr = "".join(line for line in result.stderr.splitlines(keepends=True) if not line.startswith("qiq memory: "))
+            leaks = [line for line in reports if "ended early" not in line and not line.endswith(" 0 still referenced")]
+            actual = (result.stdout + stderr).rstrip("\n")
             if actual != expected.rstrip("\n"):
                 failures += 1
                 print(f"FAIL {page}\n--- code\n{code}\n--- expected\n{expected}\n--- actual\n{actual}\n")
+            elif leaks:
+                failures += 1
+                print(f"LEAK {page}\n--- code\n{code}\n--- {leaks[-1]}\n")
     print(f"{len(examples) - failures} of {len(examples)} examples print what the manual says")
     return failures == 0
 

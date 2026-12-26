@@ -73,6 +73,18 @@ extern const QiqSqlDriver *const qiq_sql_postgres;
 extern const QiqSqlDriver *const qiq_sql_mysql;
 
 static sqlite3_stmt *qiq_sql_prepare(QiqSqlConnection *connection, const char *sql, const char *caller, bool keep, QiqSqlCached **entry);
+
+// For QIQ_DEBUG_MEMORY's report: releases the column names the cached
+// statements of databases still open keep.
+static void qiq_sql_release_cached_columns(void) {
+    for (size_t slot = 0; slot < qiq_sql_connection_count; slot++) {
+        for (int index = 0; index < QIQ_SQL_CACHE; index++) {
+            QiqSqlCached *cached = &qiq_sql_connections[slot].cache[index];
+            if (cached->columns != NULL) qiq_release(cached->columns);
+            cached->columns = NULL;
+        }
+    }
+}
 static void qiq_sql_bind(sqlite3_stmt *statement, sqlite3_destructor_type keep);
 static void qiq_sql_close_cursors(int64_t connection);
 
@@ -973,6 +985,7 @@ QIQ_GUARDED(int64_t, qiq_sql_held_run, 0, (int64_t handle, const char *sql, int6
                 ((char **)QIQ_ARRAY_DATA(kept))[column] = qiq_string_from(name, strlen(name));
             }
             cached->columns = kept;
+            if (qiq_memory_debugging()) qiq_before_memory_report(qiq_sql_release_cached_columns);
         }
         qiq_retain(kept);
         qiq_sql_columns_array = kept;

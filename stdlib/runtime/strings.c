@@ -884,9 +884,9 @@ QIQ_GUARDED(char *, qiq_stdlib_bytes_to_string, NULL, (void *bytes), (bytes)) {
     if (memchr(data, 0, length) != NULL) {
         qiq_throw(QIQ_INVALID_UTF8_EXCEPTION, "bytes contain a NUL byte, which qiq strings cannot hold");
     }
-    char *text = qiq_copy_bytes(data, length);
-    qiq_char_count(text);
-    return text;
+    // Checked before the copy is made, which a throw would leak.
+    if (!qiq_is_utf8_text((const unsigned char *)data, length)) qiq_throw(QIQ_INVALID_UTF8_EXCEPTION, "invalid UTF-8 string");
+    return qiq_copy_bytes(data, length);
 }
 
 // ---------------------------------------------------------------------------

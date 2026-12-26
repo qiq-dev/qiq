@@ -274,7 +274,8 @@ QIQ_GUARDED(void *, qiq_stdlib___csv_parse_maps, NULL, (const char *text, const 
     if (text == NULL) qiq_throw(QIQ_RUNTIME_EXCEPTION, "csv_parse_maps: the text is null");
     QiqCsvSource source = {text, strlen(text), 0, NULL, NULL, 1, false};
     QiqCsvList rows = {0};
-    void *header = NULL;
+    // volatile: set after setjmp, and read when it returns again.
+    void *volatile header = NULL;
     int64_t line;
     jmp_buf environment;
     jmp_buf *previous = qiq_guard_enter(&environment);
@@ -582,7 +583,8 @@ QIQ_GUARDED(uint64_t, qiq_csv_decode, 0, (const char *text, const char *delimite
     size_t property_count = qiq_csv_properties(class_id, properties, 256, "csv_decode");
     QiqCsvSource source = {text, strlen(text), 0, NULL, NULL, 1, false};
     QiqCsvText json = {0};
-    void *header = NULL;
+    // volatile: set after setjmp, and read when it returns again.
+    void *volatile header = NULL;
     int64_t line;
     char message[512];
     message[0] = '\0';

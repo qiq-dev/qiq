@@ -27,6 +27,13 @@
 //!   QIQ_UPDATE_TESTS=1 cargo test --release --test programs
 //!
 //! and review the changes to the .out and .err files with git diff.
+//!
+//! Every program is also run with QIQ_DEBUG_MEMORY=1, which stops it with an
+//! error if it uses a freed value, and must leak nothing: when it reaches
+//! its end, the runtime's report must say 0 values are still referenced.
+//! The report isn't part of the expected standard error. A program that
+//! ends early (exit(), an uncaught exception) still holds its variables, so
+//! its count isn't checked.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -114,6 +121,25 @@ fn programs(root: &Path) -> Vec<PathBuf> {
     found
 }
 
+/// Standard error without QIQ_DEBUG_MEMORY's reports ("qiq memory: ...",
+/// one per process that ended), and the report of a process that reached
+/// its end with values still referenced, if any.
+fn memory_report(stderr: &str) -> (String, Option<String>) {
+    let mut kept = String::new();
+    let mut leaks = None;
+    for line in stderr.split_inclusive('\n') {
+        let Some(report) = line.strip_prefix("qiq memory: ") else {
+            kept.push_str(line);
+            continue;
+        };
+        let report = report.trim_end();
+        if !report.contains("ended early") && !report.ends_with(" 0 still referenced") {
+            leaks = Some(report.to_string());
+        }
+    }
+    (kept, leaks)
+}
+
 /// `qiq test` output with its timings, which vary, written as 0.00s: in
 /// "--- FAIL: test_x (0.01s)" and in "ok  \tfile.qiq\t0.85s".
 fn mask_timings(output: &str) -> String {
@@ -191,15 +217,19 @@ fn check(root: &Path, qiq: &Path, program: &Path, update: bool) -> Result<(), St
         // Tests read these; keep the developer's own settings out.
         .env_remove("VERBOSE")
         .env_remove("QIQ_UNSET_VAR")
+        .env("QIQ_DEBUG_MEMORY", "1")
         .output()
         .map_err(|error| format!("could not run {}: {error}", qiq.display()))?;
     let mut stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     if directives.qiq_test {
         stdout = mask_timings(&stdout);
     }
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let (stderr, leaks) = memory_report(&String::from_utf8_lossy(&output.stderr));
     let status = output.status.code().unwrap_or(-1);
     let mut problems = String::new();
+    if let Some(leaks) = leaks {
+        problems.push_str(&format!("  leaked memory: {leaks}\n"));
+    }
     if status != directives.exit {
         problems.push_str(&format!("  exit status {status}, expected {}\n", directives.exit));
         if directives.exit == 0 && !stderr.is_empty() {

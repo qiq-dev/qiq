@@ -232,6 +232,10 @@ char *qiq_string_adopt(void *block, size_t length);
 
 void qiq_retain(void *value);
 void qiq_release(void *value);
+// QIQ_DEBUG_MEMORY (memory.c): whether it's set, and a function to empty a
+// cache of values before its report counts what's still referenced.
+bool qiq_memory_debugging(void);
+void qiq_before_memory_report(void (*cleanup)(void));
 // Called as a string is freed: strings.c forgets any position it remembers
 // in it.
 void qiq_string_freed(const void *text);

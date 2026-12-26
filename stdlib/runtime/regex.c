@@ -212,6 +212,14 @@ QIQ_GUARDED(int64_t, qiq_stdlib___regex_compile, 0, (const char *pattern), (patt
     return qiq_regex_cached++;
 }
 
+// For QIQ_DEBUG_MEMORY's report: releases the cached names arrays.
+static void qiq_regex_release_names(void) {
+    for (int64_t index = 0; index < qiq_regex_cached; index++) {
+        if (qiq_regex_cache[index].names != NULL) qiq_release(qiq_regex_cache[index].names);
+        qiq_regex_cache[index].names = NULL;
+    }
+}
+
 static QiqRegex *qiq_regex(int64_t handle) {
     if (handle < 0 || handle >= qiq_regex_cached) qiq_throw(QIQ_RUNTIME_EXCEPTION, "invalid regular expression handle");
     return &qiq_regex_cache[handle];
@@ -244,6 +252,7 @@ QIQ_GUARDED(void *, qiq_stdlib___regex_names, NULL, (int64_t handle), (handle)) 
     }
     regex->names = names;
     qiq_retain(names);
+    if (qiq_memory_debugging()) qiq_before_memory_report(qiq_regex_release_names);
     return names;
 }
 

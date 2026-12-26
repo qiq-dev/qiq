@@ -84,4 +84,4 @@ QIQ_DEBUG_MEMORY=1 qiq run app.qiq
 qiq memory: 84996 allocated, 84996 freed, 0 still referenced
 ```
 
-<p>The collector runs once more before the counts are printed. Values still referenced at the end are normal for variables declared at the top level of the program, which live until it ends.</p>
+<p>The collector runs once more before the counts are printed, and the program's top-level variables and static properties are released first, so a count of values still referenced above 0 is memory the program leaked. A program that ends early, with <code>exit()</code> or an uncaught exception, still holds its variables, so the line then says <code>(the program ended early, so its variables weren't released)</code> and the count includes them.</p>

@@ -42,11 +42,38 @@ static int qiq_debug = -1;
 static int64_t qiq_allocated = 0;
 static int64_t qiq_freed = 0;
 
+// Functions that empty caches of values (regex.c's, ...), run before the
+// report counts what's still referenced, so values a cache keeps for the
+// next call aren't counted as leaked.
+static void (*qiq_report_cleanups[8])(void);
+static int qiq_report_cleanup_count = 0;
+
+void qiq_before_memory_report(void (*cleanup)(void)) {
+    for (int index = 0; index < qiq_report_cleanup_count; index++) {
+        if (qiq_report_cleanups[index] == cleanup) return;
+    }
+    if (qiq_report_cleanup_count < 8) qiq_report_cleanups[qiq_report_cleanup_count++] = cleanup;
+}
+
+// Whether main reached the end of the program's code and released its
+// variables (see qiq_memory_released).
+static bool qiq_released = false;
+
+// Called by main once it has released the top-level variables and static
+// properties.
+void qiq_memory_released(void) {
+    qiq_released = true;
+}
+
 static void qiq_report(void) {
     fflush(stdout);
+    for (int index = 0; index < qiq_report_cleanup_count; index++) qiq_report_cleanups[index]();
     qiq_collect_cycles();
-    fprintf(stderr, "qiq memory: %lld allocated, %lld freed, %lld still referenced\n",
-            (long long)qiq_allocated, (long long)qiq_freed, (long long)(qiq_allocated - qiq_freed));
+    // A program that exits early (exit(), an uncaught exception, a forked
+    // process) still holds its variables, which aren't leaks.
+    fprintf(stderr, "qiq memory: %lld allocated, %lld freed, %lld still referenced%s\n",
+            (long long)qiq_allocated, (long long)qiq_freed, (long long)(qiq_allocated - qiq_freed),
+            qiq_released ? "" : " (the program ended early, so its variables weren't released)");
 }
 
 int64_t qiq_collect_cycles(void);
@@ -68,6 +95,13 @@ static bool qiq_debugging(void) {
         if (qiq_debug) atexit(qiq_report);
     }
     return qiq_debug;
+}
+
+// Whether QIQ_DEBUG_MEMORY is set: main then releases the program's
+// top-level variables and static properties before it returns, so that the
+// count of values still referenced at exit is the count leaked.
+bool qiq_memory_debugging(void) {
+    return qiq_debugging();
 }
 
 // Small blocks: those of up to QIQ_SMALL_MAX bytes (header included) are
