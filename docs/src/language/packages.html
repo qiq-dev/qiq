@@ -18,7 +18,7 @@ qiq mod init github.com/you/myapp
 ```text
 module github.com/you/myapp
 
-qiq 0.1
+qiq 1.0
 ```
 
 <p>The <code>qiq</code> line is the oldest qiq version the module works with; an older compiler refuses to build it. A module path is made of letters, digits, and <code>. _ ~ -</code>, separated by <code>/</code>. A module you'll publish should be named after its repository (<code>github.com/you/myapp</code>); a program nobody imports can be called anything, such as <code>myapp</code>.</p>
@@ -58,7 +58,7 @@ qiq get                                # download everything qiq.mod requires (a
 ```text
 module github.com/you/myapp
 
-qiq 0.1
+qiq 1.0
 
 require github.com/ada/web v1.4.2
 require (

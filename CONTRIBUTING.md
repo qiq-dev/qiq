@@ -160,15 +160,16 @@ The version comes from `version` in `Cargo.toml`. It's compiled into the binary,
 3. Check that `./target/release/qiq version` prints the new version.
 4. Tag the commit and push the tag:
    ```sh
-   git tag v0.1.0
-   git push origin v0.1.0
+   git tag v1.0.0
+   git push origin v1.0.0
    ```
-5. The tag starts the build workflow ([.github/workflows/build.yml](.github/workflows/build.yml)). It builds and tests qiq on x86-64 and on arm64 (GitHub's `ubuntu-24.04-arm` runners), checks that the tag matches `Cargo.toml`'s version, and makes a draft release with both binaries attached: `qiq-0.1.0-x86_64-linux` and `qiq-0.1.0-aarch64-linux`. If a release for the tag already exists, it attaches the binaries to that one instead.
+5. The tag starts the build workflow ([.github/workflows/build.yml](.github/workflows/build.yml)). It builds and tests qiq on x86-64 and on arm64 (GitHub's `ubuntu-24.04-arm` runners), checks that the tag matches `Cargo.toml`'s version, and makes a draft release with both binaries attached: `qiq-1.0.0-x86_64-linux` and `qiq-1.0.0-aarch64-linux`. If a release for the tag already exists, it attaches the binaries to that one instead.
 6. Write the release notes in the draft, and publish it.
 
-Versions follow semantic versioning (MAJOR.MINOR.PATCH). Until 1.0:
+Versions follow semantic versioning (MAJOR.MINOR.PATCH):
 
-- Bump the patch number (0.1.0 → 0.1.1) for bug fixes.
-- Bump the minor number (0.1 → 0.2) for new language or standard library features, or for breaking changes.
+- Bump the patch number (1.0.0 → 1.0.1) for bug fixes.
+- Bump the minor number (1.0 → 1.1) for new language or standard library features that existing programs keep working with.
+- Bump the major number (1.x → 2.0) for a change that can break existing programs: one that stops some code compiling, or changes what it does.
 
-`qiq.mod` checks only the major and minor numbers, so a module that uses a new feature can declare `qiq 0.2`. An older compiler then rejects it with a clear message.
+`qiq.mod` checks only the major and minor numbers, so a module that uses a new feature can declare `qiq 1.1`. An older compiler then rejects it with a clear message.

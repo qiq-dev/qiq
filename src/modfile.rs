@@ -3,7 +3,7 @@
 //!
 //!     module github.com/asim/myapp
 //!
-//!     qiq 0.1
+//!     qiq 1.0
 //!
 //!     require github.com/ada/web v1.4.2
 //!     require (
