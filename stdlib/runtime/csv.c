@@ -135,6 +135,13 @@ static char qiq_csv_delimiter(const char *delimiter, const char *caller) {
 
 // The current record's fields, as qiq strings.
 static QiqCsvList qiq_csv_fields;
+
+// The rows read so far, and the JSON csv_decode builds. They're here, not
+// in the functions' locals, because the functions change them after their
+// setjmp and read them when it returns again (when parsing throws), and a
+// local's value is lost then: the optimizer may keep it in registers.
+static QiqCsvList qiq_csv_rows;
+static QiqCsvText qiq_csv_json;
 static QiqCsvText qiq_csv_field;
 
 // The field read so far as a qiq string, added to the record.
@@ -227,6 +234,13 @@ static void *qiq_csv_row(void) {
     return row;
 }
 
+// Releases the rows read so far, when parsing throws.
+static void qiq_csv_drop_rows(void) {
+    qiq_csv_release_all(&qiq_csv_rows);
+    free(qiq_csv_rows.items);
+    qiq_csv_rows = (QiqCsvList){0};
+}
+
 // A list of qiq values as a new array of them, taking them.
 static void *qiq_csv_array(QiqCsvList *list) {
     void *array = qiq_array_create((int64_t)list->count, sizeof(void *), QIQ_ELEMENTS_ARE_REFERENCES);
@@ -241,19 +255,17 @@ QIQ_GUARDED(void *, qiq_stdlib___csv_parse, NULL, (const char *text, const char 
     char separator = qiq_csv_delimiter(delimiter, "csv_parse");
     if (text == NULL) qiq_throw(QIQ_RUNTIME_EXCEPTION, "csv_parse: the text is null");
     QiqCsvSource source = {text, strlen(text), 0, NULL, NULL, 1, false};
-    QiqCsvList rows = {0};
     int64_t line;
     jmp_buf environment;
     jmp_buf *previous = qiq_guard_enter(&environment);
     if (setjmp(environment)) {
         qiq_guard_leave(previous);
-        qiq_csv_release_all(&rows);
-        free(rows.items);
+        qiq_csv_drop_rows();
         qiq_rethrow(previous);
     }
-    while (qiq_csv_record(&source, separator, &line)) qiq_csv_push(&rows, qiq_csv_row());
+    while (qiq_csv_record(&source, separator, &line)) qiq_csv_push(&qiq_csv_rows, qiq_csv_row());
     qiq_guard_leave(previous);
-    return qiq_csv_array(&rows);
+    return qiq_csv_array(&qiq_csv_rows);
 }
 
 // The header record: its names, which must be different.
@@ -273,7 +285,6 @@ QIQ_GUARDED(void *, qiq_stdlib___csv_parse_maps, NULL, (const char *text, const 
     char separator = qiq_csv_delimiter(delimiter, "csv_parse_maps");
     if (text == NULL) qiq_throw(QIQ_RUNTIME_EXCEPTION, "csv_parse_maps: the text is null");
     QiqCsvSource source = {text, strlen(text), 0, NULL, NULL, 1, false};
-    QiqCsvList rows = {0};
     // volatile: set after setjmp, and read when it returns again.
     void *volatile header = NULL;
     int64_t line;
@@ -281,8 +292,7 @@ QIQ_GUARDED(void *, qiq_stdlib___csv_parse_maps, NULL, (const char *text, const 
     jmp_buf *previous = qiq_guard_enter(&environment);
     if (setjmp(environment)) {
         qiq_guard_leave(previous);
-        qiq_csv_release_all(&rows);
-        free(rows.items);
+        qiq_csv_drop_rows();
         if (header != NULL) qiq_release(header);
         qiq_rethrow(previous);
     }
@@ -303,12 +313,12 @@ QIQ_GUARDED(void *, qiq_stdlib___csv_parse_maps, NULL, (const char *text, const 
                 qiq_map_set(map, (uint64_t)(uintptr_t)names[index], (uint64_t)(uintptr_t)qiq_csv_fields.items[index]);
             }
             qiq_csv_fields.count = 0;
-            qiq_csv_push(&rows, map);
+            qiq_csv_push(&qiq_csv_rows, map);
         }
     }
     qiq_guard_leave(previous);
     if (header != NULL) qiq_release(header);
-    return qiq_csv_array(&rows);
+    return qiq_csv_array(&qiq_csv_rows);
 }
 
 // ---------------------------------------------------------------------------
@@ -376,7 +386,9 @@ QIQ_GUARDED_VOID(qiq_stdlib___csv_close, (int64_t handle), (handle)) {
 // Adds `field` to `out`, quoted if it must be.
 static void qiq_csv_write_field(QiqCsvText *out, const char *field, char delimiter, bool alone) {
     if (field == NULL) field = "";
-    bool quote = alone && field[0] == '\0';
+    // One that starts with a byte order mark is quoted too: at the start of
+    // the text, reading would take the mark for the file's and drop it.
+    bool quote = (alone && field[0] == '\0') || strncmp(field, "\xEF\xBB\xBF", 3) == 0;
     for (const char *p = field; *p && !quote; p++) {
         quote = *p == delimiter || *p == '"' || *p == '\n' || *p == '\r';
     }
@@ -582,7 +594,6 @@ QIQ_GUARDED(uint64_t, qiq_csv_decode, 0, (const char *text, const char *delimite
     QiqCsvProperty properties[256];
     size_t property_count = qiq_csv_properties(class_id, properties, 256, "csv_decode");
     QiqCsvSource source = {text, strlen(text), 0, NULL, NULL, 1, false};
-    QiqCsvText json = {0};
     // volatile: set after setjmp, and read when it returns again.
     void *volatile header = NULL;
     int64_t line;
@@ -592,11 +603,12 @@ QIQ_GUARDED(uint64_t, qiq_csv_decode, 0, (const char *text, const char *delimite
     jmp_buf *previous = qiq_guard_enter(&environment);
     if (setjmp(environment)) {
         qiq_guard_leave(previous);
-        free(json.data);
+        free(qiq_csv_json.data);
+        qiq_csv_json = (QiqCsvText){0};
         if (header != NULL) qiq_release(header);
         qiq_rethrow(previous);
     }
-    qiq_csv_add_char(&json, '[');
+    qiq_csv_add_char(&qiq_csv_json, '[');
     if (qiq_csv_record(&source, separator, &line)) {
         header = qiq_csv_row();
         size_t columns = (size_t)QIQ_ARRAY_LENGTH(header);
@@ -620,24 +632,27 @@ QIQ_GUARDED(uint64_t, qiq_csv_decode, 0, (const char *text, const char *delimite
                 qiq_csv_release_all(&qiq_csv_fields);
                 qiq_throwf(QIQ_CSV_EXCEPTION, "line %lld: %zu field%s, but the header has %zu", (long long)line, found, found == 1 ? "" : "s", columns);
             }
-            qiq_csv_add(&json, first ? "{" : ",{", first ? 1 : 2);
+            qiq_csv_add(&qiq_csv_json, first ? "{" : ",{", first ? 1 : 2);
             first = false;
             for (size_t index = 0; index < property_count; index++) {
-                if (index > 0) qiq_csv_add_char(&json, ',');
-                qiq_csv_json_string(&json, properties[index].name);
-                qiq_csv_add_char(&json, ':');
-                if (!qiq_csv_json_value(&json, &properties[index], qiq_csv_fields.items[column_of[index]], line, message, sizeof message)) {
+                if (index > 0) qiq_csv_add_char(&qiq_csv_json, ',');
+                qiq_csv_json_string(&qiq_csv_json, properties[index].name);
+                qiq_csv_add_char(&qiq_csv_json, ':');
+                if (!qiq_csv_json_value(&qiq_csv_json, &properties[index], qiq_csv_fields.items[column_of[index]], line, message, sizeof message)) {
                     qiq_csv_release_all(&qiq_csv_fields);
                     qiq_throw(QIQ_CSV_EXCEPTION, message);
                 }
             }
-            qiq_csv_add_char(&json, '}');
+            qiq_csv_add_char(&qiq_csv_json, '}');
             qiq_csv_release_all(&qiq_csv_fields);
         }
     }
-    qiq_csv_add_char(&json, ']');
+    qiq_csv_add_char(&qiq_csv_json, ']');
     qiq_guard_leave(previous);
     if (header != NULL) qiq_release(header);
+    // Out of qiq_csv_json, which the next call starts with empty.
+    QiqCsvText json = qiq_csv_json;
+    qiq_csv_json = (QiqCsvText){0};
     uint64_t objects = qiq_json_decode(json.data, descriptor);
     free(json.data);
     return objects;

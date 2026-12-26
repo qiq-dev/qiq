@@ -84,3 +84,14 @@ Contact[] read = csv_decode(contacts + "Bo,  ,x\n");
 foreach (read as contact) {
     println(contact->name, contact->phone == null ? "null" : f"[{contact->phone}]", f"[{contact->note}]");
 }
+
+// An error after some records have been read: those records are released
+// (found by fuzz/run.py csv).
+try { csv_parse("name,age\nAda,36\n\"Gr"); } catch (CsvException e) { println("error:", e->getMessage()); }
+try { csv_parse_maps("name,age\nAda,36\nGrace"); } catch (CsvException e) { println("error:", e->getMessage()); }
+try { broken = csv_decode("name,price,stock,active\nTea,1,2,true\n\"Cake"); } catch (CsvException e) { println("error:", e->getMessage()); }
+
+// A first field that starts with a byte order mark is quoted, so reading
+// the text back keeps the mark (found by fuzz/run.py csv).
+string marked = csv_format([["\u{FEFF}x", "y"]]);
+println(len(csv_parse(marked)[0][0]), str_starts_with(marked, "\""));

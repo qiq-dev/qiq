@@ -13,6 +13,10 @@
 !/tests/**/*.out
 !/tests/**/*.err
 !/tests/*.rs
+!/tests/sanitize.py
+!/tests/async_dns/run.sh
+!/tests/async_dns/slow_dns.py
+!/tests/async_dns/web.py
 
 # Python bytecode
 __pycache__/

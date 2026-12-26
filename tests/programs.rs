@@ -318,3 +318,16 @@ fn programs_print_what_they_should() {
         );
     }
 }
+
+/// fuzz/targets.qiq isn't run here (see fuzz/run.py), but must still
+/// compile, so a change to the standard library can't break it unnoticed.
+#[test]
+fn fuzz_targets_compile() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let output = Command::new(env!("CARGO_BIN_EXE_qiq"))
+        .args(["check", "fuzz/targets.qiq"])
+        .current_dir(&root)
+        .output()
+        .expect("could not run qiq");
+    assert!(output.status.success(), "qiq check fuzz/targets.qiq failed:\n{}", String::from_utf8_lossy(&output.stderr));
+}

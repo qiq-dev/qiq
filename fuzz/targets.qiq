@@ -1,0 +1,219 @@
+// The fuzz targets (see fuzz/run.py): each takes an input the fuzzer made
+// and gives it to one of the standard library's parsers. Bad input must
+// throw the exception the parser documents, and nothing else; an input it
+// accepts must survive being written out and read again. Anything else
+// stops the fuzzer with the input that did it, through __fuzz_fail.
+
+import gzdecode, gzinflate, gzuncompress from "std/compress";
+import base64_encode_bytes, base64_decode_bytes, bin2hex, decrypt, PrivateKey, PublicKey from "std/crypto";
+import csv_parse, csv_format from "std/csv";
+import Url from "std/net";
+import DateTime from "std/time";
+import File from "std/file";
+import exit from "std/os";
+
+function __fuzz_fail(string what, Exception e): never {
+    File err = File::stderr();
+    err->write("fuzz: " + what + ": " + e->getMessage() + "\n");
+    foreach (e->getTrace() as frame) {
+        err->write("    " + frame + "\n");
+    }
+    exit(70);
+}
+
+function __fuzz_check(bool held, string what): void {
+    if (!held) {
+        throw new LogicException(what);
+    }
+}
+
+// JSON into a class with a property of each kind json_decode handles.
+
+enum FuzzStatus: string {
+    case Active = "active";
+    case Archived = "archived";
+}
+
+enum FuzzLevel: int {
+    case Low = 1;
+    case High = 10;
+}
+
+enum FuzzShape {
+    case Circle(double radius);
+    case Rect(int width, int height);
+    case Empty;
+}
+
+class FuzzInner {
+    public int count = 0;
+    public ?string label = null;
+    public double[] values = [];
+}
+
+class FuzzDocument {
+    public string name = "";
+    public int number = 0;
+    public byte small = 0;
+    public double ratio = 0.0;
+    public bool flag = false;
+    public ?int maybe = null;
+    public ?FuzzInner inner = null;
+    public FuzzInner[] list = [];
+    public map[string, int] counts = {};
+    public map[string, string[]] groups = {};
+    public FuzzStatus status = FuzzStatus::Active;
+    public ?FuzzLevel level = null;
+    public FuzzShape[] shapes = [];
+}
+
+function fuzz_json(string input): void {
+    try {
+        FuzzDocument document = json_decode(input);
+        string written = json_encode(document);
+        FuzzDocument again = json_decode(written);
+        __fuzz_check(json_encode(again) == written, "json round trip changed " + written + " to " + json_encode(again));
+    } catch (JsonException e) {
+    } catch (Exception e) {
+        __fuzz_fail("json_decode into a class", e);
+    }
+    try {
+        map[string, ?(double[])] numbers = json_decode(input);
+        string written = json_encode(numbers);
+        map[string, ?(double[])] again = json_decode(written);
+        __fuzz_check(json_encode(again) == written, "json round trip changed " + written + " to " + json_encode(again));
+    } catch (JsonException e) {
+    } catch (Exception e) {
+        __fuzz_fail("json_decode into a map", e);
+    }
+    try {
+        string[] strings = json_decode(input);
+        string written = json_encode(strings);
+        string[] again = json_decode(written);
+        __fuzz_check(json_encode(again) == written, "json round trip changed " + written + " to " + json_encode(again));
+    } catch (JsonException e) {
+    } catch (Exception e) {
+        __fuzz_fail("json_decode into string[]", e);
+    }
+}
+
+// CSV: parsed rows, written out, must parse to the same rows.
+
+function fuzz_csv(string input): void {
+    foreach ([",", ";", "\t"] as delimiter) {
+        try {
+            string[][] rows = csv_parse(input, delimiter);
+            string written = csv_format(rows, delimiter);
+            string[][] again = csv_parse(written, delimiter);
+            __fuzz_check(csv_format(again, delimiter) == written,
+                "csv round trip changed " + json_encode(rows) + " to " + json_encode(again));
+        } catch (CsvException e) {
+        } catch (Exception e) {
+            __fuzz_fail("csv_parse", e);
+        }
+    }
+}
+
+// URLs: a parsed URL, written out, must parse to the same URL.
+
+function fuzz_url(string input): void {
+    try {
+        string written = Url::parse(input)->__toString();
+        string again = Url::parse(written)->__toString();
+        __fuzz_check(again == written, "url round trip changed " + written + " to " + again);
+    } catch (InvalidArgumentException e) {
+    } catch (Exception e) {
+        __fuzz_fail("Url::parse", e);
+    }
+}
+
+// Dates: the text alone, and, when the input has a line break, a format
+// (the first line) and the text (the rest).
+
+function fuzz_datetime(string input): void {
+    try {
+        DateTime::parse(input);
+    } catch (InvalidArgumentException e) {
+    } catch (Exception e) {
+        __fuzz_fail("DateTime::parse", e);
+    }
+    int newline = strpos(input, "\n");
+    if (newline >= 0) {
+        try {
+            DateTime::parse(substr(input, newline + 1), substr(input, 0, newline), "UTC");
+        } catch (InvalidArgumentException e) {
+        } catch (Exception e) {
+            __fuzz_fail("DateTime::parse with a format", e);
+        }
+    }
+}
+
+// base64: decoded bytes, encoded again, must decode to the same bytes.
+
+function fuzz_base64(string input): void {
+    try {
+        byte[] decoded = base64_decode_bytes(input);
+        byte[] again = base64_decode_bytes(base64_encode_bytes(decoded));
+        __fuzz_check(bin2hex(again) == bin2hex(decoded), "base64 round trip changed the bytes");
+    } catch (InvalidArgumentException e) {
+    } catch (Exception e) {
+        __fuzz_fail("base64_decode_bytes", e);
+    }
+}
+
+// Compressed data, in each of the three formats, with a limit so a small
+// input can't decompress to gigabytes.
+
+function fuzz_gz(byte[] input): void {
+    try {
+        gzdecode(input, maxLength: 1048576);
+    } catch (InvalidArgumentException e) {
+    } catch (Exception e) {
+        __fuzz_fail("gzdecode", e);
+    }
+    try {
+        gzinflate(input, maxLength: 1048576);
+    } catch (InvalidArgumentException e) {
+    } catch (Exception e) {
+        __fuzz_fail("gzinflate", e);
+    }
+    try {
+        gzuncompress(input, maxLength: 1048576);
+    } catch (InvalidArgumentException e) {
+    } catch (Exception e) {
+        __fuzz_fail("gzuncompress", e);
+    }
+}
+
+// PEM keys, private and public.
+
+function fuzz_pem(string input): void {
+    try {
+        PrivateKey::fromPem(input);
+    } catch (InvalidArgumentException e) {
+    } catch (Exception e) {
+        __fuzz_fail("PrivateKey::fromPem", e);
+    }
+    try {
+        PublicKey::fromPem(input);
+    } catch (InvalidArgumentException e) {
+    } catch (Exception e) {
+        __fuzz_fail("PublicKey::fromPem", e);
+    }
+}
+
+// Sealed data: decrypt must reject anything it didn't seal.
+
+function fuzz_decrypt(byte[] input): void {
+    byte[] key = [];
+    for (int i = 0; i < 32; i++) {
+        key[] = to_byte(i);
+    }
+    try {
+        decrypt(key, input);
+        __fuzz_fail("decrypt", new LogicException("accepted data it didn't seal"));
+    } catch (CryptoException e) {
+    } catch (Exception e) {
+        __fuzz_fail("decrypt", e);
+    }
+}

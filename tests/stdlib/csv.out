@@ -36,3 +36,7 @@ Grace,"555, ext 2",admiral
 Ada null []
 Grace [555, ext 2] [admiral]
 Bo [  ] [x]
+error: line 3: a quoted field isn't closed
+error: line 3: 1 field, but the header has 2
+error: line 3: a quoted field isn't closed
+2 true
