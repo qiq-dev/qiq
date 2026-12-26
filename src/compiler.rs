@@ -18663,11 +18663,12 @@ const QUIET_MATH: [&str; 20] = [
 ];
 
 fn is_pure_math(symbol: &str) -> bool {
-    const PURE_MATH: [&str; 22] = [
+    const PURE_MATH: [&str; 25] = [
         "qiq_stdlib_floor", "qiq_stdlib_ceil", "qiq_stdlib_round", "qiq_stdlib_sqrt", "qiq_stdlib_exp", "qiq_stdlib_log",
         "qiq_stdlib_log10", "qiq_stdlib_log2", "qiq_stdlib_hypot", "qiq_stdlib_sin", "qiq_stdlib_cos", "qiq_stdlib_tan",
         "qiq_stdlib_asin", "qiq_stdlib_acos", "qiq_stdlib_atan", "qiq_stdlib_atan2", "qiq_stdlib_deg2rad", "qiq_stdlib_rad2deg",
         "qiq_stdlib_pi", "qiq_stdlib_is_nan", "qiq_stdlib_is_finite", "qiq_stdlib_is_infinite",
+        "qiq_stdlib_add_exact", "qiq_stdlib_sub_exact", "qiq_stdlib_mul_exact",
     ];
     PURE_MATH.contains(&symbol) || matches!(symbol, "qiq.stdlib.math.abs" | "qiq.stdlib.math.min" | "qiq.stdlib.math.max" | "qiq.stdlib.math.clamp")
 }

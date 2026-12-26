@@ -57,6 +57,17 @@ extern function rad2deg(double radians): double;
 // pi, 3.141592653589793.
 extern function pi(): double;
 
+// Checked int arithmetic. +, -, and * on ints wrap around when the result
+// doesn't fit in 64 bits, as in Go and Java: 9223372036854775807 + 1 is
+// -9223372036854775808. These give the same results, but throw
+// ArithmeticException instead of wrapping, for sums that must not silently
+// go wrong, such as money, sizes, and counts from outside the program.
+// sub_exact(0, x) negates `x`.
+
+extern function add_exact(int a, int b): int;
+extern function sub_exact(int a, int b): int;
+extern function mul_exact(int a, int b): int;
+
 // Special values: 0.0 / 0.0 is NAN, and 1.0 / 0.0 is INF.
 
 extern function is_nan(double x): bool;

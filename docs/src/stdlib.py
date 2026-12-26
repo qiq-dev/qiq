@@ -3462,7 +3462,9 @@ MATH = {
     "intro": (
         "Rounding, roots, logarithms, trigonometry, number formatting, and secure random numbers, from <code>std/math</code>, "
         "with PHP's names and results. <code>abs</code>, <code>min</code>, <code>max</code>, and <code>clamp</code> work on ints and doubles alike; "
-        "the rest take doubles. Use the <code>**</code> operator for powers, and <code>/</code> and <code>%</code> for integer division and remainders."
+        "the rest take doubles. Use the <code>**</code> operator for powers, and <code>/</code> and <code>%</code> for integer division and remainders. "
+        "Int <code>+</code>, <code>-</code>, and <code>*</code> wrap around when the result doesn't fit in 64 bits, as in Go and Java; "
+        "<code>add_exact</code>, <code>sub_exact</code>, and <code>mul_exact</code> throw instead."
     ),
     "details": r"""<h2>Ints and doubles</h2>
 <p>qiq doesn't mix ints and doubles in arithmetic, and the same goes for these functions: <code>sqrt(16)</code> is a compile error, and <code>sqrt(16.0)</code> or <code>sqrt(to_double(n))</code> is what to write. <code>floor</code>, <code>ceil</code>, and <code>round</code> return doubles, as in PHP; <code>to_int(round(x))</code> makes an int of the result. <code>number_format</code> takes either.</p>
@@ -3556,6 +3558,36 @@ MATH = {
             "errors": ["<code>InvalidArgumentException</code> if the arrays' lengths differ."],
             "examples": [{"title": "Lengths and angles", "code": "double[] a = [1.0, 2.0, 3.0];\ndouble[] b = [4.0, 5.0, 6.0];\nprintln(dot(a, b), sqrt(dot(a, a)));", "output": "32 3.74166"}],
             "see_also": ["hypot", "array_sum"],
+        },
+        {
+            "name": "add_exact", "purpose": "Add ints, throwing on overflow",
+            "params": [param("a", "int", "The first value."), param("b", "int", "The second value.")],
+            "returns": "int",
+            "description": "Returns <code>a + b</code>, the same as the <code>+</code> operator, but throws instead of wrapping around when the result doesn't fit in an int. Use it where a wrong sum must not go unnoticed, such as money in cents, sizes, and numbers from outside the program.",
+            "return_description": "<code>a + b</code>.",
+            "errors": ["<code>ArithmeticException</code> if the result is above 9223372036854775807 or below -9223372036854775808."],
+            "examples": [{"title": "Overflow caught", "code": 'int max = 9223372036854775807;\nprintln(add_exact(2, 3), max + 1);\ntry {\n    add_exact(max, 1);\n} catch (ArithmeticException e) {\n    println(e->getMessage());\n}', "output": "5 -9223372036854775808\nadd_exact: 9223372036854775807 + 1 doesn't fit in an int"}],
+            "see_also": ['sub_exact', 'mul_exact'],
+        },
+        {
+            "name": "sub_exact", "purpose": "Subtract ints, throwing on overflow",
+            "params": [param("a", "int", "The first value."), param("b", "int", "The second value.")],
+            "returns": "int",
+            "description": "Returns <code>a - b</code>, the same as the <code>-</code> operator, but throws instead of wrapping around when the result doesn't fit in an int. Use it where a wrong difference must not go unnoticed, such as money in cents, sizes, and numbers from outside the program.",
+            "return_description": "<code>a - b</code>.",
+            "errors": ["<code>ArithmeticException</code> if the result is above 9223372036854775807 or below -9223372036854775808."],
+            "examples": [{"title": "Overflow caught", "code": 'int min = -9223372036854775807 - 1;\nprintln(sub_exact(2, 3), sub_exact(0, 7));\ntry {\n    sub_exact(0, min);\n} catch (ArithmeticException e) {\n    println(e->getMessage());\n}', "output": "-1 -7\nsub_exact: 0 - -9223372036854775808 doesn't fit in an int"}],
+            "see_also": ['add_exact', 'mul_exact'],
+        },
+        {
+            "name": "mul_exact", "purpose": "Multiply ints, throwing on overflow",
+            "params": [param("a", "int", "The first value."), param("b", "int", "The second value.")],
+            "returns": "int",
+            "description": "Returns <code>a * b</code>, the same as the <code>*</code> operator, but throws instead of wrapping around when the result doesn't fit in an int. Use it where a wrong product must not go unnoticed, such as money in cents, sizes, and numbers from outside the program.",
+            "return_description": "<code>a * b</code>.",
+            "errors": ["<code>ArithmeticException</code> if the result is above 9223372036854775807 or below -9223372036854775808."],
+            "examples": [{"title": "Overflow caught", "code": 'int cents = 4000000000000;\nprintln(mul_exact(cents, 1000));\ntry {\n    mul_exact(cents, 10000000);\n} catch (ArithmeticException e) {\n    println(e->getMessage());\n}', "output": "4000000000000000\nmul_exact: 4000000000000 * 10000000 doesn't fit in an int"}],
+            "see_also": ['add_exact', 'sub_exact'],
         },
         _simple("sin", "Sine", [param("x", "double", "An angle in radians.")], "double", "Returns the sine of <code>x</code>. <code>cos</code> and <code>tan</code> work the same way.", "println(sin(pi() / 2.0), cos(0.0), tan(pi() / 4.0));", "1 1 1", ["cos", "tan", "deg2rad"]),
         _simple("cos", "Cosine", [param("x", "double", "An angle in radians.")], "double", "Returns the cosine of <code>x</code>.", "println(cos(pi()));", "-1", ["sin", "tan"]),

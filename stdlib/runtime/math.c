@@ -37,6 +37,36 @@ bool qiq_stdlib_is_finite(double x) { return isfinite(x); }
 bool qiq_stdlib_is_infinite(double x) { return isinf(x); }
 
 // log(x, base): the natural logarithm when `base` is e (the default).
+// add_exact, sub_exact, and mul_exact: + - * on ints, throwing instead of
+// wrapping. The common case has no exception guard (whose setjmp would stop
+// the call being inlined; the runtime is linked as bitcode), so it costs one
+// branch on the overflow flag; only an overflow calls the guarded function.
+__attribute__((noinline, cold)) int64_t qiq_int_exact_overflow(int32_t operation, int64_t a, int64_t b);
+QIQ_GUARDED(int64_t, qiq_int_exact_overflow, 0, (int32_t operation, int64_t a, int64_t b), (operation, a, b)) {
+    static const char *names[] = {"add_exact", "sub_exact", "mul_exact"};
+    static const char *signs[] = {"+", "-", "*"};
+    qiq_throwf(QIQ_ARITHMETIC_EXCEPTION, "%s: %lld %s %lld doesn't fit in an int", names[operation], (long long)a,
+               signs[operation], (long long)b);
+}
+
+int64_t qiq_stdlib_add_exact(int64_t a, int64_t b) {
+    int64_t result;
+    if (__builtin_expect(!__builtin_add_overflow(a, b, &result), 1)) return result;
+    return qiq_int_exact_overflow(0, a, b);
+}
+
+int64_t qiq_stdlib_sub_exact(int64_t a, int64_t b) {
+    int64_t result;
+    if (__builtin_expect(!__builtin_sub_overflow(a, b, &result), 1)) return result;
+    return qiq_int_exact_overflow(1, a, b);
+}
+
+int64_t qiq_stdlib_mul_exact(int64_t a, int64_t b) {
+    int64_t result;
+    if (__builtin_expect(!__builtin_mul_overflow(a, b, &result), 1)) return result;
+    return qiq_int_exact_overflow(2, a, b);
+}
+
 QIQ_GUARDED(double, qiq_stdlib_log, 0, (double x, double base), (x, base)) {
     if (base == M_E) return log(x);
     if (!(base > 0) || base == 1) qiq_throwf(QIQ_INVALID_ARGUMENT_EXCEPTION, "log: the base must be above 0 and not 1, found %g", base);

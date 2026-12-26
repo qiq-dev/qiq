@@ -16,7 +16,7 @@
 </tbody>
 </table>
 <ul>
-<li>Int arithmetic is 64-bit and wraps on overflow.</li>
+<li>Int arithmetic is 64-bit and wraps on overflow; <a href="function.add-exact.html">add_exact</a>, <a href="function.sub-exact.html">sub_exact</a>, and <a href="function.mul-exact.html">mul_exact</a> throw instead (see <a href="types.html">Types</a>).</li>
 <li>Int <code>/</code> truncates toward zero, and <code>%</code> takes the sign of the left operand: <code>-7 / 2</code> is <code>-3</code> and <code>-7 % 3</code> is <code>-1</code>.</li>
 <li>Int <code>/</code> or <code>%</code> by zero throws <code>DivisionByZeroException</code>, and an int raised to a negative power throws <code>ArithmeticException</code>. Double arithmetic follows IEEE 754, so <code>1.0 / 0.0</code> is <code>inf</code>.</li>
 </ul>

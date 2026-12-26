@@ -34,7 +34,25 @@ println(count, ratio, ready, flags, name, initial, scores, ages);
 ```
 
 <h2>int</h2>
-<p>An <code>int</code> is a signed 64-bit integer. Arithmetic wraps on overflow, so <code>9223372036854775807 + 1</code> is <code>-9223372036854775808</code>. A negative literal is written with unary minus; <code>-9223372036854775808</code>, the smallest int, can be written directly.</p>
+<p>An <code>int</code> is a signed 64-bit integer, from -9223372036854775808 to 9223372036854775807. A negative literal is written with unary minus; <code>-9223372036854775808</code>, the smallest int, can be written directly.</p>
+<p>Int arithmetic wraps around when a result doesn't fit, as in Go, Java, and C#: <code>9223372036854775807 + 1</code> is <code>-9223372036854775808</code>. That's true of <code>+</code>, <code>-</code>, <code>*</code>, <code>**</code>, <code>++</code>, <code>--</code>, and their assignment forms, of negating the smallest int (and of <code>abs</code> of it, and dividing it by -1, which give it back), and of <code>array_sum</code>. It's what hashes and random number generators rely on. Where a wrong result must not go unnoticed, such as money in cents or sizes read from a file, <a href="function.add-exact.html">add_exact</a>, <a href="function.sub-exact.html">sub_exact</a>, and <a href="function.mul-exact.html">mul_exact</a> give the same results but throw <code>ArithmeticException</code> instead of wrapping. They cost a branch each. Division by zero, a negative shift amount, and converting a value out of the int range always throw.</p>
+
+```qiq
+import add_exact, mul_exact from "std/math";
+
+int max = 9223372036854775807;
+println(max + 1);
+try {
+    int total = add_exact(mul_exact(3000000000, 3000000000), max);
+    println(total);
+} catch (ArithmeticException e) {
+    println(e->getMessage());
+}
+```
+```output
+-9223372036854775808
+add_exact: 9000000000000000000 + 9223372036854775807 doesn't fit in an int
+```
 
 <h2 id="double">double</h2>
 <p>A <code>double</code> literal has a decimal point, an exponent, or both: <code>2.5</code>, <code>1e5</code>, <code>2.5E-3</code>. A literal with an exponent is always a double, so <code>int n = 1e5;</code> is an error. Double arithmetic follows IEEE 754: <code>1.0 / 0.0</code> is <code>inf</code>.</p>

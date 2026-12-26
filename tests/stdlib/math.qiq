@@ -1,8 +1,9 @@
 // std/math: rounding, roots, logarithms, trigonometry, number_format,
-// random numbers, and abs, min, max, and clamp on ints and doubles.
+// random numbers, abs, min, max, and clamp on ints and doubles, and the
+// checked int arithmetic.
 import abs, min, max, clamp, floor, ceil, round, sqrt, exp, log, log10, log2, hypot, dot,
     sin, cos, tan, asin, acos, atan, atan2, deg2rad, rad2deg, pi, is_nan, is_finite, is_infinite,
-    number_format, random_int, random_double from "std/math";
+    number_format, random_int, random_double, add_exact, sub_exact, mul_exact from "std/math";
 
 // abs, min, max, and clamp keep the type they're given.
 int i = abs(-7);
@@ -84,3 +85,28 @@ try {
 } catch (InvalidArgumentException e) {
     println(e->getMessage());
 }
+
+// Int arithmetic wraps; the _exact functions throw instead.
+int top = 9223372036854775807;
+int bottom = -top - 1;
+int minusOne = -1;
+println(top + 1, bottom - 1, top * 2, -bottom, abs(bottom), bottom / minusOne, bottom % minusOne, 2 ** 64,
+    array_sum([top, 1]));
+println(add_exact(top - 1, 1), sub_exact(bottom + 1, 1), mul_exact(-3037000499, 3037000499), sub_exact(0, top),
+    mul_exact(bottom, 1));
+foreach ([fn() => add_exact(top, 1), fn() => add_exact(bottom, -1), fn() => sub_exact(bottom, 1),
+    fn() => sub_exact(0, bottom),
+    fn() => mul_exact(top, 2), fn() => mul_exact(bottom, -1),
+    fn() => mul_exact(3037000500, 3037000500)] as overflowing) {
+    try {
+        println(overflowing());
+    } catch (ArithmeticException e) {
+        println(e->getMessage());
+    }
+}
+// In a loop, where the check is inlined: the sum of 1..n in cents.
+int cents = 0;
+foreach (range(1, 100000) as i) {
+    cents = add_exact(cents, mul_exact(i, 100));
+}
+println(cents);
