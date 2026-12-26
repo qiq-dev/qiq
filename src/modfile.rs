@@ -1,7 +1,7 @@
 //! qiq.mod files, which make a directory a module (a package of qiq files
 //! that other modules can import):
 //!
-//!     module github.com/asim/myapp
+//!     module github.com/you/myapp
 //!
 //!     qiq 1.0
 //!
@@ -365,11 +365,11 @@ mod tests {
     #[test]
     fn parses_mod_files() {
         let file = parse(
-            "// my app\nmodule github.com/asim/myapp\n\nqiq 0.1\n\nrequire github.com/ada/web v1.4.2\nrequire (\n    github.com/lin/slug v0.3.0 // slugs\n)\nreplace github.com/ada/web => ../web\n",
+            "// my app\nmodule github.com/you/myapp\n\nqiq 0.1\n\nrequire github.com/ada/web v1.4.2\nrequire (\n    github.com/lin/slug v0.3.0 // slugs\n)\nreplace github.com/ada/web => ../web\n",
             "qiq.mod",
         )
         .unwrap();
-        assert_eq!(file.module, "github.com/asim/myapp");
+        assert_eq!(file.module, "github.com/you/myapp");
         assert_eq!(file.qiq, Some((0, 1)));
         assert_eq!(file.requires.len(), 2);
         assert_eq!(file.requires[1].0, "github.com/lin/slug");
