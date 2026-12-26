@@ -38,7 +38,7 @@ g/../h -> http://a/b/c/h
 g;x=1/./y -> http://a/b/c/g;x=1/y
 g;x=1/../y -> http://a/b/c/y
 ada@example.com true file:///tmp/a%20b true
-http://x.com/a%20b/%C3%A9?q=1%202#f%20g http://Example.com:80 0
+http://x.com/a%20b/%C3%A9?q=1%202#f%20g http://Example.com:80 null
 https://api.example.com/v1/search?page=2 https://api.example.com/v1/search https://api.example.com/v1/search?q=caf%C3%A9+%26+cr%C3%A8me&page=2&page=3 https://api.example.com/v1/search?a=1&b=2 https://api.example.com/v1/search
 http://ada:s%3Ae%40c@[::1]:8080/a%20b/%C3%BC#x%20y
 false true true false
@@ -53,3 +53,5 @@ error: Url::withHost: "a/b" isn't a host
 error: Url::withScheme: "1http" isn't a scheme: a letter, then letters, digits, +, -, or .
 {"title":"docs","href":"https://example.com/a%20b?x=1"} ["/x",null]
 http://shop.example.com:8080/items/a%20b?page=2&tag=x shop.example.com 8080 /items/a b 2
+0 http://x:0/a http://x/a null http://x:8080/ null 80
+Url::withPort: 70000 isn't a port from 0 to 65535

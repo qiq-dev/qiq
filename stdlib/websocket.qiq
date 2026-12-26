@@ -178,10 +178,10 @@ final class WebSocket implements Iterator<WebSocketMessage> {
         }
         __websocket_check_size("WebSocket::connect", maxMessageSize, pingInterval);
         bool tls = scheme == "wss";
-        int port = parsed->port() > 0 ? parsed->port() : (tls ? 443 : 80);
+        int port = parsed->port() ?? (tls ? 443 : 80);
         string host = str_contains(named, ":") ? "[" + named + "]" : named;
-        if (parsed->port() > 0 && parsed->port() != (tls ? 443 : 80)) {
-            host = host + ":" + to_string(parsed->port());
+        if (port != (tls ? 443 : 80)) {
+            host = host + ":" + to_string(port);
         }
         string target = parsed->rawPath() == "" ? "/" : parsed->rawPath();
         string query = parsed->rawQuery() ?? "";

@@ -44,3 +44,13 @@ Request r = new Request("GET", "/items/a%20b", "page=2&tag=x", "HTTP/1.1", {"hos
     "127.0.0.1:5000");
 Url u = r->url();
 println(u, u->host(), u->port(), u->path(), u->query("page"));
+
+// port() is null without a port; 0 is a port, kept when the URL is written out.
+Url zero = Url::parse("http://x:0/a");
+println(zero->port(), zero, zero->withPort(null), zero->withPort(null)->port(), Url::parse("http://x/")->withPort(8080),
+    Url::parse("http://x:/")->port(), Url::parse("http://x/")->port() ?? 80);
+try {
+    Url::parse("http://x/")->withPort(70000);
+} catch (InvalidArgumentException e) {
+    println(e->getMessage());
+}
