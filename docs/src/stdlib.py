@@ -1414,12 +1414,12 @@ DATES = {
         },
         {
             "name": "sleep",
-            "purpose": "Pause for whole seconds",
-            "params": [param("seconds", "int", "How long to pause.")],
+            "purpose": "Pause for some seconds",
+            "params": [param("seconds", "double", "How long to pause, in seconds: <code>2</code>, or <code>0.25</code> for a quarter of a second.")],
             "returns": "void",
-            "description": "Pauses the program for <code>seconds</code> seconds.",
+            "description": "Pauses the program for <code>seconds</code> seconds, precise to the nanosecond. In a task, only that task pauses.",
             "return_description": "Nothing. Unlike PHP's, it returns no value.",
-            "errors": ["<code>InvalidArgumentException</code> if <code>seconds</code> is negative."],
+            "errors": ["<code>InvalidArgumentException</code> if <code>seconds</code> is negative or not a number."],
             "examples": [
                 {
                     "title": "Retrying after a pause",
@@ -2242,7 +2242,7 @@ hello, Ada</pre>""",
                 param("input", "?string", "Text written to the command's standard input. Without it, the command's standard input is empty.", "null"),
                 param("cwd", "?string", "The directory the command runs in; the program's own by default.", "null"),
                 param("env", "map[string, string]", "Environment variables to add or replace for the command. It also gets the program's other variables.", "{}"),
-                param("timeout", "int", "Seconds the command may run before it's killed; 0 for no limit.", "0 (no limit)"),
+                param("timeout", "double", "Seconds the command may run before it's killed, such as <code>10</code> or <code>0.5</code>; 0 for no limit.", "0 (no limit)"),
             ],
             "returns": "ProcessResult",
             "description": "Runs <code>command</code>, waits for it to finish, and returns a <a href=\"class.processresult.html\">ProcessResult</a> with its exit status and everything it wrote to standard output and standard error. No shell is involved: each element of <code>command</code> reaches the program as one argument, exactly as given, so spaces, quotes, <code>$</code>, and <code>;</code> need no escaping and can't be used to inject another command. Use <a href=\"function.shell.html\">shell</a> for pipes and redirects.",
@@ -2289,7 +2289,7 @@ hello, Ada</pre>""",
                 param("input", "?string", "Text written to the command's standard input.", "null"),
                 param("cwd", "?string", "The directory the command runs in.", "null"),
                 param("env", "map[string, string]", "Environment variables to add or replace.", "{}"),
-                param("timeout", "int", "Seconds before the command is killed; 0 for no limit.", "0 (no limit)"),
+                param("timeout", "double", "Seconds before the command is killed, such as <code>10</code> or <code>0.5</code>; 0 for no limit.", "0 (no limit)"),
             ],
             "returns": "ProcessResult",
             "description": "Runs <code>command</code> with <code>/bin/sh -c</code>, for pipes, redirects, wildcards, <code>&amp;&amp;</code>, and variables, and returns a <a href=\"class.processresult.html\">ProcessResult</a>. It's <code>exec([\"/bin/sh\", \"-c\", command], ...)</code>, with the same settings and errors.",
@@ -2353,7 +2353,7 @@ r-&gt;<span class="fn">check</span>();
                 param("url", "string", "An <code>http://</code> or <code>https://</code> URL."),
                 param("body", "?string", "The request body, sent as is; <code>null</code> for none.", "null"),
                 param("headers", "map[string, string]", "Headers to send, added to the defaults.", "{}"),
-                param("timeout", "int", "Seconds to wait for each connect, read, and write.", "30"),
+                param("timeout", "double", "Seconds to wait for each connect, read, and write, such as <code>30</code> or <code>2.5</code>.", "30"),
             ],
             "returns": "Response",
             "description": "Sends the request, follows redirects, and returns the final <a href=\"class.response.html\">Response</a>. Set a <code>Content-Type</code> header to describe a body, such as <code>application/json</code>.",
@@ -2377,7 +2377,7 @@ r-&gt;<span class="fn">check</span>();
             "params": [
                 param("url", "string", "An <code>http://</code> or <code>https://</code> URL."),
                 param("headers", "map[string, string]", "Headers to send.", "{}"),
-                param("timeout", "int", "Seconds to wait for each connect, read, and write.", "30"),
+                param("timeout", "double", "Seconds to wait for each connect, read, and write, such as <code>30</code> or <code>2.5</code>.", "30"),
             ],
             "returns": "Response",
             "description": "Same as <code>http_request(&quot;GET&quot;, url, null, headers, timeout)</code>.",
@@ -2402,7 +2402,7 @@ r-&gt;<span class="fn">check</span>();
                 param("url", "string", "An <code>http://</code> or <code>https://</code> URL."),
                 param("body", "string", "The request body.", '""'),
                 param("headers", "map[string, string]", "Headers to send.", "{}"),
-                param("timeout", "int", "Seconds to wait for each connect, read, and write.", "30"),
+                param("timeout", "double", "Seconds to wait for each connect, read, and write, such as <code>30</code> or <code>2.5</code>.", "30"),
             ],
             "returns": "Response",
             "description": "Same as <code>http_request(&quot;POST&quot;, url, body, headers, timeout)</code>.",
@@ -2736,8 +2736,8 @@ SOCKET_CLASS = """<h1>The Socket class</h1>
 <p>A <code>Socket</code> is a TCP connection to a server, optionally encrypted with TLS, for talking to services other than HTTP. It works like a <a href="class.file.html">File</a>: write text or bytes, and read lines or chunks. The <a href="ref.http.html">HTTP client</a> is written in qiq on top of it.</p>
 <h2>Class synopsis</h2>
 <div class="synopsis"><code><span class="kw">final class</span> <span class="cls">Socket</span> {<br>
-&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">static function</span> <span class="fn">connect</span>(<span class="type">string</span> host, <span class="type">int</span> port, <span class="type">bool</span> tls = <span class="default">false</span>, <span class="type">int</span> timeout = <span class="default">30</span>): <span class="cls">Socket</span><br>
-&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">setTimeout</span>(<span class="type">int</span> timeout): <span class="type">void</span><br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">static function</span> <span class="fn">connect</span>(<span class="type">string</span> host, <span class="type">int</span> port, <span class="type">bool</span> tls = <span class="default">false</span>, <span class="type">double</span> timeout = <span class="default">30</span>): <span class="cls">Socket</span><br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">setTimeout</span>(<span class="type">double</span> timeout): <span class="type">void</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">write</span>(<span class="type">string</span> text): <span class="type">void</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">writeBytes</span>(<span class="type">byte[]</span> data): <span class="type">void</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">readLine</span>(): <span class="type">?string</span><br>
@@ -2749,8 +2749,8 @@ SOCKET_CLASS = """<h1>The Socket class</h1>
 <table>
 <thead><tr><th>Method</th><th>Description</th></tr></thead>
 <tbody>
-<tr><td><code>Socket::connect(host, port, tls, timeout)</code></td><td>Connects to a host name or IP address (IPv4 or IPv6). With <code>tls</code>, encrypts the connection and checks the server's certificate and host name against the system's CA certificates (or <code>SSL_CERT_FILE</code> / <code>SSL_CERT_DIR</code>); TLS 1.2 and 1.3 are supported. Every connect, read, and write waits at most <code>timeout</code> seconds.</td></tr>
-<tr><td><code>setTimeout(timeout)</code></td><td>Changes how many seconds each later read and write waits, as <code>connect</code>'s <code>timeout</code> set it: longer for a reply that's slow to come, such as a long poll or a blocking queue command, then back again. Throws <code>InvalidArgumentException</code> for less than 1.</td></tr>
+<tr><td><code>Socket::connect(host, port, tls, timeout)</code></td><td>Connects to a host name or IP address (IPv4 or IPv6). With <code>tls</code>, encrypts the connection and checks the server's certificate and host name against the system's CA certificates (or <code>SSL_CERT_FILE</code> / <code>SSL_CERT_DIR</code>); TLS 1.2 and 1.3 are supported. Every connect, read, and write waits at most <code>timeout</code> seconds, which can be a fraction such as <code>0.5</code>.</td></tr>
+<tr><td><code>setTimeout(timeout)</code></td><td>Changes how many seconds each later read and write waits, as <code>connect</code>'s <code>timeout</code> set it: longer for a reply that's slow to come, such as a long poll or a blocking queue command, then back again. Throws <code>InvalidArgumentException</code> for 0 or less.</td></tr>
 <tr><td><code>write(text)</code>, <code>writeBytes(data)</code></td><td>Sends a string (as UTF-8) or bytes, all of it.</td></tr>
 <tr><td><code>readLine()</code></td><td>The next line without <code>\\n</code> or <code>\\r\\n</code>, or <code>null</code> once the server has closed the connection. Bytes that aren't valid UTF-8 become U+FFFD, since network data can't be trusted to be well formed.</td></tr>
 <tr><td><code>read(length)</code></td><td>Up to <code>length</code> bytes, as soon as any arrive; an empty array once the connection is closed.</td></tr>
@@ -4090,7 +4090,7 @@ http_serve(":8080", router-&gt;handler(), concurrency: 100);</pre>
                 param("w", "ResponseWriter", "Its ResponseWriter. Headers set on it before the call, such as <code>Set-Cookie</code>, are sent with the handshake."),
                 param("protocols", "?(string[])", "The subprotocols this server speaks. Of those the client offers, the first that's in this list is chosen, and <code>protocol()</code> says which. By default, none is chosen.", "null"),
                 param("maxMessageSize", "int", "The largest message to accept, in bytes. A larger one closes the connection with code 1009.", "1048576"),
-                param("pingInterval", "int", "After how many quiet seconds to ping the client, which is then closed as lost if nothing comes back in as long again. <code>0</code> never pings.", "30"),
+                param("pingInterval", "double", "After how many quiet seconds to ping the client, which is then closed as lost if nothing comes back in as long again. <code>0</code> never pings.", "30"),
                 param("compression", "bool", "Whether to agree to compress messages (permessage-deflate) when the client offers it; see <a href=\"ref.websocket.html\">How it works</a>.", "false"),
             ],
             "returns": "?WebSocket",
@@ -5825,7 +5825,7 @@ WEBSOCKET_CLASS = r"""<h1>The WebSocket and WebSocketMessage classes</h1>
 <p>A <code>WebSocket</code> is an open WebSocket connection: from <code>WebSocket::connect</code> as a client, or from <a href="function.websocket-accept.html">websocket_accept</a> in a server's handler. It's an <a href="class.iterator.html">Iterator</a> of the messages it receives, so <code>foreach</code> reads them until the connection closes. Each message is a <code>WebSocketMessage</code>: text or binary. Import them from <code>std/net/websocket</code>.</p>
 <h2>Class synopsis</h2>
 """ + _synopsis("final class WebSocket implements Iterator<WebSocketMessage>", [
-    "static function connect(string url, map[string, string] headers = {}, ?(string[]) protocols = null, int timeout = 30, int maxMessageSize = 1048576, int pingInterval = 30, bool compression = false): WebSocket",
+    "static function connect(string url, map[string, string] headers = {}, ?(string[]) protocols = null, double timeout = 30, int maxMessageSize = 1048576, double pingInterval = 30, bool compression = false): WebSocket",
     "function send(string text): void",
     "function sendBytes(byte[] data): void",
     "function sendMessage(WebSocketMessage message): void",

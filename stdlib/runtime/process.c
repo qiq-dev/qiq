@@ -136,7 +136,7 @@ static void qiq_free_environment(char **environment, int64_t count) {
     free(environment);
 }
 
-static void qiq_check_arguments(void *command, void *names, void *values, int64_t timeout) {
+static void qiq_check_arguments(void *command, void *names, void *values, double timeout) {
     if (command == NULL) qiq_throw(QIQ_RUNTIME_EXCEPTION, "exec: the command is null");
     int64_t length = QIQ_ARRAY_LENGTH(command);
     char **data = QIQ_ARRAY_DATA(command);
@@ -145,7 +145,7 @@ static void qiq_check_arguments(void *command, void *names, void *values, int64_
         if (data[index] == NULL) qiq_throwf(QIQ_RUNTIME_EXCEPTION, "exec: element %lld of the command is null", (long long)index);
     }
     if (data[0][0] == '\0') qiq_throw(QIQ_INVALID_ARGUMENT_EXCEPTION, "exec: the program name is empty");
-    if (timeout < 0) qiq_throwf(QIQ_INVALID_ARGUMENT_EXCEPTION, "exec: the timeout must be 0 (none) or more seconds, found %lld", (long long)timeout);
+    if (!(timeout >= 0)) qiq_throwf(QIQ_INVALID_ARGUMENT_EXCEPTION, "exec: the timeout must be 0 (none) or more seconds, found %g", timeout);
     if (names != NULL) {
         int64_t count = QIQ_ARRAY_LENGTH(names);
         char **name_data = QIQ_ARRAY_DATA(names);
@@ -164,7 +164,7 @@ static void qiq_check_arguments(void *command, void *names, void *values, int64_
 // command, waits for it, and returns its exit status (128 + the signal's
 // number if a signal ended it). Its outputs wait in qiq_process_outputs.
 QIQ_GUARDED(int64_t, qiq_stdlib___process_run, 0,
-            (void *command, const char *input, const char *cwd, void *names, void *values, int64_t timeout),
+            (void *command, const char *input, const char *cwd, void *names, void *values, double timeout),
             (command, input, cwd, names, values, timeout)) {
     qiq_check_arguments(command, names, values, timeout);
     for (int stream = 0; stream < 2; stream++) qiq_buffer_free(&qiq_process_outputs[stream]);
@@ -262,7 +262,8 @@ QIQ_GUARDED(int64_t, qiq_stdlib___process_run, 0,
         fcntl(in[1], F_SETFL, fcntl(in[1], F_GETFL) | O_NONBLOCK);
         if (input_length == 0) qiq_close(&in[1]);
     }
-    int64_t deadline = timeout > 0 ? qiq_milliseconds() + timeout * 1000 : -1;
+    // Past about 292 million years the milliseconds would overflow: no limit.
+    int64_t deadline = timeout > 0 && timeout < 9e12 ? qiq_milliseconds() + (int64_t)(timeout * 1000 + 0.5) : -1;
     bool timed_out = false;
     char chunk[65536];
     // Collected here, not in qiq_process_outputs: other tasks may run commands
@@ -351,7 +352,7 @@ QIQ_GUARDED(int64_t, qiq_stdlib___process_run, 0,
         kill(pid, SIGKILL);
         while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {}
         for (int stream = 0; stream < 2; stream++) qiq_buffer_free(&qiq_process_outputs[stream]);
-        qiq_throwf(QIQ_PROCESS_EXCEPTION, "%s timed out after %lld second%s and was killed", program, (long long)timeout, timeout == 1 ? "" : "s");
+        qiq_throwf(QIQ_PROCESS_EXCEPTION, "%s timed out after %g second%s and was killed", program, timeout, timeout == 1 ? "" : "s");
     }
 
     static const char *stream_names[] = {"output", "error output"};

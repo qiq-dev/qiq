@@ -23,3 +23,5 @@ true
 unknown timezone "Mars/Olympus"
 true true
 true
+slept a fraction of a second: true
+sleep time -0.5 is negative

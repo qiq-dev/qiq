@@ -6,6 +6,7 @@
 // files when the program runs.
 #define _DEFAULT_SOURCE
 #include <errno.h>
+#include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -819,9 +820,14 @@ static void qiq_sleep_for(struct timespec duration) {
     }
 }
 
-QIQ_GUARDED_VOID(qiq_stdlib_sleep, (int64_t seconds), (seconds)) {
-    if (seconds < 0) qiq_throwf(QIQ_INVALID_ARGUMENT_EXCEPTION, "sleep time %lld is negative", (long long)seconds);
-    qiq_sleep_for((struct timespec){.tv_sec = (time_t)seconds, .tv_nsec = 0});
+QIQ_GUARDED_VOID(qiq_stdlib_sleep, (double seconds), (seconds)) {
+    if (isnan(seconds)) qiq_throw(QIQ_INVALID_ARGUMENT_EXCEPTION, "sleep time is not a number");
+    if (seconds < 0) qiq_throwf(QIQ_INVALID_ARGUMENT_EXCEPTION, "sleep time %g is negative", seconds);
+    if (seconds > 1e15) seconds = 1e15;  // about 32 million years: time_t's range
+    double whole = floor(seconds);
+    long nanoseconds = (long)((seconds - whole) * 1e9 + 0.5);
+    if (nanoseconds >= 1000000000) { whole += 1; nanoseconds = 0; }
+    qiq_sleep_for((struct timespec){.tv_sec = (time_t)whole, .tv_nsec = nanoseconds});
 }
 
 QIQ_GUARDED_VOID(qiq_stdlib_usleep, (int64_t microseconds), (microseconds)) {

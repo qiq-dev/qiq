@@ -1,12 +1,12 @@
 <!-- title: Types -->
 <h1>Types</h1>
-<p>Every value in qiq has a type known at compile time. There are no implicit conversions between types: mixing them is a compile error, and the <a href="ref.conversions.html">conversion functions</a> convert explicitly.</p>
+<p>Every value in qiq has a type known at compile time. There are no implicit conversions between types: mixing them is a compile error, and the <a href="ref.conversions.html">conversion functions</a> convert explicitly. The one exception is a literal: an int literal written where a <code>double</code> or a <code>byte</code> is expected is that double or byte.</p>
 
 <table>
 <thead><tr><th>Type</th><th>Values</th><th>Literals</th></tr></thead>
 <tbody>
 <tr><td><code>int</code></td><td>Signed 64-bit integers, from -9223372036854775808 to 9223372036854775807</td><td><code>42</code>, <code>-7</code></td></tr>
-<tr><td><code>double</code></td><td>Double-precision (64-bit IEEE 754) floating-point numbers</td><td><code>2.5</code>, <code>1e5</code>, <code>6.02e23</code>, <code>2.5E-3</code></td></tr>
+<tr><td><code>double</code></td><td>Double-precision (64-bit IEEE 754) floating-point numbers</td><td><code>2.5</code>, <code>1e5</code>, <code>6.02e23</code>, <code>2.5E-3</code>, and an int literal where a double is expected</td></tr>
 <tr><td><code>bool</code></td><td><code>true</code> or <code>false</code></td><td><code>true</code>, <code>false</code></td></tr>
 <tr><td><code>byte</code></td><td>Unsigned 8-bit values from 0 to 255, for binary data</td><td>An int literal where a byte is expected</td></tr>
 <tr><td><code>string</code></td><td>UTF-8 text</td><td><code>"héllo"</code></td></tr>
@@ -36,8 +36,20 @@ println(count, ratio, ready, flags, name, initial, scores, ages);
 <h2>int</h2>
 <p>An <code>int</code> is a signed 64-bit integer. Arithmetic wraps on overflow, so <code>9223372036854775807 + 1</code> is <code>-9223372036854775808</code>. A negative literal is written with unary minus; <code>-9223372036854775808</code>, the smallest int, can be written directly.</p>
 
-<h2>double</h2>
+<h2 id="double">double</h2>
 <p>A <code>double</code> literal has a decimal point, an exponent, or both: <code>2.5</code>, <code>1e5</code>, <code>2.5E-3</code>. A literal with an exponent is always a double, so <code>int n = 1e5;</code> is an error. Double arithmetic follows IEEE 754: <code>1.0 / 0.0</code> is <code>inf</code>.</p>
+<p>Where a double is expected, an int literal such as <code>2</code> or <code>-30</code> is that double: when declaring or assigning a <code>double</code> variable or property, as an argument, a default, a return value, a constant, or an element of a <code>double[]</code>. So <code>sleep(2)</code>, <code>http_get(url, timeout: 10)</code>, and <code>double[] weights = [1, 0.5];</code> need no <code>.0</code>. It applies only to a literal: an <code>int</code> variable still needs <code>to_double</code>, and an operator's two sides must still match, so <code>d * 2</code> with a double <code>d</code> is written <code>d * 2.0</code>. A literal past 2<sup>53</sup> that a double can't hold exactly is an error; write it with a decimal point to round it.</p>
+
+```qiq
+import sqrt from "std/math";
+
+double side = 3;
+double[] sides = [side, 4];
+println(sqrt(sides[0] * sides[0] + sides[1] * sides[1]));
+```
+```output
+5
+```
 
 <h2>bool</h2>
 <p>Conditions in <code>if</code>, <code>while</code>, <code>&amp;&amp;</code>, <code>||</code>, and <code>!</code> must be <code>bool</code>; qiq has no "truthy" values, so <code>if (count)</code> is an error. <code>print(true)</code> prints <code>true</code>.</p>

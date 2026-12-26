@@ -49,7 +49,7 @@ extern function date_default_timezone_set(string zone): void;
 extern function date_default_timezone_get(): string;
 
 // Pauses the program. Negative values throw InvalidArgumentException.
-extern function sleep(int seconds): void;
+extern function sleep(double seconds): void;
 extern function usleep(int microseconds): void;
 
 // ---------------------------------------------------------------------------

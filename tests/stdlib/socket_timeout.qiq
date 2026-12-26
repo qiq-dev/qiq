@@ -1,6 +1,6 @@
 // Socket::setTimeout changes how long reads wait. The server here, a task
-// of this program, answers after 2.5 seconds: a socket waiting 1 second
-// gives up, one waiting 5 seconds gets the reply. The server stops when the
+// of this program, answers after 2.5 seconds: sockets waiting 1 second and
+// half a second give up, one waiting 5 seconds gets the reply. The server stops when the
 // program sends itself SIGTERM.
 import launch, Job from "std/async";
 import http_serve, Request, ResponseWriter from "std/net/http/server";
@@ -31,6 +31,19 @@ try {
         str_starts_with(e->getMessage(), "timed out reading from"));
 }
 impatient->close();
+
+Socket hasty = Socket::connect("127.0.0.1", 18821, timeout: 30);
+hasty->setTimeout(0.5);
+hasty->write(request);
+start = hrtime();
+try {
+    hasty->readLine();
+    println("no timeout");
+} catch (NetworkException e) {
+    int took = (hrtime() - start) / 1000000;
+    println("timed out after about half a second:", took >= 400 && took < 1000, e->getMessage());
+}
+hasty->close();
 
 Socket patient = Socket::connect("127.0.0.1", 18821, timeout: 1);
 patient->setTimeout(5);

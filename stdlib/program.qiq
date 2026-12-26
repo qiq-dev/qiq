@@ -31,7 +31,7 @@ extern function getpid(): int;
 // Running other programs (stdlib/runtime/process.c)
 
 extern function __process_run(string[] command, ?string input, ?string cwd, string[] envNames, string[] envValues,
-    int timeout): int;
+    double timeout): int;
 extern function __process_output(int stream): string;
 
 // What a command run by exec or shell did: its exit status and everything it
@@ -84,7 +84,7 @@ class ProcessResult {
 // with an error status returns normally; check exitCode, or call check().
 // Throws ProcessException if the command can't be run or times out.
 function exec(string[] command, ?string input = null, ?string cwd = null, map[string, string] env = {},
-    int timeout = 0): ProcessResult {
+    double timeout = 0): ProcessResult {
     string[] names = map_keys(env);
     string[] values = map_values(env);
     int exitCode = __process_run(command, input, cwd, names, values, timeout);
@@ -95,6 +95,6 @@ function exec(string[] command, ?string input = null, ?string cwd = null, map[st
 // wildcards, and &&. Takes the same settings as exec. Never put untrusted
 // text in the command: use exec and pass it as an argument instead.
 function shell(string command, ?string input = null, ?string cwd = null, map[string, string] env = {},
-    int timeout = 0): ProcessResult {
+    double timeout = 0): ProcessResult {
     return exec(["/bin/sh", "-c", command], input, cwd, env, timeout);
 }

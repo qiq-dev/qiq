@@ -51,6 +51,7 @@ foreach ([["qiq-no-such-command"], ["/nonexistent/tool"], ["/etc/hostname"]] as 
 }
 try { exec(["ls"], cwd: "/nonexistent"); } catch (ProcessException e) { println("error:", e->getMessage()); }
 try { exec(["sleep", "5"], timeout: 1); } catch (ProcessException e) { println("error:", e->getMessage()); }
+try { exec(["sleep", "5"], timeout: 0.2); } catch (ProcessException e) { println("error:", e->getMessage()); }
 try { exec([]); } catch (InvalidArgumentException e) { println("error:", e->getMessage()); }
 try { exec(["ls"], env: {"A=B" => "x"}); } catch (InvalidArgumentException e) { println("error:", e->getMessage()); }
 try { exec(["ls"], timeout: -1); } catch (InvalidArgumentException e) { println("error:", e->getMessage()); }

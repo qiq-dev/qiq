@@ -1,4 +1,5 @@
 timed out after about a second: true true
+timed out after about half a second: true timed out reading from 127.0.0.1:18821 after 0.5 seconds
 HTTP/1.1 200 OK
-the timeout must be at least 1 second
+setTimeout: the timeout must be more than 0 seconds, found 0
 the server stopped

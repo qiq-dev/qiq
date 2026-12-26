@@ -112,7 +112,7 @@ final class WebSocket implements Iterator<WebSocketMessage> {
     private string reason = "";
     // A message hasNext read for next to return.
     private ?WebSocketMessage pending = null;
-    private int pingInterval;
+    private double pingInterval;
     // permessage-deflate, when agreed: its settings, and the zlib streams
     // (made when first needed) that compress what this end sends and
     // decompress what it receives, each keeping its window between messages
@@ -124,7 +124,7 @@ final class WebSocket implements Iterator<WebSocketMessage> {
     // to stop counting it (http_serve's maxWebSockets).
     private function(): void whenClosed;
 
-    private function __construct(int handle, bool server, string agreed, int maxMessageSize, int pingInterval,
+    private function __construct(int handle, bool server, string agreed, int maxMessageSize, double pingInterval,
         ? __WebSocketDeflate deflate) {
         this->deflate = deflate;
         this->handle = handle;
@@ -136,7 +136,7 @@ final class WebSocket implements Iterator<WebSocketMessage> {
         this->whenClosed = function(): void {};
     }
 
-    static function __open(int handle, bool server, string agreed, int maxMessageSize, int pingInterval,
+    static function __open(int handle, bool server, string agreed, int maxMessageSize, double pingInterval,
         ? __WebSocketDeflate deflate) : WebSocket {
         return new WebSocket(handle, server, agreed, maxMessageSize, pingInterval, deflate);
     }
@@ -165,8 +165,8 @@ final class WebSocket implements Iterator<WebSocketMessage> {
     // WebSocket, and InvalidArgumentException for a URL that isn't ws:// or
     // wss://.
     static function connect(string url, map[string, string] headers = {}, ?(string[]) protocols = null,
-        int timeout = 30,
-        int maxMessageSize = 1048576, int pingInterval = 30, bool compression = false): WebSocket {
+        double timeout = 30,
+        int maxMessageSize = 1048576, double pingInterval = 30, bool compression = false): WebSocket {
         Url parsed = Url::parse(url);
         string scheme = strtolower(parsed->scheme() ?? "");
         if (scheme != "ws" && scheme != "wss") {
@@ -577,10 +577,14 @@ final class WebSocket implements Iterator<WebSocketMessage> {
         if (this->closeSent) {
             return __socket_wait_readable(this->handle, 5000);
         }
-        if (this->pingInterval <= 0) {
+        if (this->pingInterval <= 0.0) {
             return __socket_wait_readable(this->handle, -1);
         }
-        int wait = this->pingInterval * 1000;
+        // In milliseconds: at least 1, and at most about 23 days.
+        int wait = this->pingInterval > 2000000.0 ? 2000000000 : to_int(this->pingInterval * 1000.0 + 0.5);
+        if (wait < 1) {
+            wait = 1;
+        }
         if (__socket_wait_readable(this->handle, wait)) {
             return true;
         }
@@ -693,7 +697,7 @@ final class WebSocket implements Iterator<WebSocketMessage> {
 // Service Unavailable (and null). See WebSocket for `pingInterval`. With
 // `compression`, agrees to permessage-deflate when the client offers it.
 function websocket_accept(Request r, ResponseWriter w, ?(string[]) protocols = null, int maxMessageSize = 1048576,
-    int pingInterval = 30, bool compression = false): ?WebSocket {
+    double pingInterval = 30, bool compression = false): ?WebSocket {
     if (w->__connection() < 0) {
         throw new LogicException("websocket_accept: this ResponseWriter isn't from http_serve");
     }
@@ -797,12 +801,12 @@ function __websocket_valid_code(int code): bool {
     return code >= 1000 && code <= 1014 && code != 1004 && code != 1005 && code != 1006;
 }
 
-function __websocket_check_size(string caller, int maxMessageSize, int pingInterval): void {
+function __websocket_check_size(string caller, int maxMessageSize, double pingInterval): void {
     if (maxMessageSize < 1) {
         throw new InvalidArgumentException(caller + ": maxMessageSize must be at least 1");
     }
-    if (pingInterval < 0) {
-        throw new InvalidArgumentException(caller + ": pingInterval can't be negative");
+    if (!(pingInterval >= 0.0)) {
+        throw new InvalidArgumentException(caller + ": pingInterval must be 0 (no pings) or more seconds");
     }
 }
 

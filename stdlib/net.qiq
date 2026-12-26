@@ -5,7 +5,7 @@
 import InvalidArgumentException from "exceptions";
 import strtolower, substr, strpos, str_contains, str_starts_with, explode, implode from "string";
 
-extern function __socket_connect(string host, int port, bool tls, int timeout): int;
+extern function __socket_connect(string host, int port, bool tls, double timeout): int;
 extern function __socket_write(int handle, string text): void;
 extern function __socket_write_bytes(int handle, byte[] data): void;
 extern function __socket_write_more(int handle, string text): void;
@@ -16,7 +16,7 @@ extern function __socket_read_exactly(int handle, int length): byte[];
 extern function __socket_read_all(int handle): byte[];
 extern function __socket_close(int handle): void;
 extern function __socket_peer(int handle): string;
-extern function __socket_set_timeout(int handle, int timeout): void;
+extern function __socket_set_timeout(int handle, double timeout): void;
 
 // Servers (used by stdlib/server.qiq).
 extern function __server_listen(string host, int port): int;
@@ -47,14 +47,14 @@ final class Socket {
         this->handle = handle;
     }
 
-    static function connect(string host, int port, bool tls = false, int timeout = 30): Socket {
+    static function connect(string host, int port, bool tls = false, double timeout = 30): Socket {
         return new Socket(__socket_connect(host, port, tls, timeout));
     }
 
     // Changes how many seconds each later read and write waits, as
     // connect's `timeout` set it: longer for a reply that's slow to come,
     // such as a long poll. Throws InvalidArgumentException for less than 1.
-    function setTimeout(int timeout): void {
+    function setTimeout(double timeout): void {
         __socket_set_timeout(this->handle, timeout);
     }
 

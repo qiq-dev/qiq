@@ -77,7 +77,7 @@ class Response {
 // Connection: close), replacing any with the same name. `timeout` limits
 // each connect, read, and write, in seconds.
 function http_request(string method, string url, ?string body = null, map[string, string] headers = {},
-    int timeout = 30): Response {
+    double timeout = 30): Response {
     string verb = strtoupper(method);
     string current = url;
     ?string payload = body;
@@ -116,11 +116,11 @@ function http_request(string method, string url, ?string body = null, map[string
     }
 }
 
-function http_get(string url, map[string, string] headers = {}, int timeout = 30): Response {
+function http_get(string url, map[string, string] headers = {}, double timeout = 30): Response {
     return http_request("GET", url, null, headers, timeout);
 }
 
-function http_post(string url, string body = "", map[string, string] headers = {}, int timeout = 30): Response {
+function http_post(string url, string body = "", map[string, string] headers = {}, double timeout = 30): Response {
     return http_request("POST", url, body, headers, timeout);
 }
 
@@ -291,7 +291,7 @@ function __http_header_value(string text, string what): string {
     return text;
 }
 
-function __http_send(string method, string url, ?string body, map[string, string] headers, int timeout): Response {
+function __http_send(string method, string url, ?string body, map[string, string] headers, double timeout): Response {
     string[] parts = __http_parse(url);
     int port = 0;
     try {

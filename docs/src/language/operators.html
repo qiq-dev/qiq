@@ -1,6 +1,6 @@
 <!-- title: Operators -->
 <h1>Operators</h1>
-<p>Both operands of an arithmetic, comparison, or bitwise operator must have the same type; qiq never converts between types implicitly, so <code>1 + 1.5</code> is an error. Use <code>to_double(1) + 1.5</code> instead.</p>
+<p>Both operands of an arithmetic, comparison, or bitwise operator must have the same type; qiq never converts between types implicitly, so <code>1 + 1.5</code> is an error. Use <code>1.0 + 1.5</code>, or <code>to_double(n) + 1.5</code> for an int <code>n</code>, instead. (Outside operators, an int literal where a double is expected is that double: see <a href="types.html#double">Types</a>.)</p>
 
 <h2>Arithmetic operators</h2>
 <table>

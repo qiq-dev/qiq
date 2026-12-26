@@ -1,7 +1,7 @@
 // Date and time functions. Uses fixed timestamps and UTC so the output
 // doesn't depend on when or where it runs.
 import checkdate, date, date_default_timezone_get, date_default_timezone_set, gmdate, gmmktime, hrtime, microtime,
-    mktime, strtotime, time, usleep from "std/time";
+    mktime, sleep, strtotime, time, usleep from "std/time";
 
 int moonLanding = -14182940;            // 1969-07-20 20:17:40 UTC
 int launch = 1763560800;                // 2025-11-19 14:00:00 UTC
@@ -48,3 +48,10 @@ int start = hrtime();
 usleep(20000);
 int elapsed = hrtime() - start;
 println(elapsed >= 20000000);
+// sleep takes seconds as a double: a fraction of a second, or 0.
+start = hrtime();
+sleep(0.03);
+sleep(0);
+elapsed = hrtime() - start;
+println("slept a fraction of a second:", elapsed >= 30000000 && elapsed < 1000000000);
+try { sleep(-0.5); } catch (InvalidArgumentException e) { println(e->getMessage()); }

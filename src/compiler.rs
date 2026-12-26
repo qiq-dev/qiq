@@ -1011,6 +1011,28 @@ fn keyword_text(kind: &TokenKind) -> Option<&'static str> {
     })
 }
 
+/// The value of an int literal, `5` or `-5`, or None for another expression.
+fn int_literal(expression: &Expr) -> Option<i64> {
+    match expression {
+        Expr::Number(number) => Some(*number),
+        Expr::Negate(operand) => match &**operand {
+            Expr::Number(number) => Some(number.wrapping_neg()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// An int literal as the LLVM constant of the double it stands for, or why
+/// it can't be one: past 2^53, not every int has a double.
+fn double_literal(number: i64) -> Result<String, String> {
+    let value = number as f64;
+    if value as i64 != number || value.abs() > 9007199254740992.0 {
+        return Err(format!("{number} can't be a double exactly; write it as a decimal, such as {number}.0, to round it"));
+    }
+    Ok(format!("{value:.17e}"))
+}
+
 /// The error for a reserved word (TokenKind::Reserved) used as a name.
 fn reserved_word(word: &str) -> String {
     format!("'{word}' is reserved for a future version of qiq, so it can't be used as a name, except of a method or property")
@@ -2328,6 +2350,13 @@ impl Parser {
             Expr::Null => ValueType::Null,
             _ => return Err(error_at(self, format!("default for '{name}' must be a literal"))),
         };
+        // `double timeout = 30`: an int literal is the double (see emit_expecting).
+        if matches!(value_type.non_null().unwrap_or(value_type), ValueType::Double) {
+            if let Expr::Number(number) = default {
+                double_literal(number).map_err(|problem| error_at(self, format!("default for '{name}': {problem}")))?;
+                return Ok(Expr::Decimal(number as f64));
+            }
+        }
         if let (ValueType::Byte, Expr::Number(number)) = (value_type, &default) {
             if !(0..=255).contains(number) {
                 return Err(error_at(self, format!("default for '{name}' must be a byte (0 to 255), found {number}")));
@@ -10446,6 +10475,12 @@ impl Emitter {
                 Expr::Number(number) if (0..=255).contains(&number) => Ok((literal, ValueType::Byte)),
                 _ => Err(format!("{at}constant '{}' must be a byte (0 to 255)", constant.name)),
             },
+            // `const double RATE = 2;`: an int literal is the double (see emit_expecting).
+            Some(ValueType::Double) if literal_type == ValueType::Int && int_literal(&literal).is_some() => {
+                let number = int_literal(&literal).expect("checked above");
+                double_literal(number).map_err(|problem| format!("{at}constant '{}': {problem}", constant.name))?;
+                Ok((Expr::Decimal(number as f64), ValueType::Double))
+            }
             Some(declared) if self.is_assignable(declared, literal_type) && declared.is_scalar() => Ok((literal, declared)),
             Some(declared) if !declared.is_scalar() => Err(format!(
                 "{at}constant '{}' can't be {}: constants are ints, doubles, bools, bytes, strings, or chars",
@@ -10477,6 +10512,12 @@ impl Emitter {
             if this.is_assignable(expected, found) || expected.non_null() == Some(found) { Ok(()) } else { mismatch(this, found) }
         };
         match default {
+            // `public double x = 3;`: an int literal is the double (see emit_expecting).
+            Expr::Number(_) | Expr::Negate(_)
+                if matches!(expected.non_null().unwrap_or(expected), ValueType::Double) && int_literal(default).is_some() =>
+            {
+                double_literal(int_literal(default).expect("checked above")).map(|_| ()).map_err(|problem| format!("{at}the default for '{name}': {problem}"))
+            }
             Expr::Number(number) if expected == ValueType::Byte => {
                 if (0..=255).contains(number) {
                     Ok(())
@@ -14812,6 +14853,13 @@ impl Emitter {
             self.generic_expectation = expected;
         }
         match expression {
+            // An int literal where a double goes is that double, as in Go
+            // and Swift: `double d = 2;`, `timeout: 30`. Only a literal: an
+            // int variable still needs to_double.
+            Expr::Number(_) | Expr::Negate(_) if expected == Some(ValueType::Double) && int_literal(expression).is_some() => {
+                let number = int_literal(expression).expect("checked above");
+                Ok(Value { value_type: ValueType::Double, operand: double_literal(number)?, slot: None })
+            }
             Expr::Number(number) if expected == Some(ValueType::Byte) => {
                 if !(0..=255).contains(number) {
                     return Err(format!("{number} doesn't fit in a byte (0 to 255)"));
@@ -21355,7 +21403,7 @@ mod tests {
         assert!(compile_source("int[] values = [1]; values[true] = 2;")
             .unwrap_err()
             .contains("array index must be an int"));
-        assert!(compile_source("double[] values = [1.0]; values[0] = 2;")
+        assert!(compile_source("double[] values = [1.0]; int two = 2; values[0] = two;")
             .unwrap_err()
             .contains("array element assignment requires double, found int"));
         assert!(compile_source("int[] values = [1]; bool result = values[0];")
@@ -22820,7 +22868,7 @@ mod tests {
     #[test]
     fn http_and_sockets_are_in_the_standard_library() {
         let ir = compile_source("import Response, http_get, http_build_query from \"std/net/http\"; import Socket from \"std/net\"; Response r = http_get(\"https://example.com/\", headers: {\"Accept\" => \"text/html\"}, timeout: 5); string q = http_build_query({\"a\" => \"b c\"}); Socket s = Socket::connect(\"example.com\", 80); s->close();").unwrap();
-        assert!(ir.contains("declare i64 @qiq_stdlib___socket_connect(ptr, i64, i1 zeroext, i64)"), "{ir}");
+        assert!(ir.contains("declare i64 @qiq_stdlib___socket_connect(ptr, i64, i1 zeroext, double)"), "{ir}");
         assert!(ir.contains("define ptr @qiq.stdlib.http."), "{ir}");
         for (source, error) in [
             ("int h = __socket_connect(\"x\", 1, false, 1);", "function '__socket_connect' is not declared"),
@@ -23227,7 +23275,7 @@ mod tests {
         let ir = compile_source("import date, gmdate, sleep from \"std/time\"; print(date(\"Y\")); print(gmdate(\"Y\", 0)); sleep(0);").unwrap();
         assert!(ir.contains("declare ptr @qiq_stdlib_date(ptr, i64)"));
         assert!(ir.contains("i64 -9223372036854775808)"), "{ir}");
-        assert!(ir.contains("declare void @qiq_stdlib_sleep(i64)"));
+        assert!(ir.contains("declare void @qiq_stdlib_sleep(double)"));
         let named = compile_source("import mktime from \"std/time\"; int t = mktime(0, year: 2026, month: 11, day: 19); print(t);").unwrap();
         assert!(named.contains("call i64 @qiq_stdlib_mktime(i64 0, i64 0, i64 0, i64 11, i64 19, i64 2026)"), "{named}");
         assert!(compile_source("function time(): int { return 0; }").is_ok());
@@ -23680,7 +23728,7 @@ mod tests {
         let cases = [
             ("function bad(int a = 1, int b): void {}", "1:30: required parameter 'b' cannot follow optional parameter 'a'"),
             ("function wrong(int count = \"ten\"): void {}", "default for 'count' must be int, found string"),
-            ("function wrong(double d = 1): void {}", "default for 'd' must be double, found int"),
+            ("function wrong(double d = true): void {}", "default for 'd' must be double, found bool"),
             ("function computed(int size = len(\"abc\")): void {}", "default for 'size' must be a literal"),
             ("function computed(int size = 1 + 2): void {}", "default for 'size' must be a literal"),
             ("function n(int count = null): void {}", "default for 'count' must be int, found null"),
@@ -24347,6 +24395,35 @@ mod tests {
         }
         // A function may end by throwing instead of returning.
         assert!(compile_source("function f(int n): int { if (n > 0) { return n; } throw new Exception(\"no\"); }").is_ok());
+    }
+
+    #[test]
+    fn int_literals_stand_for_doubles_where_doubles_go() {
+        let accepted = [
+            "double d = 2; print(d);",
+            "double d = 1.5; d = -3; print(d);",
+            "function f(double x = 30, ?double y = -1): double { return 2; } print(f(1));",
+            "double[] a = [1, 2.5, -4]; print(a[0]);",
+            "class P { public double x = 3; const double RATE = 2; } print(P::RATE);",
+            "map[string, double] m = {\"a\" => 1}; print(m[\"a\"]);",
+        ];
+        for source in accepted {
+            compile_source(source).unwrap_or_else(|error| panic!("{source}: {error}"));
+        }
+        let ir = compile_source("double d = 2; print(d);").unwrap();
+        assert!(ir.contains("2.00000000000000000e0"), "{ir}");
+        // Only a literal: an int value, or arithmetic mixing the two, is still an error.
+        let rejected = [
+            ("int n = 2; double d = n;", "cannot initialize double variable 'd' with int"),
+            ("double d = 2.0; print(d * 2);", "'*' requires two ints or two doubles"),
+            ("print(1 + 2.5);", "'+' requires two ints or two doubles"),
+            ("double d = 9007199254740993;", "can't be a double exactly"),
+            ("class P { const double BIG = 9007199254740993; } print(P::BIG);", "can't be a double exactly"),
+        ];
+        for (source, message) in rejected {
+            let error = compile_source(source).unwrap_err();
+            assert!(error.contains(message), "{source}: expected '{message}', got '{error}'");
+        }
     }
 
     #[test]

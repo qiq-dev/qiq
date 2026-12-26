@@ -176,6 +176,21 @@ static void qiq_release_socket(QiqSocket *socket);
 // one of them may close the socket. If one did, the socket is freed here by
 // the last task waiting on it, and this throws NetworkException; the caller
 // mustn't use the socket after a throw.
+// A timeout in seconds, from qiq code, as the milliseconds poll takes: at
+// least 1, and at most about 23 days (poll's int).
+static int qiq_timeout_ms(double seconds, const char *caller) {
+    if (!(seconds > 0)) qiq_throwf(QIQ_INVALID_ARGUMENT_EXCEPTION, "%s: the timeout must be more than 0 seconds, found %g", caller, seconds);
+    if (seconds > 2000000) return 2000000000;
+    int ms = (int)(seconds * 1000 + 0.5);
+    return ms < 1 ? 1 : ms;
+}
+
+// "30 seconds", "1 second", "0.5 seconds": a timeout for a message.
+static const char *qiq_timeout_text(int timeout_ms, char *buffer, size_t size) {
+    snprintf(buffer, size, "%g second%s", timeout_ms / 1000.0, timeout_ms == 1000 ? "" : "s");
+    return buffer;
+}
+
 static int qiq_socket_poll(QiqSocket *socket, short events, int timeout_ms) {
     struct pollfd poller = {socket->fd, events, 0};
     socket->waiting++;
@@ -200,8 +215,9 @@ static void qiq_wait(QiqSocket *socket, short events, const char *action) {
         int ready = qiq_socket_poll(socket, events, socket->timeout_ms);
         if (ready > 0) return;
         if (ready == 0) {
-            qiq_throwf(QIQ_NETWORK_EXCEPTION, "timed out %s %s after %d second%s", action, socket->peer,
-                       socket->timeout_ms / 1000, socket->timeout_ms == 1000 ? "" : "s");
+            char text[48];
+            qiq_throwf(QIQ_NETWORK_EXCEPTION, "timed out %s %s after %s", action, socket->peer,
+                       qiq_timeout_text(socket->timeout_ms, text, sizeof text));
         }
         if (errno != EINTR) qiq_throwf(QIQ_NETWORK_EXCEPTION, "%s %s: %s", action, socket->peer, strerror(errno));
     }
@@ -362,8 +378,9 @@ static int qiq_connect_tcp(QiqSocket *connection, const char *host, int64_t port
     }
     freeaddrinfo(addresses);
     if (timed_out && error == 0) {
-        snprintf(message, size, "timed out connecting to %s after %d second%s", connection->peer,
-                 connection->timeout_ms / 1000, connection->timeout_ms == 1000 ? "" : "s");
+        char text[48];
+        snprintf(message, size, "timed out connecting to %s after %s", connection->peer,
+                 qiq_timeout_text(connection->timeout_ms, text, sizeof text));
     } else if (error == ECONNREFUSED) {
         snprintf(message, size, "connection refused by %s", connection->peer);
     } else {
@@ -394,8 +411,9 @@ static bool qiq_tls_handshake(QiqSocket *socket, const char *host, const mbedtls
                 ready = qiq_poll(&poller, 1, socket->timeout_ms);
             } while (ready < 0 && errno == EINTR);
             if (ready > 0) continue;
-            snprintf(message, size, "timed out during the TLS handshake with %s after %d second%s", socket->peer,
-                     socket->timeout_ms / 1000, socket->timeout_ms == 1000 ? "" : "s");
+            char text[48];
+            snprintf(message, size, "timed out during the TLS handshake with %s after %s", socket->peer,
+                     qiq_timeout_text(socket->timeout_ms, text, sizeof text));
             return false;
         }
         uint32_t flags = mbedtls_ssl_get_verify_result(&socket->ssl);
@@ -417,15 +435,15 @@ static bool qiq_tls_handshake(QiqSocket *socket, const char *host, const mbedtls
 
 // Opens a connection to host:port, with TLS when `tls` is true. Returns a
 // handle for the other functions.
-QIQ_GUARDED(int64_t, qiq_stdlib___socket_connect, 0, (const char *host, int64_t port, bool tls, int64_t timeout),
+QIQ_GUARDED(int64_t, qiq_stdlib___socket_connect, 0, (const char *host, int64_t port, bool tls, double timeout),
             (host, port, tls, timeout)) {
     if (host == NULL || host[0] == '\0') qiq_throw(QIQ_INVALID_ARGUMENT_EXCEPTION, "the host is empty");
     if (port < 1 || port > 65535) qiq_throwf(QIQ_INVALID_ARGUMENT_EXCEPTION, "port %lld is not between 1 and 65535", (long long)port);
-    if (timeout < 1) qiq_throw(QIQ_INVALID_ARGUMENT_EXCEPTION, "the timeout must be at least 1 second");
+    int timeout_ms = qiq_timeout_ms(timeout, "connect");
     QiqSocket *socket = calloc(1, sizeof *socket);
     if (socket == NULL) qiq_fatal("out of memory");
     socket->fd = -1;
-    socket->timeout_ms = timeout > 2000000 ? 2000000000 : (int)(timeout * 1000);
+    socket->timeout_ms = timeout_ms;
     snprintf(socket->peer, sizeof socket->peer, strchr(host, ':') ? "[%s]:%lld" : "%s:%lld", host, (long long)port);
     char message[600];
     socket->fd = qiq_connect_tcp(socket, host, port, message, sizeof message);
@@ -752,10 +770,9 @@ QIQ_GUARDED(char *, qiq_stdlib___socket_peer, NULL, (int64_t handle), (handle)) 
 }
 
 // Changes how long each read and write may wait.
-QIQ_GUARDED_VOID(qiq_stdlib___socket_set_timeout, (int64_t handle, int64_t timeout), (handle, timeout)) {
+QIQ_GUARDED_VOID(qiq_stdlib___socket_set_timeout, (int64_t handle, double timeout), (handle, timeout)) {
     QiqSocket *socket = qiq_socket(handle);
-    if (timeout < 1) qiq_throw(QIQ_INVALID_ARGUMENT_EXCEPTION, "the timeout must be at least 1 second");
-    socket->timeout_ms = timeout > 2000000 ? 2000000000 : (int)(timeout * 1000);
+    socket->timeout_ms = qiq_timeout_ms(timeout, "setTimeout");
 }
 
 // ---------------------------------------------------------------------------
@@ -763,7 +780,7 @@ QIQ_GUARDED_VOID(qiq_stdlib___socket_set_timeout, (int64_t handle, int64_t timeo
 // postgres.c). They use the same handles and throw NetworkException.
 
 int64_t qiq_net_connect(const char *host, int64_t port, int64_t timeout) {
-    return qiq_stdlib___socket_connect_impl(host, port, false, timeout);
+    return qiq_stdlib___socket_connect_impl(host, port, false, (double)timeout);
 }
 
 // Connects to the Unix socket file `path`, waiting at most `timeout` seconds.
