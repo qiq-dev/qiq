@@ -45,5 +45,18 @@ Welcome, Ada!
 <li>A <a href="stdlib.html">standard library</a> for strings, files, and conversions.</li>
 </ul>
 
+<h2>Benchmarks</h2>
+<p>The <a href="https://github.com/qiq-dev/benchmarks">benchmarks repository</a> has 22 benchmarks, each written in qiq, Go, Rust, and PHP to do the same work and print the same result: recursion, loops over arrays, maps, strings, objects, closures, sorting, JSON, regular expressions, exceptions, and tasks. On average (the geometric mean over all 22), with qiq 1.0.0, each language takes this long relative to qiq:</p>
+<table>
+<thead><tr><th>Language</th><th>Time relative to qiq</th></tr></thead>
+<tbody>
+<tr><td>Rust 1.100</td><td>0.97×</td></tr>
+<tr><td>qiq 1.0.0</td><td>1.00×</td></tr>
+<tr><td>Go 1.27</td><td>1.66×</td></tr>
+<tr><td>PHP 8.3, with OPcache and its JIT</td><td>4.22×</td></tr>
+</tbody>
+</table>
+<p>qiq is faster than Go on 20 of the 22 benchmarks and faster than PHP on 20; against Rust it's about level overall, faster on 7. The repository has each benchmark's times and memory use, the code in all four languages, and the scripts to run them yourself.</p>
+
 <h2>Where to go next</h2>
 <p><a href="installation.html">Installing and running</a> shows how to build qiq and run your first program. The <a href="basic-syntax.html">language reference</a> describes each feature, and the <a href="stdlib.html">standard library</a> documents every built-in function.</p>
