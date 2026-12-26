@@ -14,9 +14,12 @@
 //!   // test: exit 2                    the exit status it must end with (0 otherwise)
 //!   // test: qiq-test                  run it with `qiq test` instead of `qiq run`
 //!                                      (its timings are masked: "0.00s")
-//!   // test: needs QIQ_TEST_MYSQL      skipped unless this environment variable is
-//!                                      set; its output isn't compared (it depends
-//!                                      on a server), only its exit status
+//!   // test: needs QIQ_TEST_MYSQL      run only when this environment variable is
+//!                                      set, and then its output isn't compared (it
+//!                                      depends on a server), only its exit status.
+//!                                      Otherwise it's compiled with `qiq check`, so
+//!                                      a change to the language or the standard
+//!                                      library can't break it unnoticed
 //!
 //! To record or update the expected output after a change, check that the
 //! program does the right thing, then run:
@@ -163,7 +166,21 @@ fn check(root: &Path, qiq: &Path, program: &Path, update: bool) -> Result<(), St
     let directives = directives(&source)?;
     if let Some(variable) = &directives.needs {
         if std::env::var_os(variable).is_none() {
-            return Ok(());
+            // Without its server or network: only that it still compiles.
+            let output = Command::new(qiq)
+                .arg("check")
+                .arg(program)
+                .current_dir(root)
+                .output()
+                .map_err(|error| format!("could not run {}: {error}", qiq.display()))?;
+            if output.status.success() {
+                return Ok(());
+            }
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(format!(
+                "  qiq check failed (it's only compiled, since {variable} isn't set):\n{}",
+                stderr.lines().map(|line| format!("    {line}\n")).collect::<String>()
+            ));
         }
     }
     let output = Command::new(qiq)
