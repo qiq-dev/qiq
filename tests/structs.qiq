@@ -309,3 +309,11 @@ println(next);
 next = findStop(stops, 1.0) ?? new Vec2(0.0, 0.0);
 next->x = -1.0;
 println(next, stops[0]);
+
+// sort orders structs by their fields, first to last; array_unique keeps
+// the first of each set of equal ones.
+Vec2[] points = [new Vec2(2.0, 1.0), new Vec2(1.0, 5.0), new Vec2(2.0, 0.5), new Vec2(1.0, 5.0)];
+println(sort(points), rsort(points), array_unique(points));
+println(sort(rows), array_unique([rows[0], rows[1], rows[0]]));
+?Vec2[] gaps = [new Vec2(3.0, 0.0), null, new Vec2(1.0, 0.0)];
+println(sort(gaps));

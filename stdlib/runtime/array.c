@@ -9,6 +9,7 @@
 // 0 to length - 1 with no gaps: removing an element shifts the later ones
 // down, as with Python lists.
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -503,13 +504,90 @@ typedef struct {
     const char *data;
     int64_t size;
     int kind;            // 0 int, 1 double, 2 string or char, 3 byte; 10 + one of
-                         // those for its nullable form
+                         // those for its nullable form; QIQ_SORT_STRUCTS + a
+                         // struct's class id, or QIQ_SORT_BOXED_STRUCTS + it
+                         // for `?Point`s
     bool descending;
+    char descriptor[32];  // for structs: "S<class id>;" or "B<class id>;"
 } QiqSortOrder;
+
+enum { QIQ_SORT_STRUCTS = 1 << 20, QIQ_SORT_BOXED_STRUCTS = 2 << 20 };
+
+extern const char *const qiq_class_values[];
+
+static int qiq_compare_fields(const char *fields, const uint64_t *left, const uint64_t *right);
+
+// <0, 0, or >0 for two payloads of the type `descriptor` describes (see
+// print.c): numbers, bools, bytes, strings, chars, their ? forms (null
+// first), and structs, by their fields in order. The compiler allows sort
+// only on these. Returns where the descriptor's type ends in `end`.
+static int qiq_compare_payloads(const char *descriptor, uint64_t x, uint64_t y, const char **end) {
+    switch (*descriptor) {
+    case 'N':
+        *end = descriptor + 2;
+        if (x == 0 || y == 0) return (x != 0) - (y != 0);
+        return qiq_compare_payloads(descriptor + 1, QIQ_BOX_VALUE(x), QIQ_BOX_VALUE(y), end);
+    case 'S':
+    case 'B': {
+        *end = QIQ_STRUCT_DESCRIPTOR_END(descriptor);
+        if (*descriptor == 'B' && (x == 0 || y == 0)) return (x != 0) - (y != 0);
+        const char *values = qiq_class_values[QIQ_STRUCT_DESCRIPTOR_CLASS(descriptor)];
+        return qiq_compare_fields(strchr(values, '|') + 1, (const uint64_t *)(uintptr_t)x, (const uint64_t *)(uintptr_t)y);
+    }
+    case 'd': {
+        *end = descriptor + 1;
+        double p, q;
+        memcpy(&p, &x, sizeof p);
+        memcpy(&q, &y, sizeof q);
+        return p < q ? -1 : p > q;
+    }
+    case 'i':
+        *end = descriptor + 1;
+        return (int64_t)x < (int64_t)y ? -1 : (int64_t)x > (int64_t)y;
+    case 's':
+    case 'c':
+        // A ?string field: null first.
+        *end = descriptor + 1;
+        if (x == 0 || y == 0) return (x != 0) - (y != 0);
+        return strcmp((const char *)(uintptr_t)x, (const char *)(uintptr_t)y);
+    default:
+        *end = descriptor + 1;
+        return x < y ? -1 : x > y;
+    }
+}
+
+// A struct's fields, "(<types>)", compared in order: the first that differs
+// decides. A struct field is inline, in slots of its own.
+static int qiq_compare_fields(const char *fields, const uint64_t *left, const uint64_t *right) {
+    size_t slot = 0;
+    for (const char *field = fields + 1; *field != ')';) {
+        const char *next;
+        int result;
+        if (*field == 'S') {
+            result = qiq_compare_payloads(field, (uint64_t)(uintptr_t)&left[slot], (uint64_t)(uintptr_t)&right[slot], &next);
+            slot += QIQ_STRUCT_SLOTS(QIQ_STRUCT_DESCRIPTOR_CLASS(field));
+        } else {
+            result = qiq_compare_payloads(field, left[slot], right[slot], &next);
+            slot++;
+        }
+        if (result != 0) return result;
+        field = next;
+    }
+    return 0;
+}
 
 // <0, 0, or >0 for elements `left` and `right` (indexes into the data).
 static int qiq_sort_compare(QiqSortOrder *order, int64_t left, int64_t right) {
     int result;
+    if (order->kind >= QIQ_SORT_STRUCTS) {
+        // Structs, where they are, or `?Point`s, the boxes holding them.
+        bool boxed = order->kind >= QIQ_SORT_BOXED_STRUCTS;
+        uint64_t x = boxed ? qiq_load(order->data, left, 8) : (uint64_t)(uintptr_t)(order->data + left * order->size);
+        uint64_t y = boxed ? qiq_load(order->data, right, 8) : (uint64_t)(uintptr_t)(order->data + right * order->size);
+        const char *end;
+        result = qiq_compare_payloads(order->descriptor, x, y, &end);
+        return order->descending ? -result : result;
+    }
     {
         uint64_t x = qiq_load(order->data, left, order->size), y = qiq_load(order->data, right, order->size);
         int kind = order->kind;
@@ -667,7 +745,11 @@ static bool qiq_has_nan(const double *values, int64_t count) {
 QIQ_GUARDED(void *, qiq_array_sort, NULL, (void *array, int64_t size, int32_t flags, int32_t kind, bool descending),
             (array, size, flags, kind, descending)) {
     if (kind == 2 || kind >= 10) {
-        QiqSortOrder order = {NULL, 0, kind, descending};
+        QiqSortOrder order = {NULL, size, kind, descending, {0}};
+        if (kind >= QIQ_SORT_STRUCTS) {
+            bool boxed = kind >= QIQ_SORT_BOXED_STRUCTS;
+            snprintf(order.descriptor, sizeof order.descriptor, "%c%d;", boxed ? 'B' : 'S', kind - (boxed ? QIQ_SORT_BOXED_STRUCTS : QIQ_SORT_STRUCTS));
+        }
         return qiq_array_sorted(array, size, flags, &order);
     }
     qiq_require_array(array);
@@ -1041,8 +1123,10 @@ QIQ_GUARDED(void *, qiq_array_unique, NULL, (void *array, int64_t size, int32_t 
     // Values a map can hold as keys are found with one; others compared one by one.
     int key_type = strchr("idbsc", descriptor[0]) && descriptor[1] == '\0' ? (int)(strchr("idbsc", descriptor[0]) - "idbsc") : -1;
     void *seen = key_type >= 0 ? qiq_map_new((uint32_t)key_type, 0) : NULL;
+    // Structs are compared where they are.
+    bool structs = descriptor[0] == 'S';
     for (int64_t index = 0; index < count; index++) {
-        uint64_t value = qiq_load(data, index, size);
+        uint64_t value = structs ? (uint64_t)(uintptr_t)(data + index * size) : qiq_load(data, index, size);
         bool duplicate = false;
         if (seen != NULL) {
             if (key_type >= 3 && value == 0) {
@@ -1057,7 +1141,8 @@ QIQ_GUARDED(void *, qiq_array_unique, NULL, (void *array, int64_t size, int32_t 
             }
         } else {
             for (int64_t other = 0; other < kept_count && !duplicate; other++) {
-                duplicate = qiq_payload_equal(descriptor, qiq_load(data, kept[other], size), value);
+                uint64_t earlier = structs ? (uint64_t)(uintptr_t)(data + kept[other] * size) : qiq_load(data, kept[other], size);
+                duplicate = qiq_payload_equal(descriptor, earlier, value);
             }
         }
         if (!duplicate) kept[kept_count++] = index;

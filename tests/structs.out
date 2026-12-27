@@ -49,3 +49,6 @@ Vec2(5, 6) Vec2(5, 5)
 Vec2(2, 4)
 null
 Vec2(-1, 1) Vec2(1, 1)
+[Vec2(1, 5), Vec2(1, 5), Vec2(2, 0.5), Vec2(2, 1)] [Vec2(2, 1), Vec2(2, 0.5), Vec2(1, 5), Vec2(1, 5)] [Vec2(2, 1), Vec2(1, 5), Vec2(2, 0.5)]
+[Row("ada", 36, null), Row("bob", 41, "on, call")] [Row("ada", 36, null), Row("bob", 41, "on, call")]
+[null, Vec2(1, 0), Vec2(3, 0)]

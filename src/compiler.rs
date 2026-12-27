@@ -15701,6 +15701,17 @@ impl Emitter {
                     ValueType::Nullable(Scalar::Int) => 10,
                     ValueType::Nullable(Scalar::Double) => 11,
                     ValueType::Nullable(Scalar::Byte | Scalar::Bool) => 13,
+                    // Structs, by their fields in the order they're declared,
+                    // as tuples compare in Rust; `?Point`s with nulls first.
+                    ValueType::Struct(id) => {
+                        self.check_sortable_struct(name, id)?;
+                        (1 << 20) + id as i32
+                    }
+                    ValueType::OrNull(_) if matches!(self.without_null(element), ValueType::Struct(_)) => {
+                        let ValueType::Struct(id) = self.without_null(element) else { unreachable!("checked above") };
+                        self.check_sortable_struct(name, id)?;
+                        (2 << 20) + id as i32
+                    }
                     other => {
                         return Err(format!(
                             "{name} sorts ints, doubles, strings, chars, bytes, and bools (and their ? forms), found {}[]; for other types, use usort with a comparison function",
@@ -15737,9 +15748,6 @@ impl Emitter {
                 }
                 body.push_str(&format!("  {register} = icmp sge i64 {index}, 0\n"));
                 return Ok(result(ValueType::Bool, register));
-            }
-            "array_unique" if matches!(element, ValueType::Struct(_)) => {
-                return Err(format!("array_unique doesn't work with structs yet, found {}", self.type_name(array_type)));
             }
             "in_array" | "array_search" => {
                 let value = value.expect("evaluated above");
@@ -15812,6 +15820,39 @@ impl Emitter {
         }
         self.emit_exception_check(body);
         Ok(self.own(result(array_type, register)))
+    }
+
+    /// For sort and rsort of struct `id`s: that each field has an order (a
+    /// number, bool, byte, string, char, one of those that may be null, or
+    /// a struct of such fields), or the error naming the first that hasn't.
+    fn check_sortable_struct(&self, function: &str, id: u32) -> Result<(), String> {
+        fn unordered(emitter: &Emitter, id: u32, path: &str) -> Option<(String, ValueType)> {
+            for property in &emitter.classes[id as usize].properties {
+                let field = format!("{path}->{}", property.name);
+                let value_type = emitter.without_null(property.value_type);
+                match value_type {
+                    ValueType::Int | ValueType::Double | ValueType::Bool | ValueType::Byte | ValueType::String | ValueType::Char | ValueType::Nullable(_) => {}
+                    ValueType::Struct(inner) => {
+                        if let Some(found) = unordered(emitter, inner, &field) {
+                            return Some(found);
+                        }
+                    }
+                    _ => return Some((field, property.value_type)),
+                }
+            }
+            None
+        }
+        let name = self.classes[id as usize].name.clone();
+        match unordered(self, id, &name) {
+            None => Ok(()),
+            Some((field, value_type)) => {
+                let type_name = self.type_name(value_type);
+                let article = if type_name.starts_with(['a', 'e', 'i', 'o', 'u', 'A', 'E', 'I', 'O', 'U']) { "an" } else { "a" };
+                Err(format!(
+                    "{function} orders {name} values by their fields, first to last, and {field} is {article} {type_name}, which has no order; use usort with a comparison function"
+                ))
+            }
+        }
     }
 
     /// The function usort's sort calls for each comparison: it loads two
@@ -26727,6 +26768,22 @@ mod tests {
         assert!(compile_source("interface I { fn m(); }")
             .unwrap_err()
             .contains("1:15: declare functions with 'function', not 'fn'"));
+    }
+
+    #[test]
+    fn struct_errors_say_what_to_do_instead() {
+        let error = |source: &str| compile_source(source).unwrap_err();
+        for (source, expected) in [
+            ("struct A { public int[] xs = []; } A[] items = [new A()]; println(sort(items));", "sort orders A values by their fields, first to last, and A->xs is an int[], which has no order; use usort"),
+            ("struct A { public B b; } struct B { public A a; }", "struct 'A' contains itself (A->b is a B->a is an A)"),
+            ("struct P { public int x = 0; } function f(?P p): void { if (p != null) { p->x = 1; } }", "a ?P parameter is a copy of its P where it's checked not to be null; copy it into a variable"),
+            ("struct P { public int x = 0; } ?P p = null; p->x = 1;", "this ?P may be null"),
+            ("struct P { public int x = 0; } P[] ps = new P[2];", "new P[...] would start with Ps that its constructor never made"),
+        ] {
+            assert!(error(source).contains(expected), "{source}: {}", error(source));
+        }
+        // A ?Point given a Point is one until something may make it null.
+        assert!(compile_source("struct P { public int x = 0; } ?P p = new P(); p->x = 1; p = null; println(p);").is_ok());
     }
 
     #[test]

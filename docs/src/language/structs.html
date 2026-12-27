@@ -100,7 +100,7 @@ println(bodies, fastest[0]);
 [Body(10, 1), Body(20, 2), Body(30, 3)] Body(30, 3)
 ```
 
-<p><code>in_array</code> and <code>array_search</code> compare the fields. <code>array_unique</code> and <code>sort</code> don't work on arrays of structs yet: use <code>usort</code> to sort them.</p>
+<p><code>in_array</code>, <code>array_search</code>, and <code>array_unique</code> compare the fields, as <code>==</code> does. <code>sort</code> and <code>rsort</code> order structs by their fields, first to last, when each field is a number, bool, byte, string, char, a <code>?</code> form of one (null first), or a struct of those; for another order, use <code>usort</code>.</p>
 
 <h2 id="null">?Point</h2>
 <p>A <code>?Point</code> is a Point or <code>null</code>, for a value that may be missing, such as a search's result. It works as other <a href="types.html#null">? types</a> do: a Point goes where a <code>?Point</code> is expected, and <code>!= null</code>, <code>??</code>, and <code>?-&gt;</code> get the Point out. <code>==</code> is true for two nulls or two equal Points.</p>
