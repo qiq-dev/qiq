@@ -3391,15 +3391,8 @@ impl Parser {
         methods.push(method(self, "from", parameter(), enum_type, from));
     }
 
-    /// The id a declaration gets must be the one reserve_class_names gave its
-    /// name, or the types that named it ahead of it would mean another class.
     /// Whether class `id` is a struct, once parsed or as reserve_class_names
     /// found it before that.
-    /// The name class `id` was declared (or reserved) with.
-    fn class_name_of(&self, id: u32) -> String {
-        self.class_names.iter().find(|(_, candidate)| **candidate == id).map(|(name, _)| name.clone()).unwrap_or_default()
-    }
-
     fn is_struct_id(&self, id: u32) -> bool {
         match self.classes.get(id as usize) {
             Some(class) => class.is_struct,
@@ -3407,6 +3400,8 @@ impl Parser {
         }
     }
 
+    /// The id a declaration gets must be the one reserve_class_names gave its
+    /// name, or the types that named it ahead of it would mean another class.
     fn check_reserved_id(&mut self, name: &str, id: u32) -> Result<(), String> {
         match self.reserved_arity.remove(&id) {
             Some(_) if self.class_names.get(name) == Some(&id) => Ok(()),
@@ -5485,12 +5480,6 @@ impl Parser {
             if inner == ValueType::Void {
                 return Err(format!("{at}void can't be ?: a function that may return nothing returns void"));
             }
-            if let ValueType::Struct(id) = inner {
-                let name = self.class_name_of(id);
-                return Err(format!(
-                    "{at}?{name} isn't supported yet: a struct can't be null; give it a field that says whether it's set, or use a class"
-                ));
-            }
             let value_type = or_null_type_of(&mut self.array_types, inner);
             return Ok(self.parse_array_suffixes(value_type));
         }
@@ -5945,6 +5934,9 @@ struct Emitter {
     /// leaves the array's length and data pointer, so it needn't load them
     /// again. Cleared with the registers, for each function.
     element_places: HashSet<String>,
+    /// The last box emit_expecting made for a Point given where a `?Point`
+    /// goes: a value with this operand is known not to be null.
+    boxed_struct: Option<String>,
     /// Module whose code is being emitted; decides how function calls resolve.
     current_module: usize,
     /// Where the statement being compiled starts (line, column), for errors.
@@ -6316,6 +6308,7 @@ impl Emitter {
             string_globals: Vec::new(),
             next_register: 0,
             element_places: HashSet::new(),
+            boxed_struct: None,
             next_string: 0,
             next_label: 0,
             temporaries: vec![Vec::new()],
@@ -6400,6 +6393,7 @@ impl Emitter {
         for function in program.functions.iter().filter(|function| !is_stdlib(function)) {
             self.next_register = 0;
         self.element_places.clear();
+        self.boxed_struct = None;
             self.current_module = function.module as usize;
             let ir = self
                 .emit_function(function, None)
@@ -6424,6 +6418,7 @@ impl Emitter {
         }
         self.next_register = 0;
         self.element_places.clear();
+        self.boxed_struct = None;
         self.next_label = 0;
         self.entry_allocas.clear();
         // Main's slots aren't released: the program ends after it.
@@ -6493,6 +6488,7 @@ impl Emitter {
                 let module = self.classes[class_id as usize].module;
                 self.next_register = 0;
         self.element_places.clear();
+        self.boxed_struct = None;
                 self.current_module = module as usize;
                 let ir = self
                     .emit_function(&method, Some(class_id))
@@ -6512,6 +6508,7 @@ impl Emitter {
             for function in generic_functions {
                 self.next_register = 0;
         self.element_places.clear();
+        self.boxed_struct = None;
                 self.current_module = function.module as usize;
                 let ir = self
                     .emit_function(&function, None)
@@ -6528,6 +6525,7 @@ impl Emitter {
                 }
                 self.next_register = 0;
         self.element_places.clear();
+        self.boxed_struct = None;
                 self.current_module = function.module as usize;
                 let ir = self
                     .emit_function(function, None)
@@ -6655,7 +6653,7 @@ impl Emitter {
             ir.push_str(&self.emit_dispatch_table(*owner, method_name, Some(supplied)));
         }
         ir.push_str(
-            "\ndeclare i32 @printf(ptr, ...)\ndeclare i32 @strcmp(ptr, ptr)\ndeclare ptr @calloc(i64, i64)\ndeclare ptr @qiq_map_new(i32, i32)\ndeclare void @qiq_retain(ptr)\ndeclare void @qiq_release(ptr)\ndeclare ptr @qiq_object_new(i64, i64)\ndeclare void @qiq_map_set(ptr, i64, i64)\ndeclare i64 @qiq_map_get(ptr, i64)\ndeclare ptr @qiq_map_struct_place(ptr, i64)\ndeclare i64 @qiq_map_iteration_end(ptr)\ndeclare i64 @qiq_map_version(ptr)\ndeclare zeroext i1 @qiq_map_entry_live(ptr, i64, i64)\ndeclare zeroext i1 @qiq_map_find(ptr, i64, ptr)\ndeclare zeroext i1 @qiq_map_has(ptr, i64)\ndeclare void @qiq_map_remove(ptr, i64)\ndeclare ptr @qiq_map_keys(ptr, i64, i32)\ndeclare ptr @qiq_map_values(ptr, i64, i32)\ndeclare zeroext i1 @qiq_map_contains_value(ptr, i64, ptr)\ndeclare zeroext i1 @qiq_values_equal(ptr, ptr, ptr)\ndeclare zeroext i1 @qiq_nullable_equals(ptr, ptr, i64)\ndeclare i64 @qiq_map_key_at(ptr, i64)\ndeclare i64 @qiq_map_value_at(ptr, i64)\ndeclare ptr @qiq_map_merge(ptr, ptr)\ndeclare ptr @qiq_array_sort(ptr, i64, i32, i32, i1 zeroext)\ndeclare ptr @qiq_array_usort_inline(ptr, i64, i32, ptr, ptr)\ndeclare i64 @qiq_array_index_of(ptr, i64, ptr, i64)\ndeclare ptr @qiq_array_slice(ptr, i64, i32, i64, i64, i1 zeroext)\ndeclare ptr @qiq_array_reverse(ptr, i64, i32)\ndeclare ptr @qiq_array_unique(ptr, i64, i32, ptr)\ndeclare i64 @qiq_array_sum_int(ptr)\ndeclare double @qiq_array_sum_double(ptr)\ndeclare i64 @qiq_array_sum_nullable_int(ptr)\ndeclare double @qiq_array_sum_nullable_double(ptr)\ndeclare ptr @qiq_map_filter_keys(ptr, ptr, i1 zeroext)\ndeclare ptr @qiq_map_filter_entries(ptr, ptr, ptr, i1 zeroext)\ndeclare ptr @qiq_map_flip(ptr, i32, i32)\ndeclare i64 @qiq_string_len(ptr)\ndeclare ptr @qiq_sprintf(ptr, ptr, ptr, i64)\ndeclare void @qiq_bind_values(ptr, ptr, i64)\ndeclare ptr @qiq_json_encode(ptr, i64, i1 zeroext)\ndeclare i64 @qiq_json_decode(ptr, ptr)\ndeclare i64 @qiq_csv_decode(ptr, ptr, ptr)\ndeclare ptr @qiq_csv_encode(ptr, ptr, ptr, ptr)\ndeclare i32 @qiq_string_equality(ptr, ptr)\ndeclare i32 @qiq_string_compare(ptr, ptr)\ndeclare ptr @qiq_string_char_at(ptr, i64)\ndeclare ptr @qiq_string_index(ptr, i64)\ndeclare ptr @qiq_string_index_or_null(ptr, i64)\ndeclare ptr @qiq_string_slice(ptr, i64, i64)\ndeclare ptr @qiq_array_slice_range(ptr, i64, i32, i64, i64)\ndeclare ptr @qiq_string_concat(ptr, ptr)\ndeclare ptr @qiq_string_join_parts(ptr, ptr, i64)\ndeclare i64 @qiq_int_divide(i64, i64)\ndeclare i64 @qiq_int_modulo(i64, i64)\ndeclare i64 @qiq_int_power(i64, i64)\ndeclare i64 @qiq_int_power_unchecked(i64, i64)\ndeclare i64 @qiq_int_shift_left(i64, i64)\ndeclare i64 @qiq_int_shift_right(i64, i64)\ndeclare double @llvm.pow.f64(double, double)\ndeclare double @llvm.fabs.f64(double)\ndeclare void @llvm.assume(i1)\ndeclare i64 @qiq_math_min_int(ptr)\ndeclare i64 @qiq_math_max_int(ptr)\ndeclare double @qiq_math_min_double(ptr)\ndeclare double @qiq_math_max_double(ptr)\ndeclare i64 @qiq_math_clamp_int(i64, i64, i64)\ndeclare double @qiq_math_clamp_double(double, double, double)\ndeclare void @qiq_uncaught(ptr, ptr, ptr, i64, ptr)\ndeclare void @qiq_fibers_finish()\ndeclare zeroext i1 @qiq_memory_debugging()\ndeclare void @qiq_memory_released()\ndeclare ptr @qiq_array_new(i64, i64, i32)\ndeclare void @qiq_set_arguments(i32, ptr)\ndeclare void @qiq_check_callable(ptr)\ndeclare void @qiq_array_push(ptr, i64, i64)\ndeclare ptr @qiq_array_append_slot(ptr, i64)\ndeclare ptr @qiq_array_insert_slot(ptr, i64, i64)\ndeclare void @qiq_array_pop_into(ptr, i64, ptr)\ndeclare void @qiq_array_shift_into(ptr, i64, ptr)\ndeclare i64 @qiq_range_plan(i64, i64, i64, i1 zeroext, ptr)\ndeclare ptr @qiq_range_int(i64, i64, i64, i1 zeroext)\ndeclare ptr @qiq_range_count(i64)\ndeclare ptr @qiq_range_double(double, double, double, i1 zeroext)\ndeclare ptr @qiq_range_char(ptr, ptr, i64, i1 zeroext)\ndeclare i64 @qiq_array_pop(ptr, i64)\ndeclare i64 @qiq_array_shift(ptr, i64)\ndeclare void @qiq_array_insert(ptr, i64, i64, i64)\ndeclare ptr @qiq_array_splice(ptr, i64, i64, i64, i1 zeroext, ptr)\ndeclare ptr @qiq_array_with_tail(i64, ptr, i64, i32)\ndeclare i64 @qiq_array_length(ptr)\ndeclare i64 @qiq_len_string(ptr)\ndeclare i64 @qiq_len_array(ptr)\ndeclare i64 @qiq_len_map(ptr)\ndeclare void @qiq_array_check_index(ptr, i64)\ndeclare void @qiq_print_value(ptr, i64)\ndeclare ptr @qiq_describe_value(ptr, i64)\ndeclare void @qiq_print_space()\ndeclare void @qiq_print_newline()\ndeclare i64 @qiq_double_to_int(double)\ndeclare zeroext i8 @qiq_int_to_byte(i64)\ndeclare i64 @qiq_string_to_int(ptr)\ndeclare double @qiq_string_to_double(ptr)\ndeclare ptr @qiq_int_to_string(i64)\ndeclare ptr @qiq_double_to_string(double)\n",
+            "\ndeclare i32 @printf(ptr, ...)\ndeclare i32 @strcmp(ptr, ptr)\ndeclare ptr @calloc(i64, i64)\ndeclare ptr @qiq_map_new(i32, i32)\ndeclare void @qiq_retain(ptr)\ndeclare void @qiq_release(ptr)\ndeclare ptr @qiq_object_new(i64, i64)\ndeclare void @qiq_map_set(ptr, i64, i64)\ndeclare i64 @qiq_map_get(ptr, i64)\ndeclare ptr @qiq_map_struct_place(ptr, i64)\ndeclare ptr @qiq_struct_box_unshared(ptr)\ndeclare i64 @qiq_map_iteration_end(ptr)\ndeclare i64 @qiq_map_version(ptr)\ndeclare zeroext i1 @qiq_map_entry_live(ptr, i64, i64)\ndeclare zeroext i1 @qiq_map_find(ptr, i64, ptr)\ndeclare zeroext i1 @qiq_map_has(ptr, i64)\ndeclare void @qiq_map_remove(ptr, i64)\ndeclare ptr @qiq_map_keys(ptr, i64, i32)\ndeclare ptr @qiq_map_values(ptr, i64, i32)\ndeclare zeroext i1 @qiq_map_contains_value(ptr, i64, ptr)\ndeclare zeroext i1 @qiq_values_equal(ptr, ptr, ptr)\ndeclare zeroext i1 @qiq_nullable_equals(ptr, ptr, i64)\ndeclare i64 @qiq_map_key_at(ptr, i64)\ndeclare i64 @qiq_map_value_at(ptr, i64)\ndeclare ptr @qiq_map_merge(ptr, ptr)\ndeclare ptr @qiq_array_sort(ptr, i64, i32, i32, i1 zeroext)\ndeclare ptr @qiq_array_usort_inline(ptr, i64, i32, ptr, ptr)\ndeclare i64 @qiq_array_index_of(ptr, i64, ptr, i64)\ndeclare ptr @qiq_array_slice(ptr, i64, i32, i64, i64, i1 zeroext)\ndeclare ptr @qiq_array_reverse(ptr, i64, i32)\ndeclare ptr @qiq_array_unique(ptr, i64, i32, ptr)\ndeclare i64 @qiq_array_sum_int(ptr)\ndeclare double @qiq_array_sum_double(ptr)\ndeclare i64 @qiq_array_sum_nullable_int(ptr)\ndeclare double @qiq_array_sum_nullable_double(ptr)\ndeclare ptr @qiq_map_filter_keys(ptr, ptr, i1 zeroext)\ndeclare ptr @qiq_map_filter_entries(ptr, ptr, ptr, i1 zeroext)\ndeclare ptr @qiq_map_flip(ptr, i32, i32)\ndeclare i64 @qiq_string_len(ptr)\ndeclare ptr @qiq_sprintf(ptr, ptr, ptr, i64)\ndeclare void @qiq_bind_values(ptr, ptr, i64)\ndeclare ptr @qiq_json_encode(ptr, i64, i1 zeroext)\ndeclare i64 @qiq_json_decode(ptr, ptr)\ndeclare i64 @qiq_csv_decode(ptr, ptr, ptr)\ndeclare ptr @qiq_csv_encode(ptr, ptr, ptr, ptr)\ndeclare i32 @qiq_string_equality(ptr, ptr)\ndeclare i32 @qiq_string_compare(ptr, ptr)\ndeclare ptr @qiq_string_char_at(ptr, i64)\ndeclare ptr @qiq_string_index(ptr, i64)\ndeclare ptr @qiq_string_index_or_null(ptr, i64)\ndeclare ptr @qiq_string_slice(ptr, i64, i64)\ndeclare ptr @qiq_array_slice_range(ptr, i64, i32, i64, i64)\ndeclare ptr @qiq_string_concat(ptr, ptr)\ndeclare ptr @qiq_string_join_parts(ptr, ptr, i64)\ndeclare i64 @qiq_int_divide(i64, i64)\ndeclare i64 @qiq_int_modulo(i64, i64)\ndeclare i64 @qiq_int_power(i64, i64)\ndeclare i64 @qiq_int_power_unchecked(i64, i64)\ndeclare i64 @qiq_int_shift_left(i64, i64)\ndeclare i64 @qiq_int_shift_right(i64, i64)\ndeclare double @llvm.pow.f64(double, double)\ndeclare double @llvm.fabs.f64(double)\ndeclare void @llvm.assume(i1)\ndeclare i64 @qiq_math_min_int(ptr)\ndeclare i64 @qiq_math_max_int(ptr)\ndeclare double @qiq_math_min_double(ptr)\ndeclare double @qiq_math_max_double(ptr)\ndeclare i64 @qiq_math_clamp_int(i64, i64, i64)\ndeclare double @qiq_math_clamp_double(double, double, double)\ndeclare void @qiq_uncaught(ptr, ptr, ptr, i64, ptr)\ndeclare void @qiq_fibers_finish()\ndeclare zeroext i1 @qiq_memory_debugging()\ndeclare void @qiq_memory_released()\ndeclare ptr @qiq_array_new(i64, i64, i32)\ndeclare void @qiq_set_arguments(i32, ptr)\ndeclare void @qiq_check_callable(ptr)\ndeclare void @qiq_array_push(ptr, i64, i64)\ndeclare ptr @qiq_array_append_slot(ptr, i64)\ndeclare ptr @qiq_array_insert_slot(ptr, i64, i64)\ndeclare void @qiq_array_pop_into(ptr, i64, ptr)\ndeclare void @qiq_array_shift_into(ptr, i64, ptr)\ndeclare i64 @qiq_range_plan(i64, i64, i64, i1 zeroext, ptr)\ndeclare ptr @qiq_range_int(i64, i64, i64, i1 zeroext)\ndeclare ptr @qiq_range_count(i64)\ndeclare ptr @qiq_range_double(double, double, double, i1 zeroext)\ndeclare ptr @qiq_range_char(ptr, ptr, i64, i1 zeroext)\ndeclare i64 @qiq_array_pop(ptr, i64)\ndeclare i64 @qiq_array_shift(ptr, i64)\ndeclare void @qiq_array_insert(ptr, i64, i64, i64)\ndeclare ptr @qiq_array_splice(ptr, i64, i64, i64, i1 zeroext, ptr)\ndeclare ptr @qiq_array_with_tail(i64, ptr, i64, i32)\ndeclare i64 @qiq_array_length(ptr)\ndeclare i64 @qiq_len_string(ptr)\ndeclare i64 @qiq_len_array(ptr)\ndeclare i64 @qiq_len_map(ptr)\ndeclare void @qiq_array_check_index(ptr, i64)\ndeclare void @qiq_print_value(ptr, i64)\ndeclare ptr @qiq_describe_value(ptr, i64)\ndeclare void @qiq_print_space()\ndeclare void @qiq_print_newline()\ndeclare i64 @qiq_double_to_int(double)\ndeclare zeroext i8 @qiq_int_to_byte(i64)\ndeclare i64 @qiq_string_to_int(ptr)\ndeclare double @qiq_string_to_double(ptr)\ndeclare ptr @qiq_int_to_string(i64)\ndeclare ptr @qiq_double_to_string(double)\n",
         );
         ir.push_str(&extern_declarations);
         ir.push('\n');
@@ -6746,6 +6744,7 @@ impl Emitter {
             }
             self.next_register = 0;
         self.element_places.clear();
+        self.boxed_struct = None;
             self.current_module = class.module as usize;
             let function = self
                 .emit_function(method, Some(class_id))
@@ -6773,6 +6772,7 @@ impl Emitter {
     fn emit_function_body(&mut self, function: &Function, owner_class: Option<u32>) -> Result<String, String> {
         self.next_register = 0;
         self.element_places.clear();
+        self.boxed_struct = None;
         self.next_label = 0;
         self.current_class = owner_class;
         self.current_method = Some(function.name.clone());
@@ -7074,9 +7074,10 @@ impl Emitter {
                     }
                     // `?User u = new User();` makes u a User for the statements
                     // after it, as `u = new User();` would (see Assign below).
+                    let given_struct = matches!(declared_type, ValueType::OrNull(_)) && self.boxed_struct.as_deref() == Some(value.operand.as_str());
                     let narrowed = matches!(declared_type, ValueType::OrNull(_))
                         && value.value_type != ValueType::Null
-                        && self.is_assignable(self.without_null(*declared_type), value.value_type)
+                        && (given_struct || self.is_assignable(self.without_null(*declared_type), value.value_type))
                         && !assigns_within(&statements[statement_index + 1..], name);
                     let value = Value {
                         value_type: *declared_type,
@@ -7084,8 +7085,12 @@ impl Emitter {
                     };
                     let mut bound = if borrow { self.bind_borrowed(name, value, &mut body) } else { self.bind_name(name, value, &mut body) };
                     if narrowed && !is_cell(&bound) {
-                        variables.insert(declared_as(name), Value { value_type: *declared_type, operand: "null".to_string(), slot: None });
-                        bound.value_type = self.without_null(*declared_type);
+                        if let Some(boxed) = self.narrow_struct_variable(name, &bound, &mut variables, &mut body) {
+                            bound = boxed;
+                        } else {
+                            variables.insert(declared_as(name), Value { value_type: *declared_type, operand: "null".to_string(), slot: None });
+                            bound.value_type = self.without_null(*declared_type);
+                        }
                     }
                     variables.insert(name.clone(), bound);
                 }
@@ -7115,6 +7120,12 @@ impl Emitter {
                     );
                     if let Some(declared) = declared {
                         target.value_type = declared;
+                    }
+                    // A `?Point` narrowed to a Point: its slot is the box (see
+                    // narrow_struct_variable), and the variable's own is kept
+                    // with the declared type.
+                    if let Some(own_slot) = variables.get(&declared_as(name)).and_then(|declared| declared.slot.clone()) {
+                        target.slot = Some(own_slot);
                     }
                     if let Some((cell, read_only)) = target.slot.as_deref().and_then(|slot| self.cell_of(slot, &mut body)) {
                         if read_only {
@@ -7150,12 +7161,17 @@ impl Emitter {
                             self.null_hint(value.value_type)
                         ));
                     }
+                    let mut narrowed_struct = false;
                     if declared.is_some() {
                         let inner = self.without_null(target.value_type);
-                        let narrowed = value.value_type != ValueType::Null && self.is_assignable(inner, value.value_type);
+                        // A Point given to a `?Point` comes boxed (see emit_expecting).
+                        let given = matches!(inner, ValueType::Struct(_)) && self.boxed_struct.as_deref() == Some(value.operand.as_str());
+                        let narrowed = given || (value.value_type != ValueType::Null && self.is_assignable(inner, value.value_type));
+                        narrowed_struct = narrowed && matches!(inner, ValueType::Struct(_));
                         let value_type = if narrowed { inner } else { target.value_type };
-                        variables.insert(name.clone(), Value { value_type, slot: Some(slot.clone()), operand: target.operand.clone() });
-                        if narrowed && !variables.contains_key(&declared_as(name)) {
+                        variables.remove(&declared_as(name));
+                        variables.insert(name.clone(), Value { value_type: if narrowed_struct { target.value_type } else { value_type }, slot: Some(slot.clone()), operand: target.operand.clone() });
+                        if narrowed && !narrowed_struct {
                             variables.insert(declared_as(name), Value { value_type: target.value_type, operand: "null".to_string(), slot: None });
                         }
                     }
@@ -7171,6 +7187,12 @@ impl Emitter {
                             target.value_type.llvm(),
                             value.operand
                         ));
+                    }
+                    if narrowed_struct {
+                        let variable = variables.get(name).cloned().expect("inserted above");
+                        if let Some(boxed) = self.narrow_struct_variable(name, &variable, &mut variables, &mut body) {
+                            variables.insert(name.clone(), boxed);
+                        }
                     }
                 }
                 StatementKind::DeclareArray(array_type, name, initializer) => {
@@ -7358,6 +7380,14 @@ impl Emitter {
                     }
                     let Some(base) = self.struct_place(object_expression, &variables, &mut body)? else {
                         if let Expr::Variable(name) = object_expression {
+                            if let Some(declared) = variables.get(&declared_as(name)) {
+                                return Err(format!(
+                                    "can't set field '{property_name}' of '{name}': a {} parameter is a copy of its {} where it's checked not to be null; copy it into a variable to change it, such as {} copy = {name};",
+                                    self.type_name(declared.value_type),
+                                    self.type_name(ValueType::Struct(class_id)),
+                                    self.type_name(ValueType::Struct(class_id))
+                                ));
+                            }
                             return Err(format!(
                                 "can't set field '{property_name}' of '{name}': it can't be changed here (a foreach variable is a copy of the element; to change the array, set array[index]->{property_name})"
                             ));
@@ -8525,6 +8555,48 @@ impl Emitter {
                 self.require_non_null(value.clone(), "ordered with <, >, <=, or >=")?;
             }
         }
+        // A `?Point` and a `?Point` or Point: both null, or equal Points (a
+        // Point's address standing in for its box).
+        let boxed_struct = |emitter: &Self, value_type: ValueType| match value_type {
+            ValueType::OrNull(_) => match emitter.without_null(value_type) {
+                ValueType::Struct(id) => Some(id),
+                _ => None,
+            },
+            ValueType::Struct(id) => Some(id),
+            _ => None,
+        };
+        if matches!(left.value_type, ValueType::OrNull(_)) || matches!(right.value_type, ValueType::OrNull(_)) {
+            if let (Some(a), Some(b)) = (boxed_struct(self, left.value_type), boxed_struct(self, right.value_type)) {
+                if a != b {
+                    return Err(format!(
+                        "comparison requires matching types, found {} and {}",
+                        self.type_name(left.value_type),
+                        self.type_name(right.value_type)
+                    ));
+                }
+                if !matches!(operator, CompareOp::Equal | CompareOp::NotEqual) {
+                    return Err(format!("{} values support only == and != comparisons", self.type_name(left.value_type)));
+                }
+                let mut pointer = |emitter: &mut Self, side: &Value| -> Result<String, String> {
+                    if let ValueType::Struct(_) = side.value_type {
+                        let address = emitter.encode_payload(side, body)?;
+                        return Ok(emitter.as_pointer(&address, body));
+                    }
+                    Ok(side.operand.clone())
+                };
+                let left_pointer = pointer(self, &left)?;
+                let right_pointer = pointer(self, &right)?;
+                let descriptor = self.string_literal(format!("B{a};").as_bytes());
+                let equal = self.new_register();
+                body.push_str(&format!("  {equal} = call zeroext i1 @qiq_values_equal(ptr {descriptor}, ptr {left_pointer}, ptr {right_pointer})\n"));
+                if matches!(operator, CompareOp::Equal) {
+                    return Ok(Value { value_type: ValueType::Bool, operand: equal, slot: None });
+                }
+                let different = self.new_register();
+                body.push_str(&format!("  {different} = xor i1 {equal}, true\n"));
+                return Ok(Value { value_type: ValueType::Bool, operand: different, slot: None });
+            }
+        }
         let left = Value { value_type: self.without_null(left.value_type), ..left };
         let right = Value { value_type: self.without_null(right.value_type), ..right };
         // Tuples: equal values in order, when their types are the same.
@@ -8739,9 +8811,10 @@ impl Emitter {
             let article = if name.starts_with(['a', 'e', 'i', 'o', 'u', 'A', 'E', 'I', 'O']) { "an" } else { "a" };
             return Err(format!("{article} {name} can't be null, so use -> rather than ?->; if it may be null, declare it {}", maybe_name(&name)));
         }
+        let boxed = object.clone();
         let object = Value { value_type: self.without_null(object.value_type), ..object };
-        if !matches!(object.value_type, ValueType::Class(_)) {
-            return Err(format!("'?->' needs an object, found {}", self.type_name(object.value_type)));
+        if !matches!(object.value_type, ValueType::Class(_) | ValueType::Struct(_)) {
+            return Err(format!("'?->' needs an object or a ? struct, found {}", self.type_name(object.value_type)));
         }
         let id = self.next_label;
         self.next_label += 1;
@@ -8752,7 +8825,9 @@ impl Emitter {
             "  {is_null} = icmp eq ptr {}, null\n  br i1 {is_null}, label %nullsafe.null{id}, label %nullsafe.object{id}\nnullsafe.object{id}:\n",
             object.operand
         ));
-        // The rest of the chain, on the object.
+        // The rest of the chain, on the object; for a `?Point`, on a copy of
+        // the Point in its box.
+        let object = if let ValueType::Struct(_) = object.value_type { self.emit_struct_unbox(&boxed, body) } else { object };
         let mut scope = variables.clone();
         scope.insert(placeholder.clone(), Value { slot: None, ..object.clone() });
         self.open_scope();
@@ -8971,7 +9046,14 @@ impl Emitter {
             Expr::Variable(name) => variables.get(name).map(|value| value.value_type),
             Expr::Member(object, field) => match self.known_type(object, variables)? {
                 ValueType::Struct(class_id) => self.struct_field(class_id, field).ok().map(|(_, value_type)| value_type),
-                ValueType::Class(class_id) => self.find_property(class_id, field).ok().map(|(_, value_type, _, _)| value_type),
+                ValueType::Class(class_id) => self.find_property(class_id, field).ok().map(|(_, value_type, _, _)| {
+                    // A `?Point` property checked not to be null: a Point.
+                    let narrowed = matches!(&**object, Expr::Variable(owner) if variables.contains_key(&narrowed_property(owner, field)));
+                    match self.without_null(value_type) {
+                        ValueType::Struct(_) if narrowed => self.without_null(value_type),
+                        _ => value_type,
+                    }
+                }),
                 _ => None,
             },
             Expr::Index(array, _) => self.known_type(array, variables).and_then(|array| match array {
@@ -9010,6 +9092,33 @@ impl Emitter {
     /// value that isn't stored anywhere (a call's result) and for a
     /// variable shared with a closure.
     fn struct_place(&mut self, expression: &Expr, variables: &HashMap<String, Value>, body: &mut String) -> Result<Option<String>, String> {
+        // A `?Point` property checked not to be null (see narrow): its box,
+        // unshared first, checked again as something may have set it to null.
+        if let Expr::Member(object, field) = expression {
+            let owner_class = self.known_type(object, variables).map(|owner| self.without_null(owner));
+            let declared = match owner_class {
+                Some(ValueType::Class(class_id)) => self.find_property(class_id, field).ok().map(|(_, value_type, ..)| value_type),
+                _ => None,
+            };
+            if let (Expr::Variable(owner), Some(ValueType::OrNull(_)), Some(ValueType::Class(class_id))) = (&**object, declared, owner_class) {
+                if variables.contains_key(&narrowed_property(owner, field)) && matches!(self.without_null(declared.expect("checked above")), ValueType::Struct(_)) {
+                    let object_value = self.emit_container(object, None, variables, body)?;
+                    let (slot, _, visibility, owner_class) = self.find_property(class_id, field)?;
+                    self.check_visibility(visibility, owner_class, field)?;
+                    let (address, current) = (self.new_register(), self.new_register());
+                    body.push_str(&format!(
+                        "  {address} = getelementptr inbounds i64, ptr {}, i64 {slot}\n  {current} = load ptr, ptr {address}, align 8\n",
+                        object_value.operand
+                    ));
+                    let message = format!("property '{field}' is null here, though a check said it wasn't: something set it to null since");
+                    let current = Value { value_type: ValueType::Null, operand: current, slot: None };
+                    self.emit_null_check(&current, &Expr::Null, &message, body);
+                    let boxed = self.new_register();
+                    body.push_str(&format!("  {boxed} = call nonnull ptr @qiq_struct_box_unshared(ptr {address})\n"));
+                    return Ok(Some(boxed));
+                }
+            }
+        }
         if !matches!(self.known_type(expression, variables), Some(ValueType::Struct(_))) {
             return Ok(None);
         }
@@ -11234,6 +11343,60 @@ impl Emitter {
         self.box_classes[Scalar::ALL.iter().position(|candidate| *candidate == scalar).expect("every scalar has a box")]
     }
 
+    /// An operand that may be an i64 payload (encode_payload gives a
+    /// struct's address as one) as a ptr.
+    fn as_pointer(&mut self, operand: &str, body: &mut String) -> String {
+        let pointer = self.new_register();
+        body.push_str(&format!("  {pointer} = inttoptr i64 {operand} to ptr\n"));
+        pointer
+    }
+
+    /// `value`, a struct, in a new box for a `?Point`: an object of the
+    /// struct's class holding its slots, which take over the struct's
+    /// references. A box is the address of the struct's slots, so a box
+    /// known not to be null can be read and changed as the struct (see
+    /// narrow). Owned: one reference.
+    fn emit_struct_box(&mut self, value: &Value, body: &mut String) -> Value {
+        let ValueType::Struct(id) = value.value_type else { unreachable!("only structs go in struct boxes") };
+        let operand = self.take(value, body);
+        self.use_class(id);
+        let boxed = self.new_register();
+        body.push_str(&format!(
+            "  {boxed} = call nonnull ptr @qiq_object_new(i64 {}, i64 {id})\n  store {} {operand}, ptr {boxed}, align 8\n",
+            OBJECT_HEADER_FIELDS + struct_slots(id),
+            value.value_type.llvm()
+        ));
+        let value_type = self.or_null(value.value_type);
+        self.own(Value { value_type, operand: boxed, slot: None })
+    }
+
+    /// `variable`, a `?Point` local known not to be null here (checked, or
+    /// just given a Point): a Point variable whose slot is the box, unshared
+    /// first so that changing it changes this variable's Point only. The
+    /// variable's own slot is kept with its declared type (see declared_as),
+    /// for an assignment to it. None for a variable without a slot.
+    fn narrow_struct_variable(&mut self, name: &str, variable: &Value, variables: &mut HashMap<String, Value>, body: &mut String) -> Option<Value> {
+        let slot = variable.slot.clone()?;
+        let declared = match variables.get(&declared_as(name)) {
+            Some(declared) => declared.value_type,
+            None => variable.value_type,
+        };
+        let ValueType::Struct(_) = self.without_null(declared) else { return None };
+        let boxed = self.new_register();
+        body.push_str(&format!("  {boxed} = call nonnull ptr @qiq_struct_box_unshared(ptr {slot})\n"));
+        variables.insert(declared_as(name), Value { value_type: declared, operand: "null".to_string(), slot: Some(slot) });
+        Some(Value { value_type: self.without_null(declared), operand: boxed.clone(), slot: Some(boxed) })
+    }
+
+    /// The struct in `boxed`, a `?Point` known not to be null: borrowed from
+    /// the box.
+    fn emit_struct_unbox(&mut self, boxed: &Value, body: &mut String) -> Value {
+        let value_type = self.without_null(boxed.value_type);
+        let loaded = self.new_register();
+        body.push_str(&format!("  {loaded} = load {}, ptr {}, align 8\n", value_type.llvm(), boxed.operand));
+        Value { value_type, operand: loaded, slot: None }
+    }
+
     /// `value`, a scalar, in a new box for a `?scalar` (one reference).
     fn emit_box(&mut self, value: &Value, body: &mut String) -> Value {
         let scalar = Scalar::of(value.value_type).expect("only scalars are boxed");
@@ -11321,6 +11484,25 @@ impl Emitter {
                 let assigned = regions.iter().enumerate().any(|(index, statements)| {
                     if flows && index + 1 == regions.len() { assigns_within(statements, &name) } else { assigns(statements, &name) }
                 });
+                if let ValueType::Struct(_) = self.without_null(variable.value_type) {
+                    // A `?Point`: a Point there (see narrow_struct_variable).
+                    if is_cell(&variable) || assigned {
+                        continue;
+                    }
+                    let Some(slot) = variable.slot.clone() else {
+                        // A parameter, with no slot to keep an unshared box in:
+                        // its Point, read once, which can't be changed.
+                        let unboxed = self.emit_struct_unbox(&variable, body);
+                        narrowed.insert(declared_as(&name), Value { value_type: variable.value_type, operand: "null".to_string(), slot: None });
+                        narrowed.insert(name, unboxed);
+                        continue;
+                    };
+                    let variable = Value { slot: Some(slot), ..variable.clone() };
+                    if let Some(boxed) = self.narrow_struct_variable(&name, &variable, &mut narrowed, body) {
+                        narrowed.insert(name, boxed);
+                    }
+                    continue;
+                }
                 if !is_cell(&variable) && !assigned {
                     let value_type = self.without_null(variable.value_type);
                     narrowed.insert(declared_as(&name), Value { value_type: variable.value_type, operand: "null".to_string(), slot: None });
@@ -11734,6 +11916,9 @@ impl Emitter {
             (ValueType::Class(parent), ValueType::Class(child)) => self.is_subclass(child, parent),
             // A `?User` takes a User, a `?User`, a subclass of User, or null.
             (ValueType::OrNull(_), ValueType::Null) => true,
+            // A `?Point` is a box (see emit_struct_box), which emit_expecting
+            // makes from a Point: the Point itself isn't one.
+            (ValueType::OrNull(_), ValueType::Struct(_)) => false,
             (ValueType::OrNull(_), _) => self.is_assignable(self.without_null(expected), self.without_null(actual)),
             // A `?User` can't go where a User must be, unless null is allowed
             // everywhere (see non_null_rules).
@@ -12705,6 +12890,7 @@ impl Emitter {
             .ok_or_else(|| format!("class has no method '{method_name}'"))?;
         self.next_register = 0;
         self.element_places.clear();
+        self.boxed_struct = None;
         let mut parameters = vec!["ptr %this".to_string()];
         let mut operands = vec!["ptr %this".to_string()];
         let mut body = String::new();
@@ -14284,6 +14470,12 @@ impl Emitter {
                 value_type.llvm(),
                 value_type.llvm()
             ));
+            if let ValueType::Struct(_) = result_type {
+                // A `?Point`'s box: the Point, copied out.
+                let boxed = self.own(Value { value_type, operand: result, slot: None });
+                let unboxed = self.emit_struct_unbox(&boxed, body);
+                return Ok(self.retained(unboxed, body));
+            }
             let result = self.own(Value { value_type: result_type, operand: result, slot: None });
             if value_type.non_null().is_some() {
                 return Ok(self.emit_unbox(&result, body));
@@ -14291,9 +14483,21 @@ impl Emitter {
             return Ok(result);
         }
         // For a ?scalar, a scalar fallback makes the result never null: it's
-        // the scalar (unboxed below), as in `count ?? 0`.
+        // the scalar (unboxed below), as in `count ?? 0`. So does a Point for
+        // a `?Point`, put in a box of its own so the two meet as boxes.
         let mut unboxed = false;
+        let mut unboxed_struct = false;
         let fallback = match value_type.non_null() {
+            None if matches!(self.without_null(value_type), ValueType::Struct(_)) && !matches!(right, Expr::Null) => {
+                let inner = self.without_null(value_type);
+                let raw = self.emit_expecting(right, Some(inner), variables, body)?;
+                if raw.value_type == inner {
+                    unboxed_struct = true;
+                    self.emit_struct_box(&raw, body)
+                } else {
+                    raw
+                }
+            }
             Some(scalar) => {
                 let raw = self.emit_expecting(right, Some(scalar), variables, body)?;
                 if raw.value_type == scalar {
@@ -14357,6 +14561,10 @@ impl Emitter {
         let result = self.own(Value { value_type, operand: result, slot: None });
         if unboxed {
             return Ok(self.emit_unbox(&result, body));
+        }
+        if unboxed_struct {
+            let unboxed = self.emit_struct_unbox(&result, body);
+            return Ok(self.retained(unboxed, body));
         }
         Ok(result)
     }
@@ -15718,12 +15926,7 @@ impl Emitter {
         let Some(element_type) = self.element_of(collection.value_type) else {
             return Err(format!("array_find expects an array, found {}", self.type_name(collection.value_type)));
         };
-        if let ValueType::Struct(_) = element_type {
-            return Err(format!(
-                "array_find doesn't work on a {}[] yet, as a struct can't be null: use array_find_index, which gives -1 when nothing matches",
-                self.type_name(element_type)
-            ));
-        }
+
         let callback = self.emit_callback("array_find", &arguments[1], &[element_type], Some(ValueType::Bool), variables, body)?;
         // A ?User for User[], or a ?int for int[] (the match boxed): null
         // when nothing matches.
@@ -16341,6 +16544,7 @@ impl Emitter {
                 format!("t{class_id};{})", elements.iter().map(|element| self.json_descriptor(*element, marked)).collect::<String>())
             }
             ValueType::Class(class_id) => format!("o{class_id};"),
+            ValueType::OrNull(_) if matches!(self.without_null(value_type), ValueType::Struct(_)) => self.type_descriptor(value_type),
             ValueType::OrNull(_) => self.json_descriptor_unmarked(self.without_null(value_type), marked),
             ValueType::Nullable(scalar) => format!("N{}", self.type_descriptor(scalar.value_type())),
             ValueType::Array(_) => format!("a{}", self.json_descriptor(self.element_of(value_type).expect("array type"), marked)),
@@ -16477,6 +16681,12 @@ impl Emitter {
             ValueType::Struct(id) => format!("S{id};"),
             // A nullable scalar: null, or a box holding the scalar.
             ValueType::Nullable(scalar) => format!("N{}", self.type_descriptor(scalar.value_type())),
+            // A `?Point`: null, or a box that is the address of the Point's
+            // slots (see emit_struct_box).
+            ValueType::OrNull(_) if matches!(self.without_null(value_type), ValueType::Struct(_)) => {
+                let ValueType::Struct(id) = self.without_null(value_type) else { unreachable!("checked above") };
+                format!("B{id};")
+            }
             // The runtime handles null for every reference type.
             ValueType::OrNull(_) => self.type_descriptor(self.without_null(value_type)),
             ValueType::Array(_) => format!(
@@ -16563,6 +16773,7 @@ impl Emitter {
         // Where a `?User`, `?(int[])`, ... goes, a value other than null (or
         // one that may give null) is typed as the type inside: `[]` is an
         // empty int[], and a generic call's T is inferred from it.
+        let original_expected = expected;
         let expected = match expected {
             // json_decode decodes into the type itself, which takes a null.
             Some(ValueType::OrNull(_)) if matches!(expression, Expr::Call(name, _) if name == "json_decode") => expected,
@@ -16571,6 +16782,32 @@ impl Emitter {
             }
             _ => expected,
         };
+        // `a ?? point` where a `?Point` goes: the Point it gives, boxed.
+        if let (Some(ValueType::OrNull(_)), Expr::Coalesce(..) | Expr::Nullsafe(..)) = (original_expected, expression) {
+            if let ValueType::Struct(_) = self.without_null(original_expected.expect("checked above")) {
+                let value = self.emit_expression(expression, variables, body)?;
+                if let ValueType::Struct(_) = value.value_type {
+                    let boxed = self.emit_struct_box(&value, body);
+                    self.boxed_struct = Some(boxed.operand.clone());
+                    return Ok(boxed);
+                }
+                return Ok(value);
+            }
+        }
+        // A struct where a `?` of it is expected goes in a box (see
+        // emit_struct_box); null, `?:`, and match give a box or null
+        // themselves.
+        if let Some(ValueType::Struct(_)) = expected {
+            if let Some(ValueType::OrNull(_)) = original_expected {
+                let value = self.emit_expecting(expression, expected, variables, body)?;
+                if let ValueType::Struct(_) = value.value_type {
+                    let boxed = self.emit_struct_box(&value, body);
+                    self.boxed_struct = Some(boxed.operand.clone());
+                    return Ok(boxed);
+                }
+                return Ok(value);
+            }
+        }
         // A scalar where its nullable form is expected goes in a box.
         if let Some(ValueType::Nullable(scalar)) = expected {
             match expression {
@@ -18463,6 +18700,11 @@ impl Emitter {
                     if matches!(property_type, ValueType::OrNull(_)) && variables.contains_key(&narrowed_property(owner, property_name)) {
                         let message = format!("property '{property_name}' is null here, though a check said it wasn't: something set it to null since");
                         self.emit_null_check(&value, &Expr::Null, &message, body);
+                        if let ValueType::Struct(_) = self.without_null(property_type) {
+                            // A `?Point` property: its Point, copied out of the box.
+                            let unboxed = self.emit_struct_unbox(&value, body);
+                            return Ok(if borrow { unboxed } else { self.retained(unboxed, body) });
+                        }
                         let value = Value { value_type: self.without_null(property_type), ..value };
                         return Ok(if borrow { value } else { self.retained(value, body) });
                     }
@@ -19991,9 +20233,6 @@ impl Monomorphizer<'_> {
             ValueType::OrNull(id) => {
                 let inner = self.array_types[id as usize];
                 let replaced = self.subst(inner, bindings)?;
-                if matches!(replaced, ValueType::Struct(_)) {
-                    return Err("a struct can't be a type argument where the generic code uses ?T: a struct can't be null yet".to_string());
-                }
                 if replaced == inner { value_type } else { or_null_type_of(self.array_types, replaced) }
             }
             ValueType::Map(id) => {

@@ -262,3 +262,50 @@ string table = csv_encode(rows);
 print(table);
 Row[] read = csv_decode(table);
 println(read);
+
+// ?Point: null, or a Point in a box of its own.
+function findStop(Vec2[] stops, double x): ?Vec2 {
+    foreach (stops as stop) {
+        if (stop->x == x) { return stop; }
+    }
+    return null;
+}
+Vec2[] stops = [new Vec2(1.0, 1.0), new Vec2(2.0, 4.0)];
+?Vec2 found = findStop(stops, 2.0);
+?Vec2 missing = findStop(stops, 9.0);
+println(found, missing, found == new Vec2(2.0, 4.0), found == missing, missing == null);
+// Checked not to be null, it's a Vec2 that changes in place; a copy taken
+// before keeps its own.
+?Vec2 before = found;
+if (found != null) {
+    found->scale(10.0);
+    found->x += 1.0;
+}
+println(found, before, stops[1]);
+Vec2 chosen = missing ?? new Vec2(0.0, 0.0);
+println(chosen, found ?? chosen, found?->x, missing?->x, missing?->length2() ?? -1.0);
+?Vec2[] maybe = [found, null, array_find(stops, fn(stop) => stop->y > 3.0)];
+println(maybe, in_array(maybe, null), json_encode(maybe));
+?Vec2[] decodedStops = json_decode("[null, {\"x\": 3, \"y\": 4}]");
+println(decodedStops);
+class Route {
+    public ?Vec2 end = null;
+}
+Route route = new Route();
+route->end = new Vec2(5.0, 5.0);
+?Vec2 shared = route->end;
+if (route->end != null) {
+    route->end->y = 6.0;
+    println(route->end->y);
+}
+println(route->end, shared);
+// Given a Vec2, a ?Vec2 local is a Vec2 until something may make it null.
+?Vec2 next = new Vec2(1.0, 0.0);
+next->y = 2.0;
+next->scale(2.0);
+println(next);
+next = null;
+println(next);
+next = findStop(stops, 1.0) ?? new Vec2(0.0, 0.0);
+next->x = -1.0;
+println(next, stops[0]);

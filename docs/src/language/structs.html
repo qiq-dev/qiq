@@ -25,7 +25,7 @@ Point(3, 4) Point(0, 4) 5
 <p>A struct is declared, created, and used as a class is: fields with types, visibility, defaults, and <code>readonly</code>, a constructor named <code>__construct</code> (with promoted parameters), methods, static methods, and constants. <code>new Point(3.0, 4.0)</code> makes one, and <code>-&gt;</code> reads its fields and calls its methods. A field without a modifier is private, as in a class. What's different:</p>
 <ul>
 <li>A struct is copied on assignment, when it's passed or returned, and when it's stored in an array, a map, or another value's field. Changing the copy leaves the original as it was.</li>
-<li>A struct can't be <code>null</code>, and there's no <code>?Point</code> yet. For a value that may be missing, give the struct a field that says whether it's set, or use a class.</li>
+<li>A <code>Point</code> can't be <code>null</code>; a <code>?Point</code> can (see <a href="#null">?Point</a>).</li>
 <li>A struct can't extend a class or another struct, or implement an interface, and it can't be abstract or final. It has no subtypes, so <code>instanceof</code> doesn't apply.</li>
 <li><code>==</code> compares the fields, one by one.</li>
 <li>Printing a struct prints its name and its fields, in the order they're declared.</li>
@@ -100,10 +100,44 @@ println(bodies, fastest[0]);
 [Body(10, 1), Body(20, 2), Body(30, 3)] Body(30, 3)
 ```
 
-<p><code>in_array</code> and <code>array_search</code> compare the fields. <code>array_find</code>, <code>array_unique</code>, and <code>sort</code> don't work on arrays of structs yet: use <code>array_find_index</code>, which gives -1 when nothing matches, and <code>usort</code>.</p>
+<p><code>in_array</code> and <code>array_search</code> compare the fields. <code>array_unique</code> and <code>sort</code> don't work on arrays of structs yet: use <code>usort</code> to sort them.</p>
+
+<h2 id="null">?Point</h2>
+<p>A <code>?Point</code> is a Point or <code>null</code>, for a value that may be missing, such as a search's result. It works as other <a href="types.html#null">? types</a> do: a Point goes where a <code>?Point</code> is expected, and <code>!= null</code>, <code>??</code>, and <code>?-&gt;</code> get the Point out. <code>==</code> is true for two nulls or two equal Points.</p>
+
+```qiq
+struct Point {
+    function __construct(public int x, public int y) {}
+}
+
+function findAt(Point[] points, int x): ?Point {
+    foreach (points as point) {
+        if (point->x == x) {
+            return point;
+        }
+    }
+    return null;
+}
+
+Point[] points = [new Point(1, 2), new Point(3, 4)];
+?Point found = findAt(points, 3);
+?Point missing = findAt(points, 9);
+println(found, missing, found?->y, missing?->y);
+Point origin = missing ?? new Point(0, 0);
+if (found != null) {
+    found->y = 40;
+}
+println(origin, found, points[1]);
+```
+```output
+Point(3, 4) null 4 null
+Point(0, 0) Point(3, 40) Point(3, 4)
+```
+
+<p>Where a check shows a <code>?Point</code> variable or property isn't null, or a variable has just been given a Point (<code>?Point p = new Point(1, 2);</code>), it's a Point that can be changed, as a <code>?User</code> is a User there, and changing it changes that variable or property only: <code>found</code> above was copied from <code>points[1]</code>, which keeps its own. A <code>?Point</code> parameter checked that way is a copy that can't be changed; assign it to a Point variable to change it. Unlike a Point, a <code>?Point</code> isn't stored inline: it holds the Point in a small object of its own, made when a Point is stored in it, so a <code>?Point[]</code> doesn't keep its Points side by side.</p>
 
 <h2>Structs in classes, maps, and generics</h2>
-<p>A class can have struct fields, stored inline in its objects, and so can a <a href="static.html">static property</a>, whose default may be <code>new</code> and the struct with literal arguments. A map's values can be structs; <code>map[key]-&gt;field = value</code> changes the one in the map. A struct can't be a map key. Structs work as type arguments of <a href="generics.html">generic</a> classes and functions, such as <code>ArrayList&lt;Point&gt;</code> and <code>Deque&lt;Point&gt;</code>, except where the generic code uses <code>?T</code>, since a struct can't be null.</p>
+<p>A class can have struct fields, stored inline in its objects, and so can a <a href="static.html">static property</a>, whose default may be <code>new</code> and the struct with literal arguments. A map's values can be structs; <code>map[key]-&gt;field = value</code> changes the one in the map. A struct can't be a map key. Structs work as type arguments of <a href="generics.html">generic</a> classes and functions, such as <code>ArrayList&lt;Point&gt;</code> and <code>Deque&lt;Point&gt;</code>; where the generic code uses <code>?T</code>, it's a <code>?Point</code>.</p>
 
 ```qiq
 struct Money {

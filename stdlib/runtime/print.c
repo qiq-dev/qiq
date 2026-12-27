@@ -47,7 +47,8 @@ static const char *qiq_skip_type(const char *descriptor) {
     case 'a': return qiq_skip_type(descriptor + 1);
     case 'm': return qiq_skip_type(qiq_skip_type(descriptor + 1));
     case 'N': return descriptor + 2;
-    case 'S': return QIQ_STRUCT_DESCRIPTOR_END(descriptor);
+    case 'S':
+    case 'B': return QIQ_STRUCT_DESCRIPTOR_END(descriptor);
     case '(': {
         // A tuple: its values' types, then ')'.
         const char *cursor = descriptor + 1;
@@ -152,7 +153,9 @@ static void qiq_write_value(const char *descriptor, uint64_t bits, int nested) {
         fputc(')', qiq_out);
         return;
     }
-    case 'S': {
+    case 'S':
+    // A `?Point` that isn't null: its box is the address of the Point.
+    case 'B': {
         // A struct: Name(fields), its fields' types from qiq_class_values.
         const char *values = qiq_class_values[QIQ_STRUCT_DESCRIPTOR_CLASS(descriptor)];
         const char *types = strchr(values, '|');

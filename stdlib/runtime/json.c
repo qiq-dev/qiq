@@ -57,6 +57,7 @@ static const char *qiq_skip_descriptor(const char *descriptor) {
         return qiq_skip_descriptor(qiq_skip_descriptor(descriptor + 1));
     case 'o':
     case 'S':
+    case 'B':
         return strchr(descriptor, ';') + 1;
     case 't': {
         // A tuple: "t<class id>;", its values' types, then ')'.
@@ -77,7 +78,7 @@ static const char *qiq_tuple_elements(const char *descriptor) {
 }
 
 static bool qiq_is_reference_descriptor(char kind) {
-    return kind == 's' || kind == 'c' || kind == 'a' || kind == 'm' || kind == 'o' || kind == 'N' || kind == 't' || kind == 'V';
+    return kind == 's' || kind == 'c' || kind == 'a' || kind == 'm' || kind == 'o' || kind == 'N' || kind == 't' || kind == 'V' || kind == 'B';
 }
 
 // Whether values of this type can be part of a cycle: it can hold an object
@@ -86,7 +87,7 @@ static bool qiq_descriptor_may_cycle(const char *descriptor) {
     const char *end = qiq_skip_descriptor(descriptor);
     for (const char *cursor = descriptor; cursor < end; cursor++) {
         if (*cursor == 'o') return true;
-        if (*cursor == 'S') {
+        if (*cursor == 'S' || *cursor == 'B') {
             if (strchr(qiq_class_reference_fields[QIQ_STRUCT_DESCRIPTOR_CLASS(cursor)], '2') != NULL) return true;
             cursor = strchr(cursor, ';');
         } else if (*cursor == 't') {
@@ -145,6 +146,7 @@ static void qiq_descriptor_name(const char *descriptor, char *out, size_t size) 
     if (*descriptor == 'V') descriptor++;
     switch (*descriptor) {
     case 'S': snprintf(out, size, "%s", qiq_class_names[QIQ_STRUCT_DESCRIPTOR_CLASS(descriptor)]); break;
+    case 'B': snprintf(out, size, "?%s", qiq_class_names[QIQ_STRUCT_DESCRIPTOR_CLASS(descriptor)]); break;
     case 'i': snprintf(out, size, "int"); break;
     case 'd': snprintf(out, size, "double"); break;
     case 'b': snprintf(out, size, "bool"); break;
@@ -691,7 +693,8 @@ static void qiq_encode_value(QiqEncoder *encoder, const char *descriptor, uint64
         // An object: its own class's public properties. A struct: its
         // class's, the class its descriptor names.
         const int64_t *slots = (const int64_t *)(uintptr_t)payload;
-        int64_t class_id = *descriptor == 'S' ? QIQ_STRUCT_DESCRIPTOR_CLASS(descriptor) : QIQ_CLASS_ID(slots);
+        // A `?Point`'s box is an object of the struct's class.
+        int64_t class_id = *descriptor == 'S' || *descriptor == 'B' ? QIQ_STRUCT_DESCRIPTOR_CLASS(descriptor) : QIQ_CLASS_ID(slots);
         const char *json = qiq_class_json[class_id];
         if (json[0] == '!') {
             qiq_encode_time_value(encoder, json, slots);
@@ -1723,7 +1726,7 @@ static bool qiq_decode_value(QiqDecoder *decoder, const char *descriptor, uint64
         qiq_syntax_error(decoder, "a JSON value");
         return false;
     }
-    bool matches = first == '[' ? (kind == 'a' || kind == 't') : (kind == 'm' || kind == 'o' || kind == 'S');
+    bool matches = first == '[' ? (kind == 'a' || kind == 't') : (kind == 'm' || kind == 'o' || kind == 'S' || kind == 'B');
     if (!matches) {
         qiq_type_error(decoder, descriptor, qiq_json_kind(first));
         return false;

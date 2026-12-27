@@ -409,6 +409,24 @@ __attribute__((always_inline)) uint64_t qiq_map_get(void *handle, uint64_t key) 
 
 void *qiq_object_new(int64_t field_count, int64_t class_id);
 
+// The box in `slot`, a `?Point` variable known not to be null (see the
+// compiler's narrow), copied first when another value shares it, so that
+// changing its fields changes this variable's only.
+void *qiq_struct_box_unshared(void **slot) {
+    void *boxed = *slot;
+    if (QIQ_COUNT(boxed)->references > 1) {
+        int64_t class_id = QIQ_CLASS_ID(boxed);
+        size_t slots = QIQ_STRUCT_SLOTS(class_id);
+        void *copy = qiq_object_new((int64_t)slots, class_id);
+        memcpy(copy, boxed, slots * 8);
+        qiq_struct_elements_retain(qiq_class_reference_fields[class_id], copy, 1);
+        *slot = copy;
+        qiq_release(boxed);
+        boxed = copy;
+    }
+    return boxed;
+}
+
 // For changing a struct value in place, `map[key]->field = ...`: its box
 // (see the compiler's encode_stored), first copied when another map shares
 // it (map_merge, map_filter), so the change shows in this map only.
@@ -416,18 +434,7 @@ QIQ_GUARDED(void *, qiq_map_struct_place, NULL, (void *handle, uint64_t key), (h
     QiqMap *map = qiq_require_map(handle, "cannot read from an uninitialized map");
     QiqEntry *entry = qiq_find(map, key, qiq_hash_key(map, key));
     if (entry == NULL) qiq_throw(QIQ_KEY_NOT_FOUND_EXCEPTION, "map key not found");
-    void *boxed = (void *)(uintptr_t)entry->value;
-    if (QIQ_COUNT(boxed)->references > 1) {
-        int64_t class_id = QIQ_CLASS_ID(boxed);
-        size_t slots = QIQ_STRUCT_SLOTS(class_id);
-        void *copy = qiq_object_new((int64_t)slots, class_id);
-        memcpy(copy, boxed, slots * 8);
-        qiq_struct_elements_retain(qiq_class_reference_fields[class_id], copy, 1);
-        entry->value = (uint64_t)(uintptr_t)copy;
-        qiq_release(boxed);
-        boxed = copy;
-    }
-    return boxed;
+    return qiq_struct_box_unshared((void **)&entry->value);
 }
 
 // For `map[key] ?? default`: whether the key is present, storing its value.
@@ -626,7 +633,8 @@ static const char *qiq_skip_value_descriptor(const char *descriptor) {
     case 'a': return qiq_skip_value_descriptor(descriptor + 1);
     case 'm': return qiq_skip_value_descriptor(qiq_skip_value_descriptor(descriptor + 1));
     case 'N': return descriptor + 2;
-    case 'S': return QIQ_STRUCT_DESCRIPTOR_END(descriptor);
+    case 'S':
+    case 'B': return QIQ_STRUCT_DESCRIPTOR_END(descriptor);
     case '(': {
         const char *cursor = descriptor + 1;
         while (*cursor != ')') cursor = qiq_skip_value_descriptor(cursor);
@@ -720,6 +728,11 @@ static bool qiq_payloads_equal(const char *descriptor, uint64_t left, uint64_t r
     }
     case 'S':
         // Structs: equal fields (a struct's address is never null).
+        return qiq_payloads_equal(strchr(qiq_class_values[QIQ_STRUCT_DESCRIPTOR_CLASS(descriptor)], '|') + 1, left, right);
+    case 'B':
+        // `?Point`s: both null, or boxes holding equal Points.
+        if (left == right) return true;
+        if (left == 0 || right == 0) return false;
         return qiq_payloads_equal(strchr(qiq_class_values[QIQ_STRUCT_DESCRIPTOR_CLASS(descriptor)], '|') + 1, left, right);
     case 'N':
         // Nullable scalars: both null, or both set to equal scalars.

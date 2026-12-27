@@ -39,3 +39,13 @@ name,age,note
 ada,36,
 bob,41,"on, call"
 [Row("ada", 36, null), Row("bob", 41, "on, call")]
+Vec2(2, 4) null true false true
+Vec2(21, 40) Vec2(2, 4) Vec2(2, 4)
+Vec2(0, 0) Vec2(21, 40) 21 null -1
+[Vec2(21, 40), null, Vec2(2, 4)] true [{"x":21,"y":40},null,{"x":2,"y":4}]
+[null, Vec2(3, 4)]
+6
+Vec2(5, 6) Vec2(5, 5)
+Vec2(2, 4)
+null
+Vec2(-1, 1) Vec2(1, 1)
