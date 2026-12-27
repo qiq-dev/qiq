@@ -21037,6 +21037,13 @@ impl<'a> Loader<'a> {
             }
             return Ok((relative, package));
         };
+        if let Some(other) = modfile::major_version_import(&self.packages[target as usize].path, import) {
+            let mod_file = self.mod_file.clone().unwrap_or_else(|| MOD_FILE.to_string());
+            return Err(format!(
+                "\"{import}\" is in {other}, which is a module of its own, not part of {}; add 'require {other} <version>' to {mod_file}",
+                self.packages[target as usize].path
+            ));
+        }
         self.check_package(target)?;
         let module = &self.packages[target as usize];
         let rest = import[module.path.len()..].trim_start_matches('/');
@@ -21046,8 +21053,9 @@ impl<'a> Loader<'a> {
                 module.path
             ));
         }
-        // The module path alone means the file named after its last element.
-        let file = if rest.is_empty() { module.path.rsplit('/').next().unwrap_or("") } else { rest };
+        // The module path alone means the file named after its last element,
+        // leaving out a major version suffix: web.qiq for github.com/ada/web/v2.
+        let file = if rest.is_empty() { modfile::split_major(&module.path).0.rsplit('/').next().unwrap_or("") } else { rest };
         let mut path = module.root.join(file);
         if path.extension().is_none() {
             path.set_extension("qiq");
@@ -21090,10 +21098,11 @@ impl<'a> Loader<'a> {
         let parsed = modfile::parse(&text, &file.display().to_string())?;
         if parsed.module != package.path {
             return Err(format!(
-                "{} declares module {}, but {main_mod} requires it as {}",
+                "{} declares module {}, but {main_mod} requires it as {}{}",
                 file.display(),
                 parsed.module,
-                package.path
+                package.path,
+                modfile::major_suffix_hint(&package.path, &parsed.module)
             ));
         }
         for (path, needed) in parsed.requires {
@@ -21914,6 +21923,44 @@ mod tests {
         assert!(compile_files(&[("main.qiq", "import x from \"github.com/a/b/x\";")])
             .unwrap_err()
             .contains("looks like a module path, but this program has no qiq.mod"));
+    }
+
+    #[test]
+    fn major_versions_are_modules_of_their_own() {
+        let files = |mod_file: &'static str, v2_mod: &'static str, main: &'static str| {
+            vec![
+                ("qiq.mod", mod_file),
+                ("../web1/qiq.mod", "module github.com/ada/web\n"),
+                ("../web1/web.qiq", "function version(): int { return 1; }"),
+                ("../web2/qiq.mod", v2_mod),
+                ("../web2/web.qiq", "function version(): int { return 2; }"),
+                ("../web2/mux.qiq", "class Mux { function name(): string { return \"v2\"; } }"),
+                ("main.qiq", main),
+            ]
+        };
+        let both = "module example.com/app\nrequire github.com/ada/web v1.2.0\nrequire github.com/ada/web/v2 v2.0.0\nreplace github.com/ada/web => ../web1\nreplace github.com/ada/web/v2 => ../web2\n";
+        // Both at once; the module path alone means web.qiq, without the /v2.
+        let ir = compile_files(&files(
+            both,
+            "module github.com/ada/web/v2\n",
+            "import version from \"github.com/ada/web\"; import version as version2 from \"github.com/ada/web/v2\"; import Mux from \"github.com/ada/web/v2/mux\"; print(version(), version2(), new Mux()->name());",
+        ))
+        .unwrap();
+        assert!(ir.contains("define i32 @main"));
+
+        // Only v1 required: v2's files aren't in it.
+        let only_v1 = "module example.com/app\nrequire github.com/ada/web v1.2.0\nreplace github.com/ada/web => ../web1\n";
+        assert_eq!(
+            compile_files(&files(only_v1, "module github.com/ada/web/v2\n", "import Mux from \"github.com/ada/web/v2/mux\";")).unwrap_err(),
+            "main.qiq:1:1: \"github.com/ada/web/v2/mux\" is in github.com/ada/web/v2, which is a module of its own, not part of github.com/ada/web; add 'require github.com/ada/web/v2 <version>' to qiq.mod"
+        );
+
+        // A v2 whose qiq.mod still says the v1 path.
+        let error = compile_files(&files(both, "module github.com/ada/web\n", "import version from \"github.com/ada/web/v2\";")).unwrap_err();
+        assert!(
+            error.ends_with("declares module github.com/ada/web, but qiq.mod requires it as github.com/ada/web/v2: a module's v2 versions must declare 'module github.com/ada/web/v2' in their qiq.mod"),
+            "{error}"
+        );
     }
 
     #[test]

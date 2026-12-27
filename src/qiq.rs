@@ -895,6 +895,9 @@ fn command_mod(mut args: impl Iterator<Item = String>) -> Result<(), String> {
     if let Some(extra) = args.next() {
         return Err(format!("unexpected argument '{extra}'\n{usage}"));
     }
+    if let Some(problem) = modfile::bad_major_suffix(&module) {
+        return Err(problem);
+    }
     if !modfile::valid_module_path(&module, false) {
         return Err(format!(
             "invalid module path '{module}': use letters, digits, and . _ ~ -, separated by /, such as github.com/you/project"

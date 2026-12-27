@@ -39,7 +39,9 @@ import shout from "../views/util";                     // relative paths still w
 ```sh
 qiq get github.com/ada/web             # the latest release
 qiq get github.com/ada/web@v1.4.2      # a specific version
-qiq get github.com/ada/web@latest      # the same as no version
+qiq get github.com/ada/web@v1.4        # the newest v1.4.x
+qiq get github.com/ada/web@v1          # the newest v1.x.x
+qiq get github.com/ada/web@latest      # the latest release, even if an older one than qiq.mod requires
 qiq get -u github.com/ada/web          # update one module to its latest release
 qiq get -u                             # update every module this one requires directly
 qiq get                                # download everything qiq.mod requires (after a clone)
@@ -49,6 +51,9 @@ qiq get                                # download everything qiq.mod requires (a
 <li>A module's versions are its repository's git tags named like <code>v1.4.2</code>. Publishing a version means pushing a tag: <code>git tag v1.4.2 &amp;&amp; git push origin v1.4.2</code>. The latest version is the newest release; prereleases such as <code>v2.0.0-beta.1</code> are used only when asked for by name, or when a module has nothing else.</li>
 <li>The module path is the repository's address: <code>github.com/ada/web</code> is cloned from <code>https://github.com/ada/web</code> with <code>git</code>, which must be installed to download modules (building needs nothing but <code>qiq</code> once they're downloaded).</li>
 <li>Modules that a module needs are added too, marked <code>// indirect</code> in <code>qiq.mod</code>. qiq prints what it added or changed and why: <code>qiq: added github.com/lin/slug v0.3.0 (required by github.com/ada/web v1.4.2)</code>.</li>
+<li><code>@v1.4</code> and <code>@v1</code> pick the newest release with that major (and minor) version, or the newest prerelease if it has no release. <code>qiq.mod</code> records the exact version picked, such as <code>v1.4.3</code>.</li>
+<li>An update, with <code>-u</code> or no version, never moves a module to an older version: if <code>qiq.mod</code> requires <code>v2.1.0-beta.1</code> and the latest release is <code>v2.0.0</code>, it stays at the prerelease. <code>@latest</code> or an exact version moves it anyway.</li>
+<li>An update stays within the module's major version, because each major version from v2 on is a module of its own: see <a href="#major-versions">Major versions</a>.</li>
 <li><code>qiq get</code> rewrites <code>qiq.mod</code> in a standard layout, so comments in it aren't kept.</li>
 </ul>
 
@@ -80,6 +85,35 @@ import slugify from "github.com/lin/slug";     // the module's main file, slug.q
 <li>Required modules can require modules too. Every module in a program comes from the main module's <code>qiq.mod</code>, at one version each: the newest version that any of the modules asks for. This is Go's <em>minimal version selection</em>: the build uses exactly the versions written down, and nothing changes until you run <code>qiq get</code>. Asking for an older version than another module needs keeps the newer one, with a message saying which module needs it.</li>
 <li>A module's code is compiled into the program like any other qiq file. Fetching and building a module never runs any of its code, unlike package managers with install scripts.</li>
 </ul>
+
+<h2 id="major-versions">Major versions</h2>
+<p>As in Go, a module's v2 and later versions are modules of their own, with the major version at the end of their path. <code>github.com/ada/web</code> has the v0.x.x and v1.x.x versions, <code>github.com/ada/web/v2</code> the v2.x.x versions, <code>github.com/ada/web/v3</code> the v3.x.x versions, and so on. They're all tags in the same repository, <code>https://github.com/ada/web</code>.</p>
+
+```sh
+qiq get github.com/ada/web/v2          # the latest v2.x.x
+qiq get github.com/ada/web/v2@v2.3     # the newest v2.3.x
+```
+
+<p>Import its files by that path:</p>
+
+```qiq
+import Router from "github.com/ada/web/v2/router";    // router.qiq in v2
+import serve from "github.com/ada/web/v2";             // v2's main file, web.qiq
+```
+
+<p>The module path alone still means the file named after the last part of the path before the version, <code>web.qiq</code>.</p>
+<ul>
+<li>A major version is allowed to break code written for the one before, so <code>qiq get -u</code> never moves to one: moving to v2 means requiring <code>github.com/ada/web/v2</code> and changing the imports.</li>
+<li>Because they're different modules, a program can use two major versions at once. If a module you use needs <code>github.com/ada/web</code> v1 and your own code uses <code>github.com/ada/web/v2</code>, both are built in, each module importing the one it was written for. Their classes are different classes, though, so a v2 object can't be passed to code that expects the v1 class.</li>
+<li>A version that doesn't belong to the path is an error: <code>require github.com/ada/web v2.0.0</code> says to require <code>github.com/ada/web/v2</code> instead. Paths ending in <code>/v0</code> or <code>/v1</code> aren't valid, since those versions have no suffix.</li>
+</ul>
+<p>To publish v2 of a module, change the <code>module</code> line of its <code>qiq.mod</code> to the new path, update the module's imports of its own files to that path, and tag the commit <code>v2.0.0</code>. A v2 tag whose <code>qiq.mod</code> still names the v1 path can't be required:</p>
+
+```text
+module github.com/ada/web/v2
+
+qiq 1.0
+```
 
 <h2 id="replace">Using a local copy: replace</h2>
 <p><code>replace</code> uses a directory instead of the downloaded module, for developing a library alongside an application, or for a fork:</p>

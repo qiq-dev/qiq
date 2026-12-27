@@ -12,6 +12,12 @@
 //! files made read-only. qiq.sum records a hash of each module version's
 //! files; a download that doesn't match is refused, which catches a tag
 //! that was moved and code changed on the way.
+//!
+//! As in Go, a module's v2 and later versions are modules of their own,
+//! with the major version at the end of their path: github.com/ada/web/v2
+//! is cloned from github.com/ada/web too, but has only its v2.x.x tags, and
+//! github.com/ada/web only its v0 and v1 ones. So a program can use both,
+//! and updating never crosses into a new major version.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -50,8 +56,21 @@ pub fn cache_path(module: &str, version: &Version) -> PathBuf {
     modfile::cache_directory().join(format!("{module}@{version}"))
 }
 
+/// Where the module's repository is: its path without a major version
+/// suffix, since a module's major versions share a repository.
 fn git_url(module: &str) -> String {
-    format!("https://{module}")
+    format!("https://{}", modfile::split_major(module).0)
+}
+
+/// The error for a module that has no versions of its own.
+fn no_versions(module: &str) -> String {
+    match modfile::split_major(module).1 {
+        Some(major) => format!(
+            "{module} has no v{major} version tags; its versions are git tags such as v{major}.0.0 in {}",
+            git_url(module)
+        ),
+        None => format!("{module} has no version tags; a module's versions are git tags such as v0.1.0"),
+    }
 }
 
 /// Runs git, returning its output; errors include what git printed.
@@ -75,7 +94,9 @@ fn git(arguments: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&output.stdout).to_string())
 }
 
-/// The module's versions: its tags named like v1.2.3, oldest first.
+/// The module's versions: its tags named like v1.2.3 with its major
+/// version (v0 or v1 without a suffix, v2 for github.com/ada/web/v2), oldest
+/// first.
 pub fn versions(module: &str) -> Result<Vec<Version>, String> {
     let url = git_url(module);
     let listing = git(&["ls-remote", "--tags", "--refs", &url])
@@ -85,6 +106,7 @@ pub fn versions(module: &str) -> Result<Vec<Version>, String> {
         .filter_map(|line| line.split('\t').nth(1))
         .filter_map(|reference| reference.strip_prefix("refs/tags/"))
         .filter_map(Version::parse)
+        .filter(|version| modfile::has_major(module, version.major()))
         .collect();
     versions.sort();
     versions.dedup();
@@ -93,14 +115,52 @@ pub fn versions(module: &str) -> Result<Vec<Version>, String> {
 
 /// The newest release, or the newest prerelease if there are only those.
 pub fn latest(module: &str) -> Result<Version, String> {
-    let versions = versions(module)?;
-    versions
-        .iter()
-        .filter(|version| !version.is_prerelease())
-        .max()
-        .or_else(|| versions.iter().max())
-        .cloned()
-        .ok_or_else(|| format!("{module} has no version tags; a module's versions are git tags such as v0.1.0"))
+    newest(&versions(module)?).ok_or_else(|| no_versions(module))
+}
+
+/// The newest release of `versions`, or the newest prerelease if there are
+/// only those.
+fn newest(versions: &[Version]) -> Option<Version> {
+    versions.iter().filter(|version| !version.is_prerelease()).max().or_else(|| versions.iter().max()).cloned()
+}
+
+/// The version `qiq get module@<text>` asks for: an exact one (v1.4.2), the
+/// newest with a major version (v1) or a major and minor version (v1.4), or
+/// the newest of all (latest).
+fn chosen_version(module: &str, text: Option<&str>) -> Result<Version, String> {
+    let text = match text {
+        None | Some("latest") => return latest(module),
+        Some(text) => text,
+    };
+    let (major, minor) = match (Version::parse(text), Version::parse_partial(text)) {
+        (Some(version), _) => (version.major(), None),
+        (None, Some(partial)) => partial,
+        (None, None) => {
+            return Err(format!(
+                "invalid version '{text}': expected a version tag such as v1.2.3, a major version such as v1 or v1.2 for its newest release, or latest"
+            ))
+        }
+    };
+    if !modfile::has_major(module, major) {
+        let other = modfile::path_for_major(module, major);
+        return Err(format!("{}; use 'qiq get {other}@{text}'", modfile::wrong_major(module, major, text)));
+    }
+    let available = versions(module)?;
+    let found = match Version::parse(text) {
+        Some(version) => available.contains(&version).then_some(version),
+        None => {
+            let matching: Vec<Version> = available.iter().filter(|version| version.matches(major, minor)).cloned().collect();
+            newest(&matching)
+        }
+    };
+    found.ok_or_else(|| {
+        let shown: Vec<String> = available.iter().rev().take(5).map(Version::to_string).collect();
+        if shown.is_empty() {
+            no_versions(module)
+        } else {
+            format!("{module} has no version {text}; the newest are {}", shown.join(", "))
+        }
+    })
 }
 
 /// Makes sure the module version is in the cache, downloading it if needed,
@@ -314,7 +374,11 @@ fn select(
             };
             let parsed = modfile::parse(&text, &format!("{path}@{version}/{MOD_FILE}"))?;
             if parsed.module != path {
-                return Err(format!("{path} {version}'s {MOD_FILE} says it's module {}, so it can't be required as {path}", parsed.module));
+                return Err(format!(
+                    "{path} {version}'s {MOD_FILE} says it's module {}, so it can't be required as {path}{}",
+                    parsed.module,
+                    modfile::major_suffix_hint(&path, &parsed.module)
+                ));
             }
             for (needed, needed_version) in parsed.requires {
                 if needed == main.module {
@@ -389,7 +453,10 @@ fn resolve_and_save(root: &Path, main: &ModFile, sums: &Sums, direct: &HashSet<S
 const GET_USAGE: &str = "usage: qiq get [-u] [module[@version]]...
   qiq get github.com/ada/web          add or update a module to its latest version
   qiq get github.com/ada/web@v1.4.2   use a specific version (a git tag)
+  qiq get github.com/ada/web@v1.4     use the newest v1.4.x (or @v1: the newest v1.x.x)
+  qiq get github.com/ada/web/v2       use major version 2, a module of its own
   qiq get -u                          update every module the main module requires directly
+                                      (to its newest release, never to an older version)
   qiq get                             download everything qiq.mod requires";
 
 /// `qiq get [-u] [module[@version]]...`
@@ -408,6 +475,9 @@ pub fn command_get(args: impl Iterator<Item = String>) -> Result<(), String> {
             Some((path, version)) => (path.to_string(), Some(version.to_string())),
             None => (arg.clone(), None),
         };
+        if let Some(problem) = modfile::bad_major_suffix(&path) {
+            return Err(problem);
+        }
         if !modfile::valid_module_path(&path, true) {
             return Err(format!(
                 "invalid module path '{path}': a module path starts with a domain name, such as github.com/ada/web"
@@ -422,27 +492,21 @@ pub fn command_get(args: impl Iterator<Item = String>) -> Result<(), String> {
         requested.sort();
     }
     let mut wanted: Vec<(String, Version)> = Vec::new();
-    for (path, version) in &requested {
+    for (path, requested_version) in &requested {
+        let version = requested_version;
         if *path == main.module {
             return Err(format!("{path} is this module; it can't require itself"));
         }
-        let version = match version.as_deref() {
-            None | Some("latest") => latest(path)?,
-            Some(text) => {
-                let version = Version::parse(text)
-                    .ok_or_else(|| format!("invalid version '{text}': expected a version tag such as v1.2.3, or latest"))?;
-                let available = versions(path)?;
-                if !available.contains(&version) {
-                    let shown: Vec<String> = available.iter().rev().take(5).map(Version::to_string).collect();
-                    return Err(if shown.is_empty() {
-                        format!("{path} has no version tags; a module's versions are git tags such as v0.1.0")
-                    } else {
-                        format!("{path} has no version {version}; the newest are {}", shown.join(", "))
-                    });
+        let mut version = chosen_version(path, version.as_deref())?;
+        // An update never goes back, as from a newer prerelease to the
+        // newest release; @latest asks for that one by name.
+        if requested_version.is_none() {
+            if let Some((_, current)) = main.requires.iter().find(|(required, _)| required == path) {
+                if *current > version {
+                    version = current.clone();
                 }
-                version
             }
-        };
+        }
         match main.requires.iter_mut().find(|(required, _)| required == path) {
             Some(entry) => entry.1 = version.clone(),
             None => main.requires.push((path.clone(), version.clone())),
@@ -554,10 +618,24 @@ pub fn command_tidy() -> Result<(), String> {
         let source = std::fs::read_to_string(&file).map_err(|error| format!("could not read {}: {error}", file.display()))?;
         for import in imports_of(&source) {
             let within = |module: &str| import == module || import.starts_with(&format!("{module}/"));
-            if import.starts_with("std/") || import.starts_with('.') || within(&main.module) {
+            if import.starts_with("std/") || import.starts_with('.') {
                 continue;
             }
-            match required.iter().filter(|module| within(module)).max_by_key(|module| module.len()) {
+            let shown = file.strip_prefix(&root).unwrap_or(&file).display().to_string();
+            // github.com/ada/web/v2/mux isn't in github.com/ada/web.
+            let owner = if within(&main.module) {
+                Some(&main.module)
+            } else {
+                required.iter().filter(|module| within(module)).max_by_key(|module| module.len())
+            };
+            if let Some(other) = owner.and_then(|module| modfile::major_version_import(module, &import)) {
+                missing.push(format!("{shown} imports \"{import}\", which is in {other}, a module of its own"));
+                continue;
+            }
+            if within(&main.module) {
+                continue;
+            }
+            match owner {
                 Some(module) => {
                     direct.insert(module.clone());
                 }
@@ -566,7 +644,6 @@ pub fn command_tidy() -> Result<(), String> {
                     let relative = file.parent().unwrap_or(&root).join(&import);
                     let exists = relative.is_file() || relative.with_extension("qiq").is_file();
                     if first.contains('.') && import.contains('/') && !exists {
-                        let shown = file.strip_prefix(&root).unwrap_or(&file).display().to_string();
                         missing.push(format!("{shown} imports \"{import}\", which no required module provides"));
                     }
                 }

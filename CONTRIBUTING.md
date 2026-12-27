@@ -113,7 +113,7 @@ A function value is an object. It holds a pointer to the anonymous function's co
 ## Modules and packages
 
 - `src/modfile.rs` parses `qiq.mod` and orders versions. Version selection is Go's minimal version selection.
-- `src/fetch.rs` downloads modules and checks hashes. `qiq get` lists versions with `git ls-remote` and clones the tag from `https://<module path>`. It records each version's hash in `qiq.sum`, computed like Go's `h1:` hashes.
+- `src/fetch.rs` downloads modules and checks hashes. `qiq get` lists versions with `git ls-remote` and clones the tag from `https://<module path>`, leaving out a major version suffix: `github.com/ada/web/v2` is cloned from `https://github.com/ada/web`, with only its `v2.x.x` tags (`split_major` and `has_major` in `src/modfile.rs`). It records each version's hash in `qiq.sum`, computed like Go's `h1:` hashes.
 - The compiler's `Loader` resolves imports.
 
 Downloaded modules are cached in `~/.cache/qiq/mod/` (or `$XDG_CACHE_HOME/qiq/mod`). To test against a clean cache, set `QIQ_MODCACHE` to an empty directory.
