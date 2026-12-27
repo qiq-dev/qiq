@@ -160,10 +160,10 @@ The version comes from `version` in `Cargo.toml`. It's compiled into the binary,
 3. Check that `./target/release/qiq version` prints the new version.
 4. Tag the commit and push the tag:
    ```sh
-   git tag v1.0.0
-   git push origin v1.0.0
+   git tag v1.0.1
+   git push origin v1.0.1
    ```
-5. The tag starts the build workflow ([.github/workflows/build.yml](.github/workflows/build.yml)). It builds and tests qiq on x86-64 and on arm64 (GitHub's `ubuntu-24.04-arm` runners), checks that the tag matches `Cargo.toml`'s version, and makes a draft release with both binaries attached: `qiq-1.0.0-x86_64-linux` and `qiq-1.0.0-aarch64-linux`. If a release for the tag already exists, it attaches the binaries to that one instead.
+5. The tag starts the build workflow ([.github/workflows/build.yml](.github/workflows/build.yml)). It builds and tests qiq on x86-64 and on arm64 (GitHub's `ubuntu-24.04-arm` runners), checks that the tag matches `Cargo.toml`'s version, and makes a draft release with both binaries attached: `qiq-1.0.1-x86_64-linux` and `qiq-1.0.1-aarch64-linux`. If a release for the tag already exists, it attaches the binaries to that one instead.
 6. Write the release notes in the draft, and publish it.
 
 Versions follow semantic versioning (MAJOR.MINOR.PATCH):
