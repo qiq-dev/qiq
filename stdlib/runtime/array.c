@@ -30,11 +30,41 @@ void *qiq_array_create(int64_t count, int64_t element_size, int references) {
     // `references` is 1 when elements are references, plus
     // QIQ_CONTENTS_MAY_CYCLE.
     void *array = qiq_allocate((size_t)(QIQ_ARRAY_INLINE + count * element_size), QIQ_KIND_ARRAY,
-                               (uint32_t)references & (QIQ_ELEMENTS_ARE_REFERENCES | QIQ_CONTENTS_MAY_CYCLE));
+                               (uint32_t)references & (QIQ_ELEMENTS_ARE_REFERENCES | QIQ_ELEMENTS_ARE_STRUCTS | QIQ_CONTENTS_MAY_CYCLE));
+    if ((uint32_t)references & QIQ_ELEMENTS_ARE_STRUCTS) QIQ_HEADER(array)->hash = (uint32_t)references >> QIQ_STRUCT_ID_SHIFT;
     QIQ_ARRAY_LENGTH(array) = count;
     QIQ_ARRAY_DATA(array) = QIQ_ARRAY_INLINE_DATA(array);
     QIQ_ARRAY_CAPACITY(array) = count;
     return array;
+}
+
+void qiq_struct_elements_retain(const char *mask, void *data, int64_t count) {
+    size_t slots = strlen(mask);
+    uint64_t *element = data;
+    for (int64_t index = 0; index < count; index++, element += slots) {
+        for (size_t slot = 0; slot < slots; slot++) {
+            if (mask[slot] != '0') qiq_retain((void *)(uintptr_t)element[slot]);
+        }
+    }
+}
+
+void qiq_struct_elements_release(const char *mask, void *data, int64_t count) {
+    size_t slots = strlen(mask);
+    uint64_t *element = data;
+    for (int64_t index = 0; index < count; index++, element += slots) {
+        for (size_t slot = 0; slot < slots; slot++) {
+            if (mask[slot] != '0') qiq_release((void *)(uintptr_t)element[slot]);
+        }
+    }
+}
+
+// The flags to make another array of `array`'s elements with, as the
+// compiler gives them to qiq_array_new.
+static int32_t qiq_array_flags_of(void *array) {
+    uint32_t flags = QIQ_HEADER(array)->flags;
+    int32_t result = (int32_t)(flags & (QIQ_ELEMENTS_ARE_REFERENCES | QIQ_ELEMENTS_ARE_STRUCTS)) | (QIQ_MAYBE_CYCLIC(array) ? QIQ_CONTENTS_MAY_CYCLE : 0);
+    if (flags & QIQ_ELEMENTS_ARE_STRUCTS) result |= (int32_t)(QIQ_HEADER(array)->hash << QIQ_STRUCT_ID_SHIFT);
+    return result;
 }
 
 // Frees the buffer of an array that has grown (memory.c frees the rest).
@@ -65,6 +95,9 @@ QIQ_GUARDED(void *, qiq_array_with_tail, NULL, (int64_t head, void *tail, int64_
     void *array = qiq_array_create(head + count, element_size, references);
     char *data = QIQ_ARRAY_DATA(array);
     memcpy(data + head * element_size, QIQ_ARRAY_DATA(tail), (size_t)(count * element_size));
+    if ((uint32_t)references & QIQ_ELEMENTS_ARE_STRUCTS) {
+        qiq_struct_elements_retain(QIQ_ARRAY_STRUCT_MASK(array), data + head * element_size, count);
+    }
     if ((uint32_t)references & QIQ_ELEMENTS_ARE_REFERENCES) {
         void **elements = (void **)data;
         for (int64_t index = head; index < head + count; index++) {
@@ -210,6 +243,50 @@ QIQ_GUARDED_VOID(qiq_array_insert, (void *array, int64_t size, int64_t index, ui
     QIQ_ARRAY_LENGTH(array) = length + 1;
 }
 
+// For arrays of structs, whose elements are more than one slot: the same
+// operations, moving elements by address. qiq_array_append_slot and
+// qiq_array_insert_slot make room for an element and return where it goes;
+// qiq_array_pop_into and qiq_array_shift_into copy the removed one to `out`.
+QIQ_GUARDED(void *, qiq_array_append_slot, NULL, (void *array, int64_t size), (array, size)) {
+    qiq_require_array(array);
+    int64_t length = QIQ_ARRAY_LENGTH(array);
+    qiq_reserve(array, length + 1, size);
+    QIQ_ARRAY_LENGTH(array) = length + 1;
+    return (char *)QIQ_ARRAY_DATA(array) + length * size;
+}
+
+QIQ_GUARDED(void *, qiq_array_insert_slot, NULL, (void *array, int64_t size, int64_t index), (array, size, index)) {
+    qiq_require_array(array);
+    int64_t length = QIQ_ARRAY_LENGTH(array);
+    if (index < 0 || index > length) {
+        qiq_throwf(QIQ_OUT_OF_RANGE_EXCEPTION, "index %lld is out of range for inserting into an array of length %lld",
+                   (long long)index, (long long)length);
+    }
+    qiq_reserve(array, length + 1, size);
+    char *data = QIQ_ARRAY_DATA(array);
+    memmove(data + (index + 1) * size, data + index * size, (size_t)((length - index) * size));
+    QIQ_ARRAY_LENGTH(array) = length + 1;
+    return data + index * size;
+}
+
+QIQ_GUARDED_VOID(qiq_array_pop_into, (void *array, int64_t size, void *out), (array, size, out)) {
+    qiq_require_array(array);
+    int64_t length = QIQ_ARRAY_LENGTH(array);
+    if (length == 0) qiq_throw(QIQ_OUT_OF_RANGE_EXCEPTION, "array_pop: the array is empty");
+    QIQ_ARRAY_LENGTH(array) = length - 1;
+    memcpy(out, (char *)QIQ_ARRAY_DATA(array) + (length - 1) * size, (size_t)size);
+}
+
+QIQ_GUARDED_VOID(qiq_array_shift_into, (void *array, int64_t size, void *out), (array, size, out)) {
+    qiq_require_array(array);
+    int64_t length = QIQ_ARRAY_LENGTH(array);
+    if (length == 0) qiq_throw(QIQ_OUT_OF_RANGE_EXCEPTION, "array_shift: the array is empty");
+    char *data = QIQ_ARRAY_DATA(array);
+    memcpy(out, data, (size_t)size);
+    memmove(data, data + size, (size_t)((length - 1) * size));
+    QIQ_ARRAY_LENGTH(array) = length - 1;
+}
+
 // array_splice(array, offset, length, replacement), as in PHP: removes
 // `length` elements from `offset` (all the rest when `has_length` is false),
 // puts the elements of `replacement` (which may be null) in their place, and
@@ -229,8 +306,7 @@ QIQ_GUARDED(void *, qiq_array_splice, NULL,
     uint32_t flags = QIQ_HEADER(array)->flags;
     char *data = QIQ_ARRAY_DATA(array);
     // The removed elements move to the new array, with their references.
-    void *removed = qiq_array_create(count, size,
-                                     (int)((flags & QIQ_ELEMENTS_ARE_REFERENCES) | (QIQ_MAYBE_CYCLIC(array) ? QIQ_CONTENTS_MAY_CYCLE : 0)));
+    void *removed = qiq_array_create(count, size, qiq_array_flags_of(array));
     memcpy(QIQ_ARRAY_DATA(removed), data + offset * size, (size_t)(count * size));
 
     // Copy the replacement first: it may be this same array.
@@ -240,6 +316,7 @@ QIQ_GUARDED(void *, qiq_array_splice, NULL,
         incoming = malloc((size_t)(added * size));
         if (incoming == NULL) qiq_fatal("out of memory");
         memcpy(incoming, QIQ_ARRAY_DATA(replacement), (size_t)(added * size));
+        if (flags & QIQ_ELEMENTS_ARE_STRUCTS) qiq_struct_elements_retain(QIQ_ARRAY_STRUCT_MASK(array), incoming, added);
         if (flags & QIQ_ELEMENTS_ARE_REFERENCES) {
             for (int64_t index = 0; index < added; index++) qiq_retain((void *)(uintptr_t)qiq_load(incoming, index, size));
         }
@@ -405,6 +482,14 @@ bool qiq_map_has(void *map, uint64_t key);
 static void *qiq_array_pick(void *array, int64_t size, int32_t flags, const int64_t *indexes, int64_t count) {
     void *result = qiq_array_create(count, size, flags);
     const char *data = QIQ_ARRAY_DATA(array);
+    if (size > 8 || (flags & QIQ_ELEMENTS_ARE_STRUCTS)) {
+        // Structs, copied whole.
+        for (int64_t index = 0; index < count; index++) {
+            memcpy((char *)QIQ_ARRAY_DATA(result) + index * size, data + (indexes ? indexes[index] : index) * size, (size_t)size);
+        }
+        if (flags & QIQ_ELEMENTS_ARE_STRUCTS) qiq_struct_elements_retain(QIQ_ARRAY_STRUCT_MASK(result), QIQ_ARRAY_DATA(result), count);
+        return result;
+    }
     for (int64_t index = 0; index < count; index++) {
         uint64_t value = qiq_load(data, indexes ? indexes[index] : index, size);
         if ((flags & QIQ_ELEMENTS_ARE_REFERENCES) && value != 0) qiq_retain((void *)(uintptr_t)value);
@@ -841,8 +926,24 @@ __attribute__((always_inline)) void *qiq_array_usort_inline(void *array, int64_t
     void *result = qiq_array_usort_copy(array, size, flags);
     if (result == NULL) return NULL;
     int64_t count = QIQ_ARRAY_LENGTH(result);
-    bool ok = size == 1 ? qiq_usort_bytes(QIQ_ARRAY_DATA(result), count, compare, closure)
-                        : qiq_usort_words(QIQ_ARRAY_DATA(result), count, compare, closure);
+    bool ok;
+    if (size > 8) {
+        // Structs: their addresses are sorted (the comparison loads through
+        // them), then the elements are put in that order.
+        char *data = QIQ_ARRAY_DATA(result);
+        uint64_t *order = malloc((size_t)(count > 0 ? count : 1) * sizeof *order);
+        char *sorted = malloc((size_t)(count > 0 ? count : 1) * (size_t)size);
+        if (order == NULL || sorted == NULL) qiq_fatal("out of memory sorting an array");
+        for (int64_t index = 0; index < count; index++) order[index] = (uint64_t)(uintptr_t)(data + index * size);
+        ok = qiq_usort_words(order, count, compare, closure);
+        for (int64_t index = 0; index < count; index++) memcpy(sorted + index * size, (void *)(uintptr_t)order[index], (size_t)size);
+        memcpy(data, sorted, (size_t)(count * size));
+        free(sorted);
+        free(order);
+    } else {
+        ok = size == 1 ? qiq_usort_bytes(QIQ_ARRAY_DATA(result), count, compare, closure)
+                       : qiq_usort_words(QIQ_ARRAY_DATA(result), count, compare, closure);
+    }
     if (__builtin_expect(!ok, 0)) {
         qiq_release(result);
         return NULL;
@@ -902,6 +1003,12 @@ QIQ_GUARDED(void *, qiq_array_slice_range, NULL, (void *array, int64_t size, int
 static void *qiq_array_copy_range(void *array, int64_t size, int32_t flags, int64_t start, int64_t end) {
     void *result = qiq_array_create(end - start, size, flags);
     const char *data = QIQ_ARRAY_DATA(array);
+    if (size > 8 || (flags & QIQ_ELEMENTS_ARE_STRUCTS)) {
+        // Structs, copied whole.
+        memcpy(QIQ_ARRAY_DATA(result), data + start * size, (size_t)((end - start) * size));
+        if (flags & QIQ_ELEMENTS_ARE_STRUCTS) qiq_struct_elements_retain(QIQ_ARRAY_STRUCT_MASK(result), QIQ_ARRAY_DATA(result), end - start);
+        return result;
+    }
     for (int64_t index = start; index < end; index++) {
         uint64_t value = qiq_load(data, index, size);
         if ((flags & QIQ_ELEMENTS_ARE_REFERENCES) && value != 0) qiq_retain((void *)(uintptr_t)value);

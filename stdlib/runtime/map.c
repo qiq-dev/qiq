@@ -407,6 +407,29 @@ __attribute__((always_inline)) uint64_t qiq_map_get(void *handle, uint64_t key) 
     return qiq_map_get_slow(handle, key);
 }
 
+void *qiq_object_new(int64_t field_count, int64_t class_id);
+
+// For changing a struct value in place, `map[key]->field = ...`: its box
+// (see the compiler's encode_stored), first copied when another map shares
+// it (map_merge, map_filter), so the change shows in this map only.
+QIQ_GUARDED(void *, qiq_map_struct_place, NULL, (void *handle, uint64_t key), (handle, key)) {
+    QiqMap *map = qiq_require_map(handle, "cannot read from an uninitialized map");
+    QiqEntry *entry = qiq_find(map, key, qiq_hash_key(map, key));
+    if (entry == NULL) qiq_throw(QIQ_KEY_NOT_FOUND_EXCEPTION, "map key not found");
+    void *boxed = (void *)(uintptr_t)entry->value;
+    if (QIQ_COUNT(boxed)->references > 1) {
+        int64_t class_id = QIQ_CLASS_ID(boxed);
+        size_t slots = QIQ_STRUCT_SLOTS(class_id);
+        void *copy = qiq_object_new((int64_t)slots, class_id);
+        memcpy(copy, boxed, slots * 8);
+        qiq_struct_elements_retain(qiq_class_reference_fields[class_id], copy, 1);
+        entry->value = (uint64_t)(uintptr_t)copy;
+        qiq_release(boxed);
+        boxed = copy;
+    }
+    return boxed;
+}
+
 // For `map[key] ?? default`: whether the key is present, storing its value.
 __attribute__((noinline, cold)) bool qiq_map_find_slow(void *handle, uint64_t key, uint64_t *value);
 QIQ_GUARDED(bool, qiq_map_find_slow, false, (void *handle, uint64_t key, uint64_t *value), (handle, key, value)) {
@@ -543,9 +566,26 @@ uint64_t qiq_map_value_at(void *handle, int64_t position) {
 // map_keys, map_values, in_map
 
 static void *qiq_map_column(QiqMap *map, bool keys, int64_t element_size, int32_t flags) {
+    int64_t index = 0;
+    if (!keys && (flags & QIQ_ELEMENTS_ARE_STRUCTS)) {
+        // Structs, each copied out of its box. The compiler passes the
+        // struct's id even when it holds no references, and then the array
+        // doesn't need the flag.
+        int64_t class_id = (int64_t)((uint32_t)flags >> QIQ_STRUCT_ID_SHIFT);
+        size_t slots = QIQ_STRUCT_SLOTS(class_id);
+        if (strpbrk(qiq_class_reference_fields[class_id], "12") == NULL) flags = flags & 4;
+        void *array = qiq_array_create((int64_t)map->length, element_size, flags);
+        uint64_t *data = QIQ_ARRAY_DATA(array);
+        for (size_t position = 0; position < map->used; position++) {
+            QiqEntry *entry = &map->entries[position];
+            if (!entry->live) continue;
+            memcpy(data + (size_t)index++ * slots, (void *)(uintptr_t)entry->value, slots * 8);
+        }
+        if (flags & QIQ_ELEMENTS_ARE_STRUCTS) qiq_struct_elements_retain(qiq_class_reference_fields[class_id], data, index);
+        return array;
+    }
     void *array = qiq_array_create((int64_t)map->length, element_size, flags);
     bool references = flags & 1;
-    int64_t index = 0;
     for (size_t position = 0; position < map->used; position++) {
         QiqEntry *entry = &map->entries[position];
         if (!entry->live) continue;
@@ -586,6 +626,7 @@ static const char *qiq_skip_value_descriptor(const char *descriptor) {
     case 'a': return qiq_skip_value_descriptor(descriptor + 1);
     case 'm': return qiq_skip_value_descriptor(qiq_skip_value_descriptor(descriptor + 1));
     case 'N': return descriptor + 2;
+    case 'S': return QIQ_STRUCT_DESCRIPTOR_END(descriptor);
     case '(': {
         const char *cursor = descriptor + 1;
         while (*cursor != ')') cursor = qiq_skip_value_descriptor(cursor);
@@ -607,6 +648,14 @@ static bool qiq_arrays_equal(const char *element, void *left, void *right) {
     const uint64_t *a = QIQ_ARRAY_DATA(left);
     const uint64_t *b = QIQ_ARRAY_DATA(right);
     if (*element == 'i') return memcmp(a, b, (size_t)length * sizeof *a) == 0;
+    if (*element == 'S') {
+        // Structs, inline: compared where they are.
+        size_t slots = QIQ_STRUCT_SLOTS(QIQ_STRUCT_DESCRIPTOR_CLASS(element));
+        for (int64_t index = 0; index < length; index++) {
+            if (!qiq_payloads_equal(element, (uint64_t)(uintptr_t)(a + index * slots), (uint64_t)(uintptr_t)(b + index * slots))) return false;
+        }
+        return true;
+    }
     for (int64_t index = 0; index < length; index++) {
         if (!qiq_payloads_equal(element, a[index], b[index])) return false;
     }
@@ -657,12 +706,21 @@ static bool qiq_payloads_equal(const char *descriptor, uint64_t left, uint64_t r
         if (left == 0 || right == 0) return false;
         const uint64_t *a = (const uint64_t *)(uintptr_t)left;
         const uint64_t *b = (const uint64_t *)(uintptr_t)right;
-        int index = 0;
-        for (const char *element = descriptor + 1; *element != ')'; element = qiq_skip_value_descriptor(element), index++) {
-            if (!qiq_payloads_equal(element, a[index], b[index])) return false;
+        size_t slot = 0;
+        for (const char *element = descriptor + 1; *element != ')'; element = qiq_skip_value_descriptor(element)) {
+            if (*element == 'S') {
+                if (!qiq_payloads_equal(element, (uint64_t)(uintptr_t)&a[slot], (uint64_t)(uintptr_t)&b[slot])) return false;
+                slot += QIQ_STRUCT_SLOTS(QIQ_STRUCT_DESCRIPTOR_CLASS(element));
+            } else {
+                if (!qiq_payloads_equal(element, a[slot], b[slot])) return false;
+                slot++;
+            }
         }
         return true;
     }
+    case 'S':
+        // Structs: equal fields (a struct's address is never null).
+        return qiq_payloads_equal(strchr(qiq_class_values[QIQ_STRUCT_DESCRIPTOR_CLASS(descriptor)], '|') + 1, left, right);
     case 'N':
         // Nullable scalars: both null, or both set to equal scalars.
         if (left == right) return true;

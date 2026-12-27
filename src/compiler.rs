@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::fetch::{self, Sums, SUM_FILE};
 use crate::modfile::{self, Version, MOD_FILE};
@@ -30,6 +30,7 @@ enum TokenKind {
     Finally,
     Throw,
     Class,
+    Struct,
     Abstract,
     Final,
     Static,
@@ -516,7 +517,7 @@ fn lex(source: &str) -> Result<Vec<Token>, String> {
                 // them breaks no program (see CONTEXTUAL_WORDS for the rest).
                 "for" => TokenKind::For,
                 "yield" => TokenKind::Reserved("yield"),
-                "struct" => TokenKind::Reserved("struct"),
+                "struct" => TokenKind::Struct,
                 "trait" => TokenKind::Reserved("trait"),
                 _ => TokenKind::Identifier(word),
             }
@@ -872,6 +873,12 @@ enum ValueType {
     Array(u32),
     Map(u32),
     Class(u32),
+    /// A value type, `struct Point { ... }`: the id indexes the class table,
+    /// whose entry has is_struct set. A value is its fields' 8-byte slots,
+    /// as an object's are but without the object around them, held as an
+    /// LLVM `[N x i64]` (see struct_slots): copied on assignment, stored
+    /// inline in variables, arrays, and other structs.
+    Struct(u32),
     /// A function value; the id indexes the function type table, which holds
     /// the parameter and return types.
     Function(u32),
@@ -986,6 +993,7 @@ fn keyword_text(kind: &TokenKind) -> Option<&'static str> {
         TokenKind::Break => "break",
         TokenKind::Continue => "continue",
         TokenKind::Class => "class",
+        TokenKind::Struct => "struct",
         TokenKind::Abstract => "abstract",
         TokenKind::Final => "final",
         TokenKind::Static => "static",
@@ -1116,6 +1124,7 @@ impl ValueType {
 
     fn llvm(self) -> &'static str {
         match self {
+            Self::Struct(id) => struct_llvm_type(struct_slots(id)),
             Self::Int => "i64",
             Self::Double => "double",
             Self::Bool => "i1",
@@ -1140,12 +1149,16 @@ impl ValueType {
     fn size_bytes(self) -> usize {
         match self {
             Self::Bool | Self::Byte => 1,
+            Self::Struct(id) => 8 * struct_slots(id),
             _ => 8,
         }
     }
 
     fn alignment(self) -> usize {
-        self.size_bytes()
+        match self {
+            Self::Struct(_) => 8,
+            _ => self.size_bytes(),
+        }
     }
 
     /// A single value (not a reference to an array, map, or object).
@@ -1245,7 +1258,7 @@ fn type_name(
             ),
             None => "map".to_string(),
         },
-        ValueType::Class(class_id) => classes
+        ValueType::Class(class_id) | ValueType::Struct(class_id) => classes
             .get(class_id as usize)
             .map_or_else(|| "object".to_string(), |class| class.name.clone()),
         ValueType::Function(type_id) => match function_types.get(type_id as usize) {
@@ -1495,6 +1508,9 @@ struct ClassDef {
     /// `final class`: can't be extended.
     is_final: bool,
     is_interface: bool,
+    /// `struct`: a value type (see ValueType::Struct), copied rather than
+    /// shared, with no parent, interfaces, or subclasses.
+    is_struct: bool,
     /// Module that declares the class.
     module: u32,
     /// Name used in LLVM symbols; module-qualified outside the entry module.
@@ -1952,6 +1968,9 @@ struct Parser {
     /// with their number of type parameters: named by reserve_class_names
     /// so that types can refer to one declared further down the file.
     reserved_arity: HashMap<u32, usize>,
+    /// The ids reserve_class_names gave to structs, which a type can name
+    /// before the struct is parsed.
+    reserved_structs: HashSet<u32>,
     /// Parents and interfaces named before they're declared, checked once
     /// the module is parsed (see check_relations): where, the class naming
     /// it, its name and id, and whether it must be an interface.
@@ -2120,7 +2139,7 @@ impl Parser {
                     self.tokens[at - 1].kind,
                     TokenKind::Semicolon | TokenKind::RightBrace | TokenKind::Private | TokenKind::Abstract | TokenKind::Final
                 );
-            let declares = matches!(self.tokens[at].kind, TokenKind::Class | TokenKind::Interface) || self.at_enum(at);
+            let declares = matches!(self.tokens[at].kind, TokenKind::Class | TokenKind::Interface | TokenKind::Struct) || self.at_enum(at);
             if depth != 0 || !starts_statement || !declares {
                 continue;
             }
@@ -2131,6 +2150,9 @@ impl Parser {
             if !self.class_names.contains_key(name) {
                 self.class_names.insert(name.clone(), next);
                 self.reserved_arity.insert(next, arity);
+                if self.tokens[at].kind == TokenKind::Struct {
+                    self.reserved_structs.insert(next);
+                }
             }
             next += 1;
             // An enum whose cases carry values: then a class for each case.
@@ -2302,12 +2324,17 @@ impl Parser {
                         "a class can't be both abstract and final: abstract classes exist to be extended",
                     ));
                 }
+                if matches!(self.current().kind, TokenKind::Struct) {
+                    return Err(self.error("a struct can't be abstract or final: structs can't be extended, so they're always final"));
+                }
                 if !matches!(self.current().kind, TokenKind::Class) {
                     return Err(self.error("expected 'class' after the class modifiers"));
                 }
-                self.parse_class(is_abstract, is_final, false)?;
+                self.parse_class(is_abstract, is_final, false, false)?;
+            } else if matches!(self.current().kind, TokenKind::Struct) {
+                self.parse_class(false, true, false, true)?;
             } else if self.at_enum(self.cursor) {
-                self.parse_class(false, true, true)?;
+                self.parse_class(false, true, true, false)?;
             } else if matches!(self.current().kind, TokenKind::Interface) {
                 self.parse_interface()?;
             } else if matches!(self.current().kind, TokenKind::Function) && !self.at_function_type() {
@@ -2685,9 +2712,15 @@ impl Parser {
 
     /// A class, or with `is_enum` an enum (`enum Name[: int|string] { case ...; }`),
     /// which is a final class whose values are its cases (see Enumeration).
-    fn parse_class(&mut self, is_abstract: bool, is_final: bool, is_enum: bool) -> Result<(), String> {
-        let kind = if is_enum { "enum" } else { "class" };
-        if is_enum {
+    fn parse_class(&mut self, is_abstract: bool, is_final: bool, is_enum: bool, is_struct: bool) -> Result<(), String> {
+        let kind = if is_enum {
+            "enum"
+        } else if is_struct {
+            "struct"
+        } else {
+            "class"
+        };
+        if is_enum || is_struct {
             self.advance();
         } else {
             self.expect(TokenKind::Class, "expected 'class'")?;
@@ -2703,6 +2736,14 @@ impl Parser {
             Vec::new()
         };
         let generic = !type_params.is_empty();
+        if is_struct && generic {
+            return Err(format!("{line}:{column}: struct '{name}' can't be generic yet"));
+        }
+        if is_struct && matches!(self.current().kind, TokenKind::Extends | TokenKind::Implements) {
+            return Err(self.error(&format!(
+                "struct '{name}' can't extend a class or implement an interface: a struct is a value with no subtypes; use a class for that"
+            )));
+        }
         // Known from here, so `implements Comparable<Money>` can name it.
         let class_id = self.classes.len() as u32;
         self.check_reserved_id(&name, class_id)?;
@@ -2805,6 +2846,12 @@ impl Parser {
             }
             if is_late && ((matches!(self.current().kind, TokenKind::Function) && !self.at_function_type()) || matches!(&self.current().kind, TokenKind::Identifier(word) if word == "const")) {
                 return Err(self.error("late can only modify a property"));
+            }
+            if is_struct && (is_abstract_method || is_final_method) {
+                return Err(self.error("a struct's methods can't be abstract or final: a struct has no subtypes to override them"));
+            }
+            if is_struct && is_late && !is_static_method {
+                return Err(self.error("a struct's field can't be late: a struct is a value, made whole by its constructor"));
             }
             if matches!(&self.current().kind, TokenKind::Identifier(word) if word == "const") {
                 if is_static_method || is_abstract_method || is_final_method {
@@ -2940,7 +2987,19 @@ impl Parser {
                 if is_static_method {
                     let default = if matches!(self.current().kind, TokenKind::Equals) {
                         self.advance();
-                        Some(self.parse_parameter_default(value_type, &property_name)?)
+                        if matches!(self.current().kind, TokenKind::New) && matches!(value_type, ValueType::Struct(_)) {
+                            // A struct: made once, before the program starts, from literals.
+                            let at = self.error("");
+                            let default = self.parse_expression()?;
+                            let literal = |argument: &Expr| matches!(argument, Expr::Number(_) | Expr::Decimal(_) | Expr::Boolean(_) | Expr::Text(_) | Expr::Character(_) | Expr::Null)
+                                || matches!(argument, Expr::Negate(operand) if matches!(**operand, Expr::Number(_) | Expr::Decimal(_)));
+                            match &default {
+                                Expr::NewObject(_, arguments) if arguments.iter().all(literal) => Some(default),
+                                _ => return Err(format!("{at}default for '{property_name}' must be new and the struct, with literal arguments")),
+                            }
+                        } else {
+                            Some(self.parse_parameter_default(value_type, &property_name)?)
+                        }
                     } else {
                         None
                     };
@@ -3004,6 +3063,7 @@ impl Parser {
             is_abstract,
             is_final,
             is_interface: false,
+            is_struct,
             module: self.module,
             symbol: self.qualified_symbol(&name, ""),
             name,
@@ -3060,6 +3120,7 @@ impl Parser {
             is_abstract: true,
             is_final: false,
             is_interface: false,
+            is_struct: false,
             module: self.module,
             symbol: symbol.clone(),
             properties: Vec::new(),
@@ -3130,6 +3191,7 @@ impl Parser {
                 is_abstract: false,
                 is_final: true,
                 is_interface: false,
+                is_struct: false,
                 module: self.module,
                 symbol: format!("{symbol}.{}", case.name),
                 properties,
@@ -3331,6 +3393,20 @@ impl Parser {
 
     /// The id a declaration gets must be the one reserve_class_names gave its
     /// name, or the types that named it ahead of it would mean another class.
+    /// Whether class `id` is a struct, once parsed or as reserve_class_names
+    /// found it before that.
+    /// The name class `id` was declared (or reserved) with.
+    fn class_name_of(&self, id: u32) -> String {
+        self.class_names.iter().find(|(_, candidate)| **candidate == id).map(|(name, _)| name.clone()).unwrap_or_default()
+    }
+
+    fn is_struct_id(&self, id: u32) -> bool {
+        match self.classes.get(id as usize) {
+            Some(class) => class.is_struct,
+            None => self.reserved_structs.contains(&id),
+        }
+    }
+
     fn check_reserved_id(&mut self, name: &str, id: u32) -> Result<(), String> {
         match self.reserved_arity.remove(&id) {
             Some(_) if self.class_names.get(name) == Some(&id) => Ok(()),
@@ -3484,6 +3560,7 @@ impl Parser {
             is_abstract: true,
             is_final: false,
             is_interface: true,
+            is_struct: false,
             module: self.module,
             properties: Vec::new(),
             static_properties: Vec::new(),
@@ -5408,6 +5485,12 @@ impl Parser {
             if inner == ValueType::Void {
                 return Err(format!("{at}void can't be ?: a function that may return nothing returns void"));
             }
+            if let ValueType::Struct(id) = inner {
+                let name = self.class_name_of(id);
+                return Err(format!(
+                    "{at}?{name} isn't supported yet: a struct can't be null; give it a field that says whether it's set, or use a class"
+                ));
+            }
             let value_type = or_null_type_of(&mut self.array_types, inner);
             return Ok(self.parse_array_suffixes(value_type));
         }
@@ -5627,7 +5710,11 @@ impl Parser {
                     self.advance();
                     return self.parse_type_arguments(class_id, &name);
                 }
-                ValueType::Class(class_id)
+                if self.is_struct_id(class_id) {
+                    ValueType::Struct(class_id)
+                } else {
+                    ValueType::Class(class_id)
+                }
             }
             _ => return Err(self.error("expected a built-in or declared class type")),
         };
@@ -5852,6 +5939,12 @@ struct Emitter {
     /// Per module: callable function name -> symbol.
     module_functions: Vec<HashMap<String, String>>,
     module_paths: Vec<String>,
+    /// Registers that hold the address of a struct (or one of its fields)
+    /// inside an array's element, whose fields are then read and written
+    /// with the array element's TBAA tag: LLVM then knows that changing one
+    /// leaves the array's length and data pointer, so it needn't load them
+    /// again. Cleared with the registers, for each function.
+    element_places: HashSet<String>,
     /// Module whose code is being emitted; decides how function calls resolve.
     current_module: usize,
     /// Where the statement being compiled starts (line, column), for errors.
@@ -5985,6 +6078,9 @@ struct Emitter {
     /// before every `ret`.
     owned_slots: Vec<String>,
     next_release: usize,
+    /// The structs whose retain and release functions the code calls (see
+    /// emit_struct_helpers).
+    struct_helpers: BTreeSet<u32>,
     /// For each entry of `handlers`, the first scope of `temporaries` that
     /// belongs to code inside it: an exception going to that handler
     /// releases those scopes' temporaries first.
@@ -6219,12 +6315,14 @@ impl Emitter {
             classes,
             string_globals: Vec::new(),
             next_register: 0,
+            element_places: HashSet::new(),
             next_string: 0,
             next_label: 0,
             temporaries: vec![Vec::new()],
             borrow_read: false,
             owned_slots: Vec::new(),
             next_release: 0,
+            struct_helpers: BTreeSet::new(),
             handler_scopes: Vec::new(),
             loop_targets: Vec::new(),
             current_class: None,
@@ -6301,6 +6399,7 @@ impl Emitter {
         let mut functions_ir = String::new();
         for function in program.functions.iter().filter(|function| !is_stdlib(function)) {
             self.next_register = 0;
+        self.element_places.clear();
             self.current_module = function.module as usize;
             let ir = self
                 .emit_function(function, None)
@@ -6324,6 +6423,7 @@ impl Emitter {
             functions_ir.push_str(&self.emit_class_methods(&program.classes[class_id as usize], class_id)?);
         }
         self.next_register = 0;
+        self.element_places.clear();
         self.next_label = 0;
         self.entry_allocas.clear();
         // Main's slots aren't released: the program ends after it.
@@ -6392,6 +6492,7 @@ impl Emitter {
             for (class_id, method) in generic_methods {
                 let module = self.classes[class_id as usize].module;
                 self.next_register = 0;
+        self.element_places.clear();
                 self.current_module = module as usize;
                 let ir = self
                     .emit_function(&method, Some(class_id))
@@ -6410,6 +6511,7 @@ impl Emitter {
             }
             for function in generic_functions {
                 self.next_register = 0;
+        self.element_places.clear();
                 self.current_module = function.module as usize;
                 let ir = self
                     .emit_function(&function, None)
@@ -6425,6 +6527,7 @@ impl Emitter {
                     continue;
                 }
                 self.next_register = 0;
+        self.element_places.clear();
                 self.current_module = function.module as usize;
                 let ir = self
                     .emit_function(function, None)
@@ -6485,7 +6588,7 @@ impl Emitter {
             }
         }
         functions_ir.push_str(&std::mem::take(&mut self.closure_functions));
-        let static_globals = self.emit_static_property_globals()?;
+        let (static_globals, statics_may_throw) = self.emit_static_property_globals()?;
         let enum_globals = self.emit_enum_globals();
 
         let raise_function = self.emit_raise_function()?;
@@ -6552,7 +6655,7 @@ impl Emitter {
             ir.push_str(&self.emit_dispatch_table(*owner, method_name, Some(supplied)));
         }
         ir.push_str(
-            "\ndeclare i32 @printf(ptr, ...)\ndeclare i32 @strcmp(ptr, ptr)\ndeclare ptr @calloc(i64, i64)\ndeclare ptr @qiq_map_new(i32, i32)\ndeclare void @qiq_retain(ptr)\ndeclare void @qiq_release(ptr)\ndeclare ptr @qiq_object_new(i64, i64)\ndeclare void @qiq_map_set(ptr, i64, i64)\ndeclare i64 @qiq_map_get(ptr, i64)\ndeclare i64 @qiq_map_iteration_end(ptr)\ndeclare i64 @qiq_map_version(ptr)\ndeclare zeroext i1 @qiq_map_entry_live(ptr, i64, i64)\ndeclare zeroext i1 @qiq_map_find(ptr, i64, ptr)\ndeclare zeroext i1 @qiq_map_has(ptr, i64)\ndeclare void @qiq_map_remove(ptr, i64)\ndeclare ptr @qiq_map_keys(ptr, i64, i32)\ndeclare ptr @qiq_map_values(ptr, i64, i32)\ndeclare zeroext i1 @qiq_map_contains_value(ptr, i64, ptr)\ndeclare zeroext i1 @qiq_values_equal(ptr, ptr, ptr)\ndeclare zeroext i1 @qiq_nullable_equals(ptr, ptr, i64)\ndeclare i64 @qiq_map_key_at(ptr, i64)\ndeclare i64 @qiq_map_value_at(ptr, i64)\ndeclare ptr @qiq_map_merge(ptr, ptr)\ndeclare ptr @qiq_array_sort(ptr, i64, i32, i32, i1 zeroext)\ndeclare ptr @qiq_array_usort_inline(ptr, i64, i32, ptr, ptr)\ndeclare i64 @qiq_array_index_of(ptr, i64, ptr, i64)\ndeclare ptr @qiq_array_slice(ptr, i64, i32, i64, i64, i1 zeroext)\ndeclare ptr @qiq_array_reverse(ptr, i64, i32)\ndeclare ptr @qiq_array_unique(ptr, i64, i32, ptr)\ndeclare i64 @qiq_array_sum_int(ptr)\ndeclare double @qiq_array_sum_double(ptr)\ndeclare i64 @qiq_array_sum_nullable_int(ptr)\ndeclare double @qiq_array_sum_nullable_double(ptr)\ndeclare ptr @qiq_map_filter_keys(ptr, ptr, i1 zeroext)\ndeclare ptr @qiq_map_filter_entries(ptr, ptr, ptr, i1 zeroext)\ndeclare ptr @qiq_map_flip(ptr, i32, i32)\ndeclare i64 @qiq_string_len(ptr)\ndeclare ptr @qiq_sprintf(ptr, ptr, ptr, i64)\ndeclare void @qiq_bind_values(ptr, ptr, i64)\ndeclare ptr @qiq_json_encode(ptr, i64, i1 zeroext)\ndeclare i64 @qiq_json_decode(ptr, ptr)\ndeclare i64 @qiq_csv_decode(ptr, ptr, ptr)\ndeclare ptr @qiq_csv_encode(ptr, ptr, ptr, ptr)\ndeclare i32 @qiq_string_equality(ptr, ptr)\ndeclare i32 @qiq_string_compare(ptr, ptr)\ndeclare ptr @qiq_string_char_at(ptr, i64)\ndeclare ptr @qiq_string_index(ptr, i64)\ndeclare ptr @qiq_string_index_or_null(ptr, i64)\ndeclare ptr @qiq_string_slice(ptr, i64, i64)\ndeclare ptr @qiq_array_slice_range(ptr, i64, i32, i64, i64)\ndeclare ptr @qiq_string_concat(ptr, ptr)\ndeclare ptr @qiq_string_join_parts(ptr, ptr, i64)\ndeclare i64 @qiq_int_divide(i64, i64)\ndeclare i64 @qiq_int_modulo(i64, i64)\ndeclare i64 @qiq_int_power(i64, i64)\ndeclare i64 @qiq_int_power_unchecked(i64, i64)\ndeclare i64 @qiq_int_shift_left(i64, i64)\ndeclare i64 @qiq_int_shift_right(i64, i64)\ndeclare double @llvm.pow.f64(double, double)\ndeclare double @llvm.fabs.f64(double)\ndeclare void @llvm.assume(i1)\ndeclare i64 @qiq_math_min_int(ptr)\ndeclare i64 @qiq_math_max_int(ptr)\ndeclare double @qiq_math_min_double(ptr)\ndeclare double @qiq_math_max_double(ptr)\ndeclare i64 @qiq_math_clamp_int(i64, i64, i64)\ndeclare double @qiq_math_clamp_double(double, double, double)\ndeclare void @qiq_uncaught(ptr, ptr, ptr, i64, ptr)\ndeclare void @qiq_fibers_finish()\ndeclare zeroext i1 @qiq_memory_debugging()\ndeclare void @qiq_memory_released()\ndeclare ptr @qiq_array_new(i64, i64, i32)\ndeclare void @qiq_set_arguments(i32, ptr)\ndeclare void @qiq_check_callable(ptr)\ndeclare void @qiq_array_push(ptr, i64, i64)\ndeclare i64 @qiq_range_plan(i64, i64, i64, i1 zeroext, ptr)\ndeclare ptr @qiq_range_int(i64, i64, i64, i1 zeroext)\ndeclare ptr @qiq_range_count(i64)\ndeclare ptr @qiq_range_double(double, double, double, i1 zeroext)\ndeclare ptr @qiq_range_char(ptr, ptr, i64, i1 zeroext)\ndeclare i64 @qiq_array_pop(ptr, i64)\ndeclare i64 @qiq_array_shift(ptr, i64)\ndeclare void @qiq_array_insert(ptr, i64, i64, i64)\ndeclare ptr @qiq_array_splice(ptr, i64, i64, i64, i1 zeroext, ptr)\ndeclare ptr @qiq_array_with_tail(i64, ptr, i64, i32)\ndeclare i64 @qiq_array_length(ptr)\ndeclare i64 @qiq_len_string(ptr)\ndeclare i64 @qiq_len_array(ptr)\ndeclare i64 @qiq_len_map(ptr)\ndeclare void @qiq_array_check_index(ptr, i64)\ndeclare void @qiq_print_value(ptr, i64)\ndeclare ptr @qiq_describe_value(ptr, i64)\ndeclare void @qiq_print_space()\ndeclare void @qiq_print_newline()\ndeclare i64 @qiq_double_to_int(double)\ndeclare zeroext i8 @qiq_int_to_byte(i64)\ndeclare i64 @qiq_string_to_int(ptr)\ndeclare double @qiq_string_to_double(ptr)\ndeclare ptr @qiq_int_to_string(i64)\ndeclare ptr @qiq_double_to_string(double)\n",
+            "\ndeclare i32 @printf(ptr, ...)\ndeclare i32 @strcmp(ptr, ptr)\ndeclare ptr @calloc(i64, i64)\ndeclare ptr @qiq_map_new(i32, i32)\ndeclare void @qiq_retain(ptr)\ndeclare void @qiq_release(ptr)\ndeclare ptr @qiq_object_new(i64, i64)\ndeclare void @qiq_map_set(ptr, i64, i64)\ndeclare i64 @qiq_map_get(ptr, i64)\ndeclare ptr @qiq_map_struct_place(ptr, i64)\ndeclare i64 @qiq_map_iteration_end(ptr)\ndeclare i64 @qiq_map_version(ptr)\ndeclare zeroext i1 @qiq_map_entry_live(ptr, i64, i64)\ndeclare zeroext i1 @qiq_map_find(ptr, i64, ptr)\ndeclare zeroext i1 @qiq_map_has(ptr, i64)\ndeclare void @qiq_map_remove(ptr, i64)\ndeclare ptr @qiq_map_keys(ptr, i64, i32)\ndeclare ptr @qiq_map_values(ptr, i64, i32)\ndeclare zeroext i1 @qiq_map_contains_value(ptr, i64, ptr)\ndeclare zeroext i1 @qiq_values_equal(ptr, ptr, ptr)\ndeclare zeroext i1 @qiq_nullable_equals(ptr, ptr, i64)\ndeclare i64 @qiq_map_key_at(ptr, i64)\ndeclare i64 @qiq_map_value_at(ptr, i64)\ndeclare ptr @qiq_map_merge(ptr, ptr)\ndeclare ptr @qiq_array_sort(ptr, i64, i32, i32, i1 zeroext)\ndeclare ptr @qiq_array_usort_inline(ptr, i64, i32, ptr, ptr)\ndeclare i64 @qiq_array_index_of(ptr, i64, ptr, i64)\ndeclare ptr @qiq_array_slice(ptr, i64, i32, i64, i64, i1 zeroext)\ndeclare ptr @qiq_array_reverse(ptr, i64, i32)\ndeclare ptr @qiq_array_unique(ptr, i64, i32, ptr)\ndeclare i64 @qiq_array_sum_int(ptr)\ndeclare double @qiq_array_sum_double(ptr)\ndeclare i64 @qiq_array_sum_nullable_int(ptr)\ndeclare double @qiq_array_sum_nullable_double(ptr)\ndeclare ptr @qiq_map_filter_keys(ptr, ptr, i1 zeroext)\ndeclare ptr @qiq_map_filter_entries(ptr, ptr, ptr, i1 zeroext)\ndeclare ptr @qiq_map_flip(ptr, i32, i32)\ndeclare i64 @qiq_string_len(ptr)\ndeclare ptr @qiq_sprintf(ptr, ptr, ptr, i64)\ndeclare void @qiq_bind_values(ptr, ptr, i64)\ndeclare ptr @qiq_json_encode(ptr, i64, i1 zeroext)\ndeclare i64 @qiq_json_decode(ptr, ptr)\ndeclare i64 @qiq_csv_decode(ptr, ptr, ptr)\ndeclare ptr @qiq_csv_encode(ptr, ptr, ptr, ptr)\ndeclare i32 @qiq_string_equality(ptr, ptr)\ndeclare i32 @qiq_string_compare(ptr, ptr)\ndeclare ptr @qiq_string_char_at(ptr, i64)\ndeclare ptr @qiq_string_index(ptr, i64)\ndeclare ptr @qiq_string_index_or_null(ptr, i64)\ndeclare ptr @qiq_string_slice(ptr, i64, i64)\ndeclare ptr @qiq_array_slice_range(ptr, i64, i32, i64, i64)\ndeclare ptr @qiq_string_concat(ptr, ptr)\ndeclare ptr @qiq_string_join_parts(ptr, ptr, i64)\ndeclare i64 @qiq_int_divide(i64, i64)\ndeclare i64 @qiq_int_modulo(i64, i64)\ndeclare i64 @qiq_int_power(i64, i64)\ndeclare i64 @qiq_int_power_unchecked(i64, i64)\ndeclare i64 @qiq_int_shift_left(i64, i64)\ndeclare i64 @qiq_int_shift_right(i64, i64)\ndeclare double @llvm.pow.f64(double, double)\ndeclare double @llvm.fabs.f64(double)\ndeclare void @llvm.assume(i1)\ndeclare i64 @qiq_math_min_int(ptr)\ndeclare i64 @qiq_math_max_int(ptr)\ndeclare double @qiq_math_min_double(ptr)\ndeclare double @qiq_math_max_double(ptr)\ndeclare i64 @qiq_math_clamp_int(i64, i64, i64)\ndeclare double @qiq_math_clamp_double(double, double, double)\ndeclare void @qiq_uncaught(ptr, ptr, ptr, i64, ptr)\ndeclare void @qiq_fibers_finish()\ndeclare zeroext i1 @qiq_memory_debugging()\ndeclare void @qiq_memory_released()\ndeclare ptr @qiq_array_new(i64, i64, i32)\ndeclare void @qiq_set_arguments(i32, ptr)\ndeclare void @qiq_check_callable(ptr)\ndeclare void @qiq_array_push(ptr, i64, i64)\ndeclare ptr @qiq_array_append_slot(ptr, i64)\ndeclare ptr @qiq_array_insert_slot(ptr, i64, i64)\ndeclare void @qiq_array_pop_into(ptr, i64, ptr)\ndeclare void @qiq_array_shift_into(ptr, i64, ptr)\ndeclare i64 @qiq_range_plan(i64, i64, i64, i1 zeroext, ptr)\ndeclare ptr @qiq_range_int(i64, i64, i64, i1 zeroext)\ndeclare ptr @qiq_range_count(i64)\ndeclare ptr @qiq_range_double(double, double, double, i1 zeroext)\ndeclare ptr @qiq_range_char(ptr, ptr, i64, i1 zeroext)\ndeclare i64 @qiq_array_pop(ptr, i64)\ndeclare i64 @qiq_array_shift(ptr, i64)\ndeclare void @qiq_array_insert(ptr, i64, i64, i64)\ndeclare ptr @qiq_array_splice(ptr, i64, i64, i64, i1 zeroext, ptr)\ndeclare ptr @qiq_array_with_tail(i64, ptr, i64, i32)\ndeclare i64 @qiq_array_length(ptr)\ndeclare i64 @qiq_len_string(ptr)\ndeclare i64 @qiq_len_array(ptr)\ndeclare i64 @qiq_len_map(ptr)\ndeclare void @qiq_array_check_index(ptr, i64)\ndeclare void @qiq_print_value(ptr, i64)\ndeclare ptr @qiq_describe_value(ptr, i64)\ndeclare void @qiq_print_space()\ndeclare void @qiq_print_newline()\ndeclare i64 @qiq_double_to_int(double)\ndeclare zeroext i8 @qiq_int_to_byte(i64)\ndeclare i64 @qiq_string_to_int(ptr)\ndeclare double @qiq_string_to_double(ptr)\ndeclare ptr @qiq_int_to_string(i64)\ndeclare ptr @qiq_double_to_string(double)\n",
         );
         ir.push_str(&extern_declarations);
         ir.push('\n');
@@ -6560,6 +6663,10 @@ impl Emitter {
         ir.push_str(&raise_function);
         // The command line goes to the runtime first, for argv().
         ir.push_str("define i32 @main(i32 %argc, ptr %argv) {\nentry:\n  call void @qiq_set_arguments(i32 %argc, ptr %argv)\n  call void @qiq_statics_init()\n");
+        if statics_may_throw {
+            // A struct's constructor, for a static property's default, threw.
+            ir.push_str("  %statics.pending = load ptr, ptr @qiq_pending_exception, align 8\n  %statics.thrown = icmp ne ptr %statics.pending, null\n  br i1 %statics.thrown, label %unwind, label %statics.done\nstatics.done:\n");
+        }
         ir.push_str(&main_allocas);
         ir.push_str(&main_body);
         if !main_terminated {
@@ -6575,6 +6682,13 @@ impl Emitter {
             // leaked (see memory.c).
             ir.push_str("  %finish.debugging = call zeroext i1 @qiq_memory_debugging()\n  br i1 %finish.debugging, label %finish.release, label %finish.return\nfinish.release:\n");
             for (index, slot) in main_slots.iter().enumerate() {
+                if let (slot, Some(struct_id)) = split_entry(slot) {
+                    let llvm = ValueType::Struct(struct_id).llvm();
+                    ir.push_str(&format!("  %finish.slot{index} = load {llvm}, ptr {slot}, align 8\n  store {llvm} zeroinitializer, ptr {slot}, align 8\n"));
+                    let line = self.release_line(&struct_entry(&format!("%finish.slot{index}"), struct_id));
+                    ir.push_str(&line);
+                    continue;
+                }
                 ir.push_str(&format!("  %finish.slot{index} = load ptr, ptr {slot}, align 8\n  store ptr null, ptr {slot}, align 8\n  call void @qiq_release(ptr %finish.slot{index})\n"));
             }
             ir.push_str("  call void @qiq_statics_release()\n  call void @qiq_memory_released()\n  br label %finish.return\nfinish.return:\n  ret i32 0\n");
@@ -6617,6 +6731,7 @@ impl Emitter {
         }
         ir.push_str(TBAA_DEFINITIONS);
         ir.push_str(&self.field_tag_definitions());
+        ir.push_str(&self.emit_struct_helpers());
         Ok(ir)
     }
 
@@ -6630,6 +6745,7 @@ impl Emitter {
                 continue;
             }
             self.next_register = 0;
+        self.element_places.clear();
             self.current_module = class.module as usize;
             let function = self
                 .emit_function(method, Some(class_id))
@@ -6656,6 +6772,7 @@ impl Emitter {
 
     fn emit_function_body(&mut self, function: &Function, owner_class: Option<u32>) -> Result<String, String> {
         self.next_register = 0;
+        self.element_places.clear();
         self.next_label = 0;
         self.current_class = owner_class;
         self.current_method = Some(function.name.clone());
@@ -6685,19 +6802,21 @@ impl Emitter {
             self.current_method = context.method.clone();
             self.current_method_is_static = false;
             parameters.push("ptr %env".to_string());
+            let mut field = OBJECT_HEADER_FIELDS + 1;
             for (index, capture) in context.captures.iter().enumerate() {
-                let field = OBJECT_HEADER_FIELDS + 1 + index;
                 let at = format!("%capture{index}.at");
                 let bits = format!("%capture{index}.bits");
                 if capture.by_value {
                     // Borrowed from the closure, which its caller holds.
-                    parameter_stores.push_str(&format!(
-                        "  {at} = getelementptr inbounds i64, ptr %env, i64 {field}\n  {bits} = load i64, ptr {at}, align 8\n"
-                    ));
-                    let value = self.decode_payload(capture.value_type, &bits, &mut parameter_stores)?;
+                    parameter_stores.push_str(&format!("  {at} = getelementptr inbounds i64, ptr %env, i64 {field}\n"));
+                    field += field_slots(capture.value_type);
+                    let value = self.load_field(&at, capture.value_type, &mut parameter_stores)?;
                     variables.insert(capture.name.clone(), Value { slot: None, ..value });
                     continue;
                 }
+                let current = field;
+                field += 1;
+                let field = current;
                 let register = if capture.name == "this" { "%this".to_string() } else { format!("%capture{index}") };
                 parameter_stores.push_str(&format!(
                     "  {at} = getelementptr inbounds i64, ptr %env, i64 {field}\n  {bits} = load i64, ptr {at}, align 8\n  {register} = inttoptr i64 {bits} to ptr\n"
@@ -6723,14 +6842,15 @@ impl Emitter {
         }
         if let Some(class_id) = owner_class.filter(|_| !function.is_static) {
             parameters.push("ptr %this".to_string());
-            variables.insert(
-                "this".to_string(),
-                Value {
-                    value_type: ValueType::Class(class_id),
-                    operand: "%this".to_string(),
-                    slot: None,
-                },
-            );
+            // A struct's method gets the address of the struct it was called
+            // on: reading `this` copies the struct, and this->field = ...
+            // changes it there.
+            let this = if self.classes[class_id as usize].is_struct {
+                Value { value_type: ValueType::Struct(class_id), operand: String::new(), slot: Some("%this".to_string()) }
+            } else {
+                Value { value_type: ValueType::Class(class_id), operand: "%this".to_string(), slot: None }
+            };
+            variables.insert("this".to_string(), this);
         }
         for (index, parameter) in function.parameters.iter().enumerate() {
             if variables.contains_key(&parameter.name) {
@@ -7042,6 +7162,9 @@ impl Emitter {
                     if is_reference(target.value_type) {
                         let operand = self.take(&value, &mut body);
                         self.store_owned(&slot, &operand, &mut body);
+                    } else if let Some(id) = self.counted_struct(target.value_type) {
+                        let operand = self.take(&value, &mut body);
+                        self.store_owned_struct(&slot, id, &operand, &mut body);
                     } else {
                         body.push_str(&format!(
                             "  store {} {}, ptr {slot}, align 8\n",
@@ -7126,7 +7249,7 @@ impl Emitter {
                             body.push_str(&format!(
                                 "  {map} = call ptr @qiq_map_new(i32 {}, i32 {})\n",
                                 signature.key_type.runtime_tag()?,
-                                self.contents_flags(signature.value_type)
+                                self.map_value_flags(signature.value_type)
                             ));
                             self.own(Value {
                                 value_type: *map_type,
@@ -7162,6 +7285,9 @@ impl Emitter {
                         if is_reference(element_type) {
                             let operand = self.take(&value, &mut body);
                             self.store_owned(&address, &operand, &mut body);
+                        } else if let Some(id) = self.counted_struct(element_type) {
+                            let operand = self.take(&value, &mut body);
+                            self.store_owned_struct(&address, id, &operand, &mut body);
                         } else {
                             body.push_str(&format!(
                                 "  store {} {}, ptr {address}, align {}, {TBAA_ARRAY_ELEMENT}\n",
@@ -7192,7 +7318,7 @@ impl Emitter {
                         self.take(&index, &mut body);
                         self.take(&value, &mut body);
                         let key_bits = self.encode_payload(&index, &mut body)?;
-                        let value_bits = self.encode_payload(&value, &mut body)?;
+                        let value_bits = self.encode_stored(&value, &mut body)?;
                         body.push_str(&format!(
                             "  call void @qiq_map_set(ptr {}, i64 {key_bits}, i64 {value_bits})\n",
                             array.operand
@@ -7207,8 +7333,50 @@ impl Emitter {
                         return Err(self.not_indexable("indexed assignment target", false, array.value_type));
                     }
                 }
+                StatementKind::AssignMember(object_expression, property_name, value_expression)
+                    if matches!(self.known_type(object_expression, &variables), Some(ValueType::Struct(_))) =>
+                {
+                    let Some(ValueType::Struct(class_id)) = self.known_type(object_expression, &variables) else { unreachable!("checked above") };
+                    let (index, field_type) = self.visible_struct_field(class_id, property_name)?;
+                    let property = &self.classes[class_id as usize].properties[index];
+                    let in_constructor = self.current_method.as_deref() == Some("__construct")
+                        && self.current_class == Some(class_id)
+                        && matches!(object_expression, Expr::Variable(name) if name == "this");
+                    if property.readonly && !in_constructor {
+                        return Err(format!(
+                            "field '{property_name}' is readonly: only {}'s constructor can set it, as this->{property_name}",
+                            self.classes[class_id as usize].name
+                        ));
+                    }
+                    let value = self.emit_expecting(value_expression, Some(field_type), &variables, &mut body)?;
+                    if !self.is_assignable(field_type, value.value_type) {
+                        return Err(format!(
+                            "field '{property_name}' requires {}, found {}",
+                            self.type_name(field_type),
+                            self.type_name(value.value_type)
+                        ));
+                    }
+                    let Some(base) = self.struct_place(object_expression, &variables, &mut body)? else {
+                        if let Expr::Variable(name) = object_expression {
+                            return Err(format!(
+                                "can't set field '{property_name}' of '{name}': it can't be changed here (a foreach variable is a copy of the element; to change the array, set array[index]->{property_name})"
+                            ));
+                        }
+                        return Err(format!(
+                            "can't set field '{property_name}' of a {} that isn't stored anywhere: store it in a variable, change that, and use the variable",
+                            self.type_name(ValueType::Struct(class_id))
+                        ));
+                    };
+                    self.store_struct_field(&base, class_id, index, &value, &mut body)?;
+                }
                 StatementKind::AssignMember(object_expression, property_name, value_expression) => {
                     let object = self.emit_expression(object_expression, &variables, &mut body)?;
+                    if let ValueType::Struct(class_id) = object.value_type {
+                        return Err(format!(
+                            "can't set field '{property_name}' of a {} that isn't stored anywhere: store it in a variable, change that, and use the variable",
+                            self.type_name(ValueType::Struct(class_id))
+                        ));
+                    }
                     let class_id = match object.value_type {
                         ValueType::Class(class_id) => class_id,
                         _ => return Err(self.needs_kind(&object, "property assignment requires a class instance", "used to set a property with ->")),
@@ -7246,6 +7414,17 @@ impl Emitter {
                             self.type_name(property_type),
                             self.type_name(value.value_type)
                         ));
+                    }
+                    if let ValueType::Struct(_) = property_type {
+                        let address = self.new_register();
+                        body.push_str(&format!("  {address} = getelementptr inbounds i64, ptr {}, i64 {property_index}\n", object.operand));
+                        if let Some(id) = self.counted_struct(property_type) {
+                            let operand = self.take(&value, &mut body);
+                            self.store_owned_struct(&address, id, &operand, &mut body);
+                        } else {
+                            body.push_str(&format!("  store {} {}, ptr {address}, align 8\n", property_type.llvm(), value.operand));
+                        }
+                        continue;
                     }
                     if is_reference(property_type) {
                         self.take(&value, &mut body);
@@ -8404,6 +8583,9 @@ impl Emitter {
                 self.type_name(right.value_type)
             ));
         }
+        if matches!(left.value_type, ValueType::Struct(_)) {
+            return self.emit_struct_equality(&left, operator, &right, body);
+        }
         let mut string_result = None;
         let predicate = match left.value_type {
             ValueType::Int => match operator {
@@ -8478,6 +8660,7 @@ impl Emitter {
                 }
             },
             ValueType::Void => return Err("cannot compare void values".to_string()),
+            ValueType::Struct(_) => unreachable!("structs compare in emit_struct_equality"),
         };
         let register = self.new_register();
         if left.value_type == ValueType::Double {
@@ -8776,7 +8959,469 @@ impl Emitter {
             ValueType::Class(class_id) if self.classes[class_id as usize].data_enum.is_some() => true,
             ValueType::Class(_) | ValueType::Function(_) | ValueType::Null | ValueType::Void => false,
             ValueType::TypeParam(_) | ValueType::Applied(_) => false,
+            ValueType::Struct(class_id) => self.struct_leaves(class_id).iter().all(|(leaf, _)| self.compares_by_contents(*leaf)),
         }
+    }
+
+    /// The type of a variable, or of a property or element of one, found
+    /// without emitting any code: what decides whether `a->b` or `a[i]` is
+    /// a struct, which is then reached through its address.
+    fn known_type(&self, expression: &Expr, variables: &HashMap<String, Value>) -> Option<ValueType> {
+        match expression {
+            Expr::Variable(name) => variables.get(name).map(|value| value.value_type),
+            Expr::Member(object, field) => match self.known_type(object, variables)? {
+                ValueType::Struct(class_id) => self.struct_field(class_id, field).ok().map(|(_, value_type)| value_type),
+                ValueType::Class(class_id) => self.find_property(class_id, field).ok().map(|(_, value_type, _, _)| value_type),
+                _ => None,
+            },
+            Expr::Index(array, _) => self.known_type(array, variables).and_then(|array| match array {
+                ValueType::Map(type_id) => self.map_types.get(type_id as usize).map(|map| map.value_type),
+                _ => self.element_of(array),
+            }),
+            Expr::StaticProperty(target, name) => self.find_static_property(Self::static_target_class(*target), name).map(|(_, property)| property.value_type),
+            _ => None,
+        }
+    }
+
+    /// Struct `class_id`'s field `name`: its index among the properties,
+    /// and its type.
+    fn struct_field(&self, class_id: u32, name: &str) -> Result<(usize, ValueType), String> {
+        let class = &self.classes[class_id as usize];
+        class
+            .properties
+            .iter()
+            .position(|property| property.name == name)
+            .map(|index| (index, class.properties[index].value_type))
+            .ok_or_else(|| format!("struct '{}' has no field '{name}'", class.name))
+    }
+
+    /// Checks that the code here can use struct `class_id`'s field `name`,
+    /// and returns its index and type.
+    fn visible_struct_field(&self, class_id: u32, name: &str) -> Result<(usize, ValueType), String> {
+        let (index, value_type) = self.struct_field(class_id, name)?;
+        let visibility = self.classes[class_id as usize].properties[index].visibility;
+        self.check_visibility(visibility, class_id, name)?;
+        Ok((index, value_type))
+    }
+
+    /// The address of a struct `expression` lives at, for reading or
+    /// changing one of its fields in place: a variable's slot, an array's
+    /// element, or a field of either. None, having emitted nothing, for a
+    /// value that isn't stored anywhere (a call's result) and for a
+    /// variable shared with a closure.
+    fn struct_place(&mut self, expression: &Expr, variables: &HashMap<String, Value>, body: &mut String) -> Result<Option<String>, String> {
+        if !matches!(self.known_type(expression, variables), Some(ValueType::Struct(_))) {
+            return Ok(None);
+        }
+        match expression {
+            Expr::Variable(name) => {
+                let Some(variable) = variables.get(name) else { return Ok(None) };
+                let Some(slot) = variable.slot.clone() else { return Ok(None) };
+                if !is_cell(variable) {
+                    return Ok(Some(slot));
+                }
+                // Shared with a closure: in its cell.
+                match self.cell_of(&slot, body) {
+                    Some((cell, false)) => {
+                        let at = self.new_register();
+                        body.push_str(&format!("  {at} = getelementptr inbounds i64, ptr {cell}, i64 {OBJECT_HEADER_FIELDS}\n"));
+                        Ok(Some(at))
+                    }
+                    _ => Ok(None),
+                }
+            }
+            Expr::Member(object, field) if matches!(self.known_type(object, variables), Some(ValueType::Class(_))) => {
+                // A struct inline in an object.
+                let Some(ValueType::Class(class_id)) = self.known_type(object, variables) else { unreachable!("checked above") };
+                let object_value = self.emit_container(object, None, variables, body)?;
+                self.emit_null_check(&object_value, object, &format!("cannot read property '{field}' of null"), body);
+                let (slot, _, visibility, owner) = self.find_property(class_id, field)?;
+                self.check_visibility(visibility, owner, field)?;
+                let address = self.new_register();
+                body.push_str(&format!("  {address} = getelementptr inbounds i64, ptr {}, i64 {slot}\n", object_value.operand));
+                Ok(Some(address))
+            }
+            Expr::Member(object, field) => {
+                let Some(ValueType::Struct(owner)) = self.known_type(object, variables) else {
+                    return Ok(None);
+                };
+                let Some(base) = self.struct_place(object, variables, body)? else {
+                    return Ok(None);
+                };
+                let (index, _) = self.visible_struct_field(owner, field)?;
+                Ok(Some(self.struct_field_address(&base, owner, index, body)))
+            }
+            Expr::Index(map_expression, key_expression) if matches!(self.known_type(map_expression, variables), Some(ValueType::Map(_))) => {
+                // A map's struct is in a box of its own (see encode_stored),
+                // changed in place.
+                let map = self.emit_container(map_expression, Some(key_expression), variables, body)?;
+                let ValueType::Map(type_id) = map.value_type else { unreachable!("checked above") };
+                let signature = self.map_types[type_id as usize];
+                let key = self.emit_borrowed(key_expression, Some(signature.key_type), variables, body)?;
+                if key.value_type != signature.key_type {
+                    return Err(format!("map key requires {}, found {}", self.type_name(signature.key_type), self.type_name(key.value_type)));
+                }
+                let key_bits = self.encode_payload(&key, body)?;
+                let boxed = self.new_register();
+                body.push_str(&format!("  {boxed} = call ptr @qiq_map_struct_place(ptr {}, i64 {key_bits})\n", map.operand));
+                self.emit_exception_check(body);
+                Ok(Some(boxed))
+            }
+            Expr::Index(array_expression, index_expression) => {
+                let array = self.emit_container(array_expression, Some(index_expression), variables, body)?;
+                let index = self.emit_borrowed(index_expression, None, variables, body)?;
+                if index.value_type != ValueType::Int {
+                    return Err("array index must be an int".to_string());
+                }
+                let element_type = self.element_of(array.value_type).ok_or_else(|| "internal error: not an array".to_string())?;
+                let cached = self.cached_array(array_expression, variables);
+                let address = self.emit_element_address(&array, element_type, &index.operand, cached, body);
+                self.element_places.insert(address.clone());
+                Ok(Some(address))
+            }
+            Expr::StaticProperty(target, name) => {
+                let (address, _) = self.emit_static_property_address(*target, name, body)?;
+                Ok(Some(address))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// The address of field `index` of the struct at `base`.
+    fn struct_field_address(&mut self, base: &str, class_id: u32, index: usize, body: &mut String) -> String {
+        let slot = self.struct_field_slot(class_id, index);
+        if slot == 0 {
+            return base.to_string();
+        }
+        let address = self.new_register();
+        body.push_str(&format!("  {address} = getelementptr inbounds i64, ptr {base}, i64 {slot}\n"));
+        if self.element_places.contains(base) {
+            self.element_places.insert(address.clone());
+        }
+        address
+    }
+
+    /// The TBAA tag for reading or writing a field at `address` (see
+    /// element_places), with its leading comma.
+    fn place_tag(&self, address: &str) -> String {
+        if self.element_places.contains(address) { format!(", {TBAA_ARRAY_ELEMENT}") } else { String::new() }
+    }
+
+    /// Reads field `index` of the struct at `base`.
+    fn load_struct_field(&mut self, base: &str, class_id: u32, index: usize, body: &mut String) -> Result<Value, String> {
+        let field_type = self.classes[class_id as usize].properties[index].value_type;
+        let address = self.struct_field_address(base, class_id, index, body);
+        let loaded = self.new_register();
+        let tag = self.place_tag(&address);
+        if let ValueType::Struct(_) = field_type {
+            body.push_str(&format!("  {loaded} = load {}, ptr {address}, align 8{tag}\n", field_type.llvm()));
+            return Ok(Value { value_type: field_type, operand: loaded, slot: None });
+        }
+        body.push_str(&format!("  {loaded} = load i64, ptr {address}, align 8{tag}\n"));
+        self.decode_payload(field_type, &loaded, body)
+    }
+
+    /// Stores `value` in field `index` of the struct at `base`.
+    fn store_struct_field(&mut self, base: &str, class_id: u32, index: usize, value: &Value, body: &mut String) -> Result<(), String> {
+        let field_type = self.classes[class_id as usize].properties[index].value_type;
+        let address = self.struct_field_address(base, class_id, index, body);
+        if is_reference(field_type) {
+            let operand = self.take(value, body);
+            self.store_owned(&address, &operand, body);
+            return Ok(());
+        }
+        if let Some(id) = self.counted_struct(field_type) {
+            let operand = self.take(value, body);
+            self.store_owned_struct(&address, id, &operand, body);
+            return Ok(());
+        }
+        let tag = self.place_tag(&address);
+        if let ValueType::Struct(_) = field_type {
+            body.push_str(&format!("  store {} {}, ptr {address}, align 8{tag}\n", field_type.llvm(), value.operand));
+            return Ok(());
+        }
+        let encoded = self.encode_payload(value, body)?;
+        body.push_str(&format!("  store i64 {encoded}, ptr {address}, align 8{tag}\n"));
+        Ok(())
+    }
+
+    /// Field `index` of a struct value that isn't stored anywhere.
+    fn extract_struct_field(&mut self, value: &Value, class_id: u32, index: usize, body: &mut String) -> Result<Value, String> {
+        let field_type = self.classes[class_id as usize].properties[index].value_type;
+        let slot = self.struct_field_slot(class_id, index);
+        let aggregate = value.value_type.llvm();
+        if let ValueType::Struct(inner) = field_type {
+            let mut built = "poison".to_string();
+            for offset in 0..struct_slots(inner) {
+                let (bits, next) = (self.new_register(), self.new_register());
+                body.push_str(&format!(
+                    "  {bits} = extractvalue {aggregate} {}, {}\n  {next} = insertvalue {} {built}, i64 {bits}, {offset}\n",
+                    value.operand,
+                    slot + offset,
+                    field_type.llvm()
+                ));
+                built = next;
+            }
+            return Ok(Value { value_type: field_type, operand: built, slot: None });
+        }
+        let bits = self.new_register();
+        body.push_str(&format!("  {bits} = extractvalue {aggregate} {}, {slot}\n", value.operand));
+        self.decode_payload(field_type, &bits, body)
+    }
+
+    /// The address of a struct to call a method on: where it's stored, or
+    /// a copy of a value that isn't stored anywhere, which the method can
+    /// change and nothing sees.
+    fn struct_receiver(&mut self, expression: &Expr, variables: &HashMap<String, Value>, body: &mut String) -> Result<(String, u32, bool), String> {
+        if let Some(ValueType::Struct(class_id)) = self.known_type(expression, variables) {
+            if let Some(address) = self.struct_place(expression, variables, body)? {
+                return Ok((address, class_id, false));
+            }
+        }
+        let value = self.emit_expression(expression, variables, body)?;
+        let ValueType::Struct(class_id) = value.value_type else {
+            return Err(format!("internal error: {} isn't a struct", self.type_name(value.value_type)));
+        };
+        Ok((self.struct_copy(&value, body), class_id, true))
+    }
+
+    /// Stores `operand` (of `value_type`, one reference taken already) in an
+    /// object's field at `address`, which holds nothing yet: one slot, or a
+    /// struct's slots.
+    fn store_new_field(&mut self, address: &str, value_type: ValueType, operand: &str, body: &mut String) -> Result<(), String> {
+        if let ValueType::Struct(_) = value_type {
+            body.push_str(&format!("  store {} {operand}, ptr {address}, align 8\n", value_type.llvm()));
+            return Ok(());
+        }
+        let bits = if operand == "null" {
+            "0".to_string()
+        } else {
+            self.encode_payload(&Value { value_type, operand: operand.to_string(), slot: None }, body)?
+        };
+        body.push_str(&format!("  store i64 {bits}, ptr {address}, align 8\n"));
+        Ok(())
+    }
+
+    /// The value of an object's field at `address` (borrowed).
+    fn load_field(&mut self, address: &str, value_type: ValueType, body: &mut String) -> Result<Value, String> {
+        let loaded = self.new_register();
+        if let ValueType::Struct(_) = value_type {
+            body.push_str(&format!("  {loaded} = load {}, ptr {address}, align 8\n", value_type.llvm()));
+            return Ok(Value { value_type, operand: loaded, slot: None });
+        }
+        body.push_str(&format!("  {loaded} = load i64, ptr {address}, align 8\n"));
+        self.decode_payload(value_type, &loaded, body)
+    }
+
+    /// A copy of struct `value` for a method to be called on, which it can
+    /// change and nothing sees: in a slot of its own, which owns its
+    /// references (see release_struct_copy).
+    fn struct_copy(&mut self, value: &Value, body: &mut String) -> String {
+        let copy = self.new_register();
+        let llvm = value.value_type.llvm();
+        self.entry_allocas.push_str(&format!("  {copy} = alloca {llvm}, align 8\n"));
+        let operand = self.take(value, body);
+        body.push_str(&format!("  store {llvm} {operand}, ptr {copy}, align 8\n"));
+        copy
+    }
+
+    /// Releases the references of a copy struct_copy made, once the call is made.
+    fn release_struct_copy(&mut self, copy: &str, class_id: u32, body: &mut String) {
+        if let Some(id) = self.counted_struct(ValueType::Struct(class_id)) {
+            let loaded = self.new_register();
+            body.push_str(&format!("  {loaded} = load {}, ptr {copy}, align 8\n", ValueType::Struct(id).llvm()));
+            let line = self.release_line(&struct_entry(&loaded, id));
+            body.push_str(&line);
+        }
+    }
+
+    /// The index of the first element of `array` (an array of structs) that
+    /// is == `value`, or -1: a loop comparing them field by field.
+    fn emit_struct_index_of(&mut self, array: &str, element: ValueType, value: &Value, body: &mut String) -> Result<String, String> {
+        let id = self.next_label;
+        self.next_label += 1;
+        let llvm = element.llvm();
+        let (length, data, found) = (self.new_register(), self.new_register(), self.new_register());
+        let entry = format!("find{id}.entry");
+        body.push_str(&format!(
+            "  br label %{entry}\n{entry}:\n  {length} = call i64 @qiq_array_length(ptr {array})\n  {data}.at = getelementptr inbounds i8, ptr {array}, i64 {ARRAY_DATA_OFFSET}\n  {data} = load ptr, ptr {data}.at, align 8\n  br label %find{id}.loop\nfind{id}.loop:\n  %find{id}.index = phi i64 [ 0, %{entry} ], [ %find{id}.next, %find{id}.body ]\n  %find{id}.more = icmp slt i64 %find{id}.index, {length}\n  br i1 %find{id}.more, label %find{id}.check, label %find{id}.done\nfind{id}.check:\n  %find{id}.at = getelementptr inbounds {llvm}, ptr {data}, i64 %find{id}.index\n  %find{id}.element = load {llvm}, ptr %find{id}.at, align 8\n"
+        ));
+        let candidate = Value { value_type: element, operand: format!("%find{id}.element"), slot: None };
+        let mut compare = String::new();
+        let equal = self.emit_struct_equality(&candidate, CompareOp::Equal, value, &mut compare)?;
+        body.push_str(&compare);
+        // Comparing strings may add blocks: the decision is in one of its own.
+        body.push_str(&format!(
+            "  br label %find{id}.decide\nfind{id}.decide:\n  br i1 {}, label %find{id}.done, label %find{id}.body\nfind{id}.body:\n  %find{id}.next = add i64 %find{id}.index, 1\n  br label %find{id}.loop\nfind{id}.done:\n  {found} = phi i64 [ -1, %find{id}.loop ], [ %find{id}.index, %find{id}.decide ]\n",
+            equal.operand
+        ));
+        Ok(found)
+    }
+
+    /// A call of struct `class_id`'s method on the struct at `receiver`:
+    /// direct, as nothing can override it.
+    fn emit_struct_method_call(&mut self, receiver: &str, class_id: u32, method_name: &str, arguments: &[Expr], variables: &HashMap<String, Value>, body: &mut String) -> Result<Value, String> {
+        let class = self.classes[class_id as usize].name.clone();
+        let Some(method) = self.classes[class_id as usize].methods.iter().find(|method| method.name == method_name).cloned() else {
+            return Err(format!("struct '{class}' has no method '{method_name}'"));
+        };
+        self.check_visibility(method.visibility, class_id, method_name)?;
+        if method.is_static {
+            return Err(format!("method '{class}::{method_name}' is static; call it with {class}::{method_name}(...)"));
+        }
+        if method.never {
+            self.called_never = true;
+        }
+        self.use_class(class_id);
+        let callee_name = format!("method '{method_name}'");
+        let arguments = Self::pack_variadic_arguments(&method.parameters, arguments, &callee_name)?;
+        let resolved = Self::resolve_arguments(&method.parameters, &arguments, &callee_name)?;
+        let mut operands = vec![format!("ptr {receiver}")];
+        operands.extend(self.emit_arguments(
+            &method.parameters,
+            &resolved,
+            true,
+            &callee_name,
+            &format!("argument type mismatch calling '{method_name}'"),
+            variables,
+            body,
+        )?);
+        let callee = format!("@qiq_{}_{method_name}", self.classes[class_id as usize].symbol);
+        let operands = operands.join(", ");
+        let result = if method.return_type == ValueType::Void {
+            body.push_str(&format!("  call void {callee}({operands})\n"));
+            "null".to_string()
+        } else {
+            let result = self.new_register();
+            body.push_str(&format!("  {result} = call {} {callee}({operands})\n", method.return_type.llvm()));
+            result
+        };
+        if !self.call_is_quiet(class_id, method_name) {
+            self.emit_exception_check(body);
+        }
+        Ok(self.own(Value { value_type: Self::call_result_type(method.return_type), operand: result, slot: None }))
+    }
+
+    /// `new Point(...)`: a struct value, made in a slot of the function, set
+    /// to its fields' defaults, then given to its constructor as `this`.
+    fn emit_new_struct(&mut self, class_id: u32, arguments: &[Expr], variables: &HashMap<String, Value>, body: &mut String) -> Result<Value, String> {
+        self.use_class(class_id);
+        let class = self.classes[class_id as usize].name.clone();
+        let value_type = ValueType::Struct(class_id);
+        let llvm = value_type.llvm();
+        let storage = self.new_register();
+        self.entry_allocas.push_str(&format!("  {storage} = alloca {llvm}, align 8\n"));
+        body.push_str(&format!("  store {llvm} zeroinitializer, ptr {storage}, align 8\n"));
+        let properties = self.classes[class_id as usize].properties.clone();
+        for (index, property) in properties.iter().enumerate() {
+            if let Some(default) = &property.default {
+                let value = self.emit_expecting(default, Some(property.value_type), &HashMap::new(), body)?;
+                self.store_struct_field(&storage, class_id, index, &value, body)?;
+            }
+        }
+        let constructor = self.classes[class_id as usize].methods.iter().find(|method| method.name == "__construct").cloned();
+        match constructor {
+            Some(constructor) => {
+                self.check_visibility(constructor.visibility, class_id, &class)?;
+                let callee_name = format!("constructor '{class}'");
+                let arguments = Self::pack_variadic_arguments(&constructor.parameters, arguments, &callee_name)?;
+                let resolved = Self::resolve_arguments(&constructor.parameters, &arguments, &callee_name)?;
+                let mut operands = vec![format!("ptr {storage}")];
+                operands.extend(self.emit_arguments(&constructor.parameters, &resolved, true, &callee_name, "constructor argument mismatch", variables, body)?);
+                body.push_str(&format!("  call void @qiq_{}___construct({})\n", self.classes[class_id as usize].symbol, operands.join(", ")));
+                self.emit_exception_check(body);
+            }
+            None if !arguments.is_empty() => {
+                return Err(format!("struct '{class}' has no constructor, so new {class}() takes no arguments"));
+            }
+            None => {}
+        }
+        let loaded = self.new_register();
+        body.push_str(&format!("  {loaded} = load {llvm}, ptr {storage}, align 8\n"));
+        Ok(self.own(Value { value_type, operand: loaded, slot: None }))
+    }
+
+    /// A struct's fields that aren't structs, with the slot each is in,
+    /// in slot order: a struct field's own leaves, in place.
+    fn struct_leaves(&self, class_id: u32) -> Vec<(ValueType, usize)> {
+        let mut leaves = Vec::new();
+        let mut slot = 0;
+        for property in &self.classes[class_id as usize].properties {
+            match property.value_type {
+                ValueType::Struct(inner) => {
+                    for (leaf, at) in self.struct_leaves(inner) {
+                        leaves.push((leaf, slot + at));
+                    }
+                    slot += struct_slots(inner);
+                }
+                leaf => {
+                    leaves.push((leaf, slot));
+                    slot += 1;
+                }
+            }
+        }
+        if leaves.is_empty() {
+            // An empty struct still takes a slot (see register_struct_layouts).
+            leaves.push((ValueType::Int, 0));
+        }
+        leaves
+    }
+
+    /// The slot struct `class_id`'s field `index` starts at.
+    fn struct_field_slot(&self, class_id: u32, index: usize) -> usize {
+        self.classes[class_id as usize].properties[..index]
+            .iter()
+            .map(|property| match property.value_type {
+                ValueType::Struct(inner) => struct_slots(inner),
+                _ => 1,
+            })
+            .sum()
+    }
+
+    /// `==` or `!=` on two values of the same struct: each field equal, as
+    /// == compares it. Doubles compare as numbers (0.0 equals -0.0, NaN
+    /// equals nothing); the other fields by their bits.
+    fn emit_struct_equality(&mut self, left: &Value, operator: CompareOp, right: &Value, body: &mut String) -> Result<Value, String> {
+        let ValueType::Struct(class_id) = left.value_type else { unreachable!("a struct") };
+        let negate = match operator {
+            CompareOp::Equal => false,
+            CompareOp::NotEqual => true,
+            _ => return Err(format!("{} values support only == and != comparisons", self.type_name(left.value_type))),
+        };
+        let aggregate = left.value_type.llvm();
+        let mut result = "true".to_string();
+        for (leaf, slot) in self.struct_leaves(class_id) {
+            let (a, b) = (self.new_register(), self.new_register());
+            body.push_str(&format!(
+                "  {a} = extractvalue {aggregate} {}, {slot}\n  {b} = extractvalue {aggregate} {}, {slot}\n",
+                left.operand, right.operand
+            ));
+            let same = if leaf == ValueType::Double {
+                let (x, y, same) = (self.new_register(), self.new_register(), self.new_register());
+                body.push_str(&format!(
+                    "  {x} = bitcast i64 {a} to double\n  {y} = bitcast i64 {b} to double\n  {same} = fcmp oeq double {x}, {y}\n"
+                ));
+                same
+            } else if leaf.is_scalar() {
+                let same = self.new_register();
+                body.push_str(&format!("  {same} = icmp eq i64 {a}, {b}\n"));
+                same
+            } else {
+                // Strings and the rest compare as == compares them.
+                let x = self.decode_payload(leaf, &a, body)?;
+                let y = self.decode_payload(leaf, &b, body)?;
+                self.emit_comparison(x, CompareOp::Equal, y, body)?.operand
+            };
+            let joined = self.new_register();
+            body.push_str(&format!("  {joined} = and i1 {result}, {same}\n"));
+            result = joined;
+        }
+        if negate {
+            let negated = self.new_register();
+            body.push_str(&format!("  {negated} = xor i1 {result}, true\n"));
+            result = negated;
+        }
+        Ok(Value { value_type: ValueType::Bool, operand: result, slot: None })
     }
 
     /// Notes that the program uses `class_id` (and so its ancestors' methods).
@@ -8797,6 +9442,9 @@ impl Emitter {
     fn own(&mut self, value: Value) -> Value {
         if is_reference(value.value_type) && value.operand.starts_with('%') {
             self.temporaries.last_mut().expect("a scope is open").push(value.operand.clone());
+        } else if let Some(id) = self.counted_struct(value.value_type).filter(|_| value.operand.starts_with('%')) {
+            self.struct_helpers.insert(id);
+            self.temporaries.last_mut().expect("a scope is open").push(struct_entry(&value.operand, id));
         }
         value
     }
@@ -8805,6 +9453,19 @@ impl Emitter {
     /// temporary is handed over, anything else (a variable, a parameter) is
     /// retained. Literals and null need neither.
     fn take(&mut self, value: &Value, body: &mut String) -> String {
+        if let Some(id) = self.counted_struct(value.value_type) {
+            // A struct's references: handed over with it, or retained.
+            if value.operand.starts_with('%') {
+                let entry = struct_entry(&value.operand, id);
+                let scope = self.temporaries.last_mut().expect("a scope is open");
+                if let Some(position) = scope.iter().rposition(|operand| *operand == entry) {
+                    scope.remove(position);
+                } else {
+                    self.emit_struct_retain(id, &value.operand, body);
+                }
+            }
+            return value.operand.clone();
+        }
         if !is_reference(value.value_type) || !value.operand.starts_with('%') {
             return value.operand.clone();
         }
@@ -8823,8 +9484,74 @@ impl Emitter {
     fn retained(&mut self, value: Value, body: &mut String) -> Value {
         if is_reference(value.value_type) {
             body.push_str(&format!("  call void @qiq_retain(ptr {})\n", value.operand));
+        } else if let Some(id) = self.counted_struct(value.value_type) {
+            self.emit_struct_retain(id, &value.operand, body);
         }
         self.own(value)
+    }
+
+    /// Struct `value_type`'s id, when it holds references: its values are
+    /// then owned (and taken, retained, and released) as references are.
+    fn counted_struct(&self, value_type: ValueType) -> Option<u32> {
+        match value_type {
+            ValueType::Struct(id) if self.struct_leaves(id).iter().any(|(leaf, _)| is_reference(*leaf)) => Some(id),
+            _ => None,
+        }
+    }
+
+    fn emit_struct_retain(&mut self, id: u32, operand: &str, body: &mut String) {
+        self.struct_helpers.insert(id);
+        body.push_str(&format!("  call void @qiq.struct.retain.{id}({} {operand})\n", ValueType::Struct(id).llvm()));
+    }
+
+    /// The line that releases a temporary (an entry of `temporaries`).
+    fn release_line(&mut self, entry: &str) -> String {
+        if let (_, Some(id)) = split_entry(entry) {
+            self.struct_helpers.insert(id);
+        }
+        release_text(entry)
+    }
+
+    /// A stack slot that owns a struct holding references: zeroed at the
+    /// start of the function, released before every `ret`.
+    fn owned_struct_slot(&mut self, id: u32) -> String {
+        let slot = self.new_register();
+        let llvm = ValueType::Struct(id).llvm();
+        self.entry_allocas.push_str(&format!("  {slot} = alloca {llvm}, align 8\n  store {llvm} zeroinitializer, ptr {slot}, align 8\n"));
+        self.owned_slots.push(struct_entry(&slot, id));
+        slot
+    }
+
+    /// Stores `operand` (a struct holding references, already taken) at
+    /// `address`, releasing the one there before.
+    fn store_owned_struct(&mut self, address: &str, id: u32, operand: &str, body: &mut String) {
+        let old = self.new_register();
+        let llvm = ValueType::Struct(id).llvm();
+        body.push_str(&format!("  {old} = load {llvm}, ptr {address}, align 8\n  store {llvm} {operand}, ptr {address}, align 8\n"));
+        let line = self.release_line(&struct_entry(&old, id));
+        body.push_str(&line);
+    }
+
+    /// The retain and release functions of the structs the code uses
+    /// them for: each retains (or releases) the references among a struct
+    /// value's slots.
+    fn emit_struct_helpers(&self) -> String {
+        let mut ir = String::new();
+        for &id in &self.struct_helpers {
+            let llvm = ValueType::Struct(id).llvm();
+            for action in ["retain", "release"] {
+                ir.push_str(&format!("define internal void @qiq.struct.{action}.{id}({llvm} %value) alwaysinline {{\nentry:\n"));
+                for (leaf, slot) in self.struct_leaves(id) {
+                    if is_reference(leaf) {
+                        ir.push_str(&format!(
+                            "  %bits{slot} = extractvalue {llvm} %value, {slot}\n  %pointer{slot} = inttoptr i64 %bits{slot} to ptr\n  call void @qiq_{action}(ptr %pointer{slot})\n"
+                        ));
+                    }
+                }
+                ir.push_str("  ret void\n}\n\n");
+            }
+        }
+        ir
     }
 
     /// Emits `expression` for a caller that uses its value straight away,
@@ -9217,6 +9944,7 @@ impl Emitter {
             let parameter = constructor.parameters.iter().position(|parameter| parameter.name == *name)?;
             let (property_index, property_type, ..) = self.find_property(class_id, property).ok()?;
             if property_type != constructor.parameters[parameter].value_type
+                || matches!(property_type, ValueType::Struct(_))
                 || stores.iter().any(|&(other, index)| other == parameter || index == property_index)
             {
                 return None;
@@ -9485,7 +10213,8 @@ impl Emitter {
     fn close_scope(&mut self, body: &mut String) {
         let scope = self.temporaries.pop().expect("a scope is open");
         for operand in scope.iter().rev() {
-            body.push_str(&format!("  call void @qiq_release(ptr {operand})\n"));
+            let line = self.release_line(operand);
+            body.push_str(&line);
         }
     }
 
@@ -9494,7 +10223,8 @@ impl Emitter {
     fn release_current(&mut self, body: &mut String) {
         let scope = std::mem::take(self.temporaries.last_mut().expect("a scope is open"));
         for operand in scope.iter().rev() {
-            body.push_str(&format!("  call void @qiq_release(ptr {operand})\n"));
+            let line = self.release_line(operand);
+            body.push_str(&line);
         }
     }
 
@@ -9502,9 +10232,10 @@ impl Emitter {
     /// return: the path leaves the function, while the scopes stay open for
     /// the code after the return's block.
     fn release_all(&mut self, body: &mut String) {
-        for scope in self.temporaries.iter().rev() {
+        for scope in self.temporaries.clone().iter().rev() {
             for operand in scope.iter().rev() {
-                body.push_str(&format!("  call void @qiq_release(ptr {operand})\n"));
+                let line = self.release_line(operand);
+                body.push_str(&line);
             }
         }
     }
@@ -9533,6 +10264,12 @@ impl Emitter {
     /// caught exceptions). Each time the code runs, as in a loop, the
     /// previous value is released.
     fn hold(&mut self, value: Value, body: &mut String) -> Value {
+        if let Some(id) = self.counted_struct(value.value_type) {
+            let operand = self.take(&value, body);
+            let slot = self.owned_struct_slot(id);
+            self.store_owned_struct(&slot, id, &operand, body);
+            return Value { operand, ..value };
+        }
         if !is_reference(value.value_type) {
             return value;
         }
@@ -9552,7 +10289,10 @@ impl Emitter {
     /// until it exits.
     fn let_go_since(&mut self, first: usize, body: &mut String) {
         for slot in self.owned_slots[first..].to_vec() {
-            self.store_owned(&slot, "null", body);
+            match split_entry(&slot) {
+                (slot, Some(id)) => self.store_owned_struct(slot, id, "zeroinitializer", body),
+                (slot, None) => self.store_owned(slot, "null", body),
+            }
         }
     }
 
@@ -9567,6 +10307,13 @@ impl Emitter {
                 for slot in self.owned_slots.clone() {
                     let id = self.next_release;
                     self.next_release += 1;
+                    if let (slot, Some(struct_id)) = split_entry(&slot) {
+                        let llvm = ValueType::Struct(struct_id).llvm();
+                        output.push_str(&format!("  %release{id} = load {llvm}, ptr {slot}, align 8\n"));
+                        let line = self.release_line(&struct_entry(&format!("%release{id}"), struct_id));
+                        output.push_str(&line);
+                        continue;
+                    }
                     output.push_str(&format!(
                         "  %release{id} = load ptr, ptr {slot}, align 8\n  call void @qiq_release(ptr %release{id})\n"
                     ));
@@ -10436,9 +11183,7 @@ impl Emitter {
         let (property_index, property_type, ..) = self.find_property(class_id, &format!("_{position}"))?;
         let address = self.new_register();
         body.push_str(&format!("  {address} = getelementptr inbounds i64, ptr {}, i64 {property_index}\n", tuple.operand));
-        let encoded = self.new_register();
-        body.push_str(&format!("  {encoded} = load i64, ptr {address}, align 8\n"));
-        self.decode_payload(property_type, &encoded, body)
+        self.load_field(&address, property_type, body)
     }
 
     /// `(a, b, ...)`: an object of the tuple class for the values' types, or
@@ -10649,6 +11394,7 @@ impl Emitter {
             is_abstract: false,
             is_final: true,
             is_interface: false,
+            is_struct: false,
             module: 0,
             symbol: format!("synthetic{class_id}"),
             properties,
@@ -10673,17 +11419,13 @@ impl Emitter {
         let value_type = value.value_type;
         let class_id = self.cell_class(value_type);
         let operand = self.take(&value, body);
-        let bits = if operand == "null" {
-            "0".to_string()
-        } else {
-            self.encode_payload(&Value { value_type, operand, slot: None }, body).expect("cells hold storable values")
-        };
         let cell = self.new_register();
         let at = self.new_register();
         body.push_str(&format!(
-            "  {cell} = call nonnull ptr @qiq_object_new(i64 {}, i64 {class_id})\n  {at} = getelementptr inbounds i64, ptr {cell}, i64 {OBJECT_HEADER_FIELDS}\n  store i64 {bits}, ptr {at}, align 8\n",
-            OBJECT_HEADER_FIELDS + 1
+            "  {cell} = call nonnull ptr @qiq_object_new(i64 {}, i64 {class_id})\n  {at} = getelementptr inbounds i64, ptr {cell}, i64 {OBJECT_HEADER_FIELDS}\n",
+            OBJECT_HEADER_FIELDS + field_slots(value_type)
         ));
+        self.store_new_field(&at, value_type, &operand, body).expect("cells hold storable values");
         let slot = self.owned_slot();
         self.store_owned(&slot, &cell, body);
         let prefix = if read_only { "cellro" } else { "cell" };
@@ -10692,6 +11434,17 @@ impl Emitter {
 
     /// Replaces a cell's value, releasing the one it held.
     fn store_in_cell(&mut self, cell: &str, value_type: ValueType, value: Value, body: &mut String) -> Result<(), String> {
+        if let ValueType::Struct(id) = value_type {
+            let operand = self.take(&value, body);
+            let at = self.new_register();
+            body.push_str(&format!("  {at} = getelementptr inbounds i64, ptr {cell}, i64 {OBJECT_HEADER_FIELDS}\n"));
+            if self.counted_struct(value_type).is_some() {
+                self.store_owned_struct(&at, id, &operand, body);
+            } else {
+                body.push_str(&format!("  store {} {operand}, ptr {at}, align 8\n", value_type.llvm()));
+            }
+            return Ok(());
+        }
         let operand = self.take(&value, body);
         let bits = if operand == "null" {
             "0".to_string()
@@ -10741,7 +11494,15 @@ impl Emitter {
                 slot: Some(slot),
             };
         }
+        if let Some(id) = self.counted_struct(value.value_type) {
+            // A struct holding references: the variable owns them.
+            let operand = self.take(&value, body);
+            let slot = self.owned_struct_slot(id);
+            self.store_owned_struct(&slot, id, &operand, body);
+            return Value { value_type: value.value_type, operand: String::new(), slot: Some(slot) };
+        }
         let reassignable = value.value_type.is_scalar()
+            || matches!(value.value_type, ValueType::Struct(_))
             || matches!(value.value_type, ValueType::Array(_))
             || matches!(value.value_type, ValueType::Map(_))
             || value.value_type == ValueType::Null;
@@ -10856,8 +11617,9 @@ impl Emitter {
             .enumerate()
             .find(|(index, property)| property.name == name || position == Some(*index))
         {
+            let before: usize = class.properties[..index].iter().map(|property| field_slots(property.value_type)).sum();
             return Ok((
-                OBJECT_HEADER_FIELDS + parent_fields + index,
+                OBJECT_HEADER_FIELDS + parent_fields + before,
                 property.value_type,
                 property.visibility,
                 class_id,
@@ -10931,7 +11693,7 @@ impl Emitter {
             Some(parent_id) => self.class_field_count(parent_id)?,
             None => 0,
         };
-        Ok(inherited + class.properties.len())
+        Ok(inherited + class.properties.iter().map(|property| field_slots(property.value_type)).sum::<usize>())
     }
 
     fn check_visibility(
@@ -11351,7 +12113,7 @@ impl Emitter {
         let needs_value = |value_type: ValueType| {
             matches!(
                 value_type,
-                ValueType::String | ValueType::Char | ValueType::Class(_) | ValueType::Function(_) | ValueType::TypeParam(_) | ValueType::Applied(_)
+                ValueType::String | ValueType::Char | ValueType::Class(_) | ValueType::Struct(_) | ValueType::Function(_) | ValueType::TypeParam(_) | ValueType::Applied(_)
             )
         };
         let constructor = class.methods.iter().find(|method| method.name == "__construct");
@@ -11942,6 +12704,7 @@ impl Emitter {
             .cloned()
             .ok_or_else(|| format!("class has no method '{method_name}'"))?;
         self.next_register = 0;
+        self.element_places.clear();
         let mut parameters = vec!["ptr %this".to_string()];
         let mut operands = vec!["ptr %this".to_string()];
         let mut body = String::new();
@@ -14180,6 +14943,19 @@ impl Emitter {
                             self.type_name(value.value_type)
                         ));
                     }
+                    if let ValueType::Struct(_) = element_type {
+                        // Stored where the runtime makes room for it.
+                        let slot = self.new_register();
+                        if name == "array_push" {
+                            body.push_str(&format!("  {slot} = call ptr @qiq_array_append_slot(ptr {}, i64 {size})\n", array.operand));
+                        } else {
+                            body.push_str(&format!("  {slot} = call ptr @qiq_array_insert_slot(ptr {}, i64 {size}, i64 {position})\n", array.operand));
+                        }
+                        self.emit_exception_check(body);
+                        let operand = self.take(&value, body);
+                        body.push_str(&format!("  store {} {operand}, ptr {slot}, align 8\n", element_type.llvm()));
+                        continue;
+                    }
                     // The array takes a reference to each value.
                     self.take(&value, body);
                     let bits = if value.operand == "null" { "0".to_string() } else { self.encode_payload(&value, body)? };
@@ -14195,6 +14971,17 @@ impl Emitter {
                     self.emit_exception_check(body);
                 }
                 Ok(nothing)
+            }
+            "array_pop" | "array_shift" if matches!(element_type, ValueType::Struct(_)) => {
+                let out = self.new_register();
+                let llvm = element_type.llvm();
+                self.entry_allocas.push_str(&format!("  {out} = alloca {llvm}, align 8\n"));
+                body.push_str(&format!("  call void @qiq_{name}_into(ptr {}, i64 {size}, ptr {out})\n", array.operand));
+                self.emit_exception_check(body);
+                let value = self.new_register();
+                body.push_str(&format!("  {value} = load {llvm}, ptr {out}, align 8\n"));
+                // The caller gets the array's references.
+                Ok(self.own(Value { value_type: element_type, operand: value, slot: None }))
             }
             "array_pop" | "array_shift" => {
                 let bits = self.new_register();
@@ -14340,6 +15127,9 @@ impl Emitter {
             // A variable not in a cell is one nothing assigns once it's bound
             // (see copyable_names): copied.
             let (read_only, by_value) = match variable.slot.as_deref() {
+                // A struct's method's `this` is where the struct is, which may
+                // be gone by the time the function runs: it gets a copy.
+                _ if name == "this" && matches!(variable.value_type, ValueType::Struct(_)) => (true, true),
                 _ if name == "this" => (true, false),
                 Some(slot) if slot.starts_with("cell") => (slot.starts_with("cellro") || slot.starts_with("cellptrro"), false),
                 _ => (true, true),
@@ -14385,7 +15175,7 @@ impl Emitter {
             };
             properties.push(Property { name: capture.name.clone(), value_type: field_type, visibility: Visibility::Private, default: None, default_at: (0, 0), readonly: false, late: false });
         }
-        let field_count = OBJECT_HEADER_FIELDS + properties.len();
+        let field_count = OBJECT_HEADER_FIELDS + properties.iter().map(|property| field_slots(property.value_type)).sum::<usize>();
         let class_id = self.add_synthetic_class("Closure", properties);
 
         // The body, emitted now as a separate function.
@@ -14430,18 +15220,19 @@ impl Emitter {
         body.push_str(&format!(
             "  {object} = call nonnull ptr @qiq_object_new(i64 {field_count}, i64 {class_id})\n  {at} = getelementptr inbounds i64, ptr {object}, i64 {OBJECT_HEADER_FIELDS}\n  store ptr @{symbol}, ptr {at}, align 8, {CODE_POINTER}\n"
         ));
-        for (index, (capture, variable)) in captures.iter().enumerate() {
+        let mut slot = OBJECT_HEADER_FIELDS + 1;
+        for (capture, variable) in &captures {
             if capture.by_value {
                 let value = self.emit_expression(&Expr::Variable(capture.name.clone()), variables, body)?;
-                self.take(&value, body);
-                let encoded = self.encode_payload(&value, body)?;
+                let operand = self.take(&value, body);
                 let field = self.new_register();
-                body.push_str(&format!(
-                    "  {field} = getelementptr inbounds i64, ptr {object}, i64 {}\n  store i64 {encoded}, ptr {field}, align 8\n",
-                    OBJECT_HEADER_FIELDS + 1 + index
-                ));
+                body.push_str(&format!("  {field} = getelementptr inbounds i64, ptr {object}, i64 {slot}\n"));
+                self.store_new_field(&field, value.value_type, &operand, body)?;
+                slot += field_slots(capture.value_type);
                 continue;
             }
+            let index = slot - OBJECT_HEADER_FIELDS - 1;
+            slot += 1;
             let pointer = if capture.name == "this" {
                 variable.operand.clone()
             } else {
@@ -14727,6 +15518,21 @@ impl Emitter {
                     array.operand, compare.operand
                 ));
             }
+            "in_array" | "array_search" if matches!(element, ValueType::Struct(_)) => {
+                let value = value.expect("evaluated above");
+                if value.value_type != element {
+                    return Err(format!("{name} looks for a {} in a {}, found {}", self.type_name(element), self.type_name(array_type), self.type_name(value.value_type)));
+                }
+                let index = self.emit_struct_index_of(&array.operand, element, &value, body)?;
+                if name == "array_search" {
+                    return Ok(result(ValueType::Int, index));
+                }
+                body.push_str(&format!("  {register} = icmp sge i64 {index}, 0\n"));
+                return Ok(result(ValueType::Bool, register));
+            }
+            "array_unique" if matches!(element, ValueType::Struct(_)) => {
+                return Err(format!("array_unique doesn't work with structs yet, found {}", self.type_name(array_type)));
+            }
             "in_array" | "array_search" => {
                 let value = value.expect("evaluated above");
                 if !self.is_assignable(element, value.value_type) {
@@ -14807,9 +15613,13 @@ impl Emitter {
     /// inlined at each usort call, can inline it.
     fn compare_adapter(&mut self, element: ValueType, known: Option<&str>) -> String {
         let llvm = element.llvm();
+        let shown = match element {
+            ValueType::Struct(id) => format!("struct{id}"),
+            _ => llvm.replace('*', "p"),
+        };
         let symbol = match known {
-            Some(function) => format!("qiq.compare.{}.{function}", llvm.replace('*', "p")),
-            None => format!("qiq.compare.{}", llvm.replace('*', "p")),
+            Some(function) => format!("qiq.compare.{shown}.{function}"),
+            None => format!("qiq.compare.{shown}"),
         };
         if self.compare_adapters.contains(&symbol) {
             return symbol;
@@ -14822,7 +15632,13 @@ impl Emitter {
             ),
         };
         self.closure_functions.push_str(&format!(
-            "define internal i64 @{symbol}(ptr %closure, ptr %left, ptr %right) {{\nentry:\n  %a = load {llvm}, ptr %left, align 1\n  %b = load {llvm}, ptr %right, align 1\n{call}  ret i64 %result\n}}\n\n"
+            "define internal i64 @{symbol}(ptr %closure, ptr %left, ptr %right) {{\nentry:\n{}{call}  ret i64 %result\n}}\n\n",
+            if matches!(element, ValueType::Struct(id) if struct_slots(id) > 1) {
+                // The sort moves the structs' addresses (see qiq_array_usort_inline).
+                format!("  %left.at = load ptr, ptr %left, align 8\n  %right.at = load ptr, ptr %right, align 8\n  %a = load {llvm}, ptr %left.at, align 8\n  %b = load {llvm}, ptr %right.at, align 8\n")
+            } else {
+                format!("  %a = load {llvm}, ptr %left, align 1\n  %b = load {llvm}, ptr %right, align 1\n")
+            }
         ));
         symbol
     }
@@ -14902,6 +15718,12 @@ impl Emitter {
         let Some(element_type) = self.element_of(collection.value_type) else {
             return Err(format!("array_find expects an array, found {}", self.type_name(collection.value_type)));
         };
+        if let ValueType::Struct(_) = element_type {
+            return Err(format!(
+                "array_find doesn't work on a {}[] yet, as a struct can't be null: use array_find_index, which gives -1 when nothing matches",
+                self.type_name(element_type)
+            ));
+        }
         let callback = self.emit_callback("array_find", &arguments[1], &[element_type], Some(ValueType::Bool), variables, body)?;
         // A ?User for User[], or a ?int for int[] (the match boxed): null
         // when nothing matches.
@@ -15100,11 +15922,16 @@ impl Emitter {
                     (signature.value_type, "qiq_map_values")
                 };
                 let array = self.new_register();
+                // A struct is copied out of its box (see encode_stored), so the
+                // runtime needs its id even when it holds no references.
+                let flags = match element_type {
+                    ValueType::Struct(id) => self.contents_flags(element_type) | 8 | ((id as i32) << 8),
+                    _ => self.contents_flags(element_type),
+                };
                 body.push_str(&format!(
-                    "  {array} = call ptr @{function}(ptr {}, i64 {}, i32 {})\n",
+                    "  {array} = call ptr @{function}(ptr {}, i64 {}, i32 {flags})\n",
                     map.operand,
-                    element_type.size_bytes(),
-                    self.contents_flags(element_type)
+                    element_type.size_bytes()
                 ));
                 self.emit_exception_check(body);
                 let array_type = self.array_of(element_type);
@@ -15218,11 +16045,11 @@ impl Emitter {
     /// properties CSV can hold: ints, doubles, bools, and strings).
     fn csv_class(&self, value_type: ValueType, function: &str) -> Result<u32, String> {
         let class_id = match self.element_of(value_type) {
-            Some(ValueType::Class(class_id)) => class_id,
+            Some(ValueType::Class(class_id) | ValueType::Struct(class_id)) => class_id,
             _ => {
                 let hint = if function == "csv_decode" { "; for rows of strings, use csv_parse" } else { "; for rows of strings, use csv_format" };
                 return Err(format!(
-                    "{function} works on an array of objects, such as Product[], found {}{hint}",
+                    "{function} works on an array of objects or structs, such as Product[], found {}{hint}",
                     self.type_name(value_type)
                 ))
             }
@@ -15289,6 +16116,15 @@ impl Emitter {
         let payload = self.new_register();
         body.push_str(&format!("  {payload} = call i64 @qiq_csv_decode({}, ptr {descriptor})\n", operands.join(", ")));
         self.emit_exception_check(body);
+        if let ValueType::Struct(id) = target {
+            // In a box of its own: copied out, with its references, and the
+            // box let go at the end of the statement.
+            let boxed = self.new_register();
+            body.push_str(&format!("  {boxed} = inttoptr i64 {payload} to ptr\n"));
+            self.own(Value { value_type: ValueType::Class(id), operand: boxed, slot: None });
+            let value = self.decode_payload(target, &payload, body)?;
+            return Ok(self.retained(value, body));
+        }
         let value = self.decode_payload(target, &payload, body)?;
         Ok(self.own(value))
     }
@@ -15365,6 +16201,15 @@ impl Emitter {
             text.operand
         ));
         self.emit_exception_check(body);
+        if let ValueType::Struct(id) = target {
+            // In a box of its own: copied out, with its references, and the
+            // box let go at the end of the statement.
+            let boxed = self.new_register();
+            body.push_str(&format!("  {boxed} = inttoptr i64 {payload} to ptr\n"));
+            self.own(Value { value_type: ValueType::Class(id), operand: boxed, slot: None });
+            let value = self.decode_payload(target, &payload, body)?;
+            return Ok(self.retained(value, body));
+        }
         let value = self.decode_payload(target, &payload, body)?;
         Ok(self.own(value))
     }
@@ -15378,6 +16223,14 @@ impl Emitter {
             ValueType::OrNull(_) => self.check_json_target(self.without_null(value_type), visited),
             ValueType::Array(_) => self.check_json_target(self.element_of(value_type).expect("array type"), visited),
             ValueType::Map(type_id) => self.check_json_target(self.map_types[type_id as usize].value_type, visited),
+            ValueType::Struct(id) => {
+                for property in &self.classes[id as usize].properties {
+                    if property.visibility == Visibility::Public {
+                        self.check_json_target(property.value_type, visited)?;
+                    }
+                }
+                Ok(())
+            }
             ValueType::Class(class_id) => {
                 if visited.contains(&class_id) {
                     return Ok(());
@@ -15508,9 +16361,10 @@ impl Emitter {
             Some(parent) => self.class_fields(parent),
             None => Vec::new(),
         };
+        let mut slot = fields.last().map_or(OBJECT_HEADER_FIELDS, |(property, slot): &(Property, usize)| slot + field_slots(property.value_type));
         for property in &class.properties {
-            let slot = OBJECT_HEADER_FIELDS + fields.len();
             fields.push((property.clone(), slot));
+            slot += field_slots(property.value_type);
         }
         fields
     }
@@ -15594,7 +16448,7 @@ impl Emitter {
             ValueType::Null => body.push_str(&format!(
                 "  call i32 (ptr, ...) @printf(ptr @.fmt.string{line}, ptr @.str.null)\n",
             )),
-            ValueType::Void | ValueType::Array(_) | ValueType::Map(_) | ValueType::Class(_) | ValueType::Function(_) | ValueType::Nullable(_) | ValueType::OrNull(_) | ValueType::TypeParam(_) | ValueType::Applied(_) => {
+            ValueType::Void | ValueType::Array(_) | ValueType::Map(_) | ValueType::Class(_) | ValueType::Struct(_) | ValueType::Function(_) | ValueType::Nullable(_) | ValueType::OrNull(_) | ValueType::TypeParam(_) | ValueType::Applied(_) => {
                 unreachable!("only scalars and null take the printf path")
             }
         }
@@ -15618,6 +16472,9 @@ impl Emitter {
                 format!("({})", elements.iter().map(|element| self.type_descriptor(*element)).collect::<String>())
             }
             ValueType::Class(_) | ValueType::Function(_) | ValueType::TypeParam(_) | ValueType::Applied(_) => "o".to_string(),
+            // A struct, by its class id, whose fields' types are in
+            // qiq_class_values: its payload is the address of its slots.
+            ValueType::Struct(id) => format!("S{id};"),
             // A nullable scalar: null, or a box holding the scalar.
             ValueType::Nullable(scalar) => format!("N{}", self.type_descriptor(scalar.value_type())),
             // The runtime handles null for every reference type.
@@ -16021,14 +16878,14 @@ impl Emitter {
         body.push_str(&format!(
             "  {map} = call ptr @qiq_map_new(i32 {}, i32 {})\n",
             signature.key_type.runtime_tag()?,
-            self.contents_flags(signature.value_type)
+            self.map_value_flags(signature.value_type)
         ));
         for (key, value) in &evaluated {
             // The map takes a reference to each key and value.
             self.take(key, body);
             self.take(value, body);
             let key_bits = self.encode_payload(key, body)?;
-            let value_bits = self.encode_payload(value, body)?;
+            let value_bits = self.encode_stored(value, body)?;
             body.push_str(&format!(
                 "  call void @qiq_map_set(ptr {map}, i64 {key_bits}, i64 {value_bits})\n"
             ));
@@ -16323,7 +17180,7 @@ impl Emitter {
         }
         for scope in self.temporaries[first_scope.min(self.temporaries.len())..].iter().rev() {
             for operand in scope.iter().rev() {
-                cleanup.push_str(&format!("  call void @qiq_release(ptr {operand})\n"));
+                cleanup.push_str(&release_text(operand));
             }
         }
         (handler, cleanup)
@@ -16434,7 +17291,7 @@ impl Emitter {
     /// @qiq_statics_init, which main calls first: it makes the defaults that
     /// aren't constants (an array, map, or tuple literal, made at run time)
     /// and stores them in their globals, which start as null.
-    fn emit_static_property_globals(&mut self) -> Result<String, String> {
+    fn emit_static_property_globals(&mut self) -> Result<(String, bool), String> {
         let mut ir = String::new();
         let saved_allocas = std::mem::take(&mut self.entry_allocas);
         let mut init = String::new();
@@ -16454,7 +17311,7 @@ impl Emitter {
                             self.close_scope(&mut scratch);
                             init.push_str(&scratch);
                             init.push_str(&format!("  store {} {operand}, ptr {global}, align 8\n", property.value_type.llvm()));
-                            "null".to_string()
+                            if let ValueType::Struct(_) = property.value_type { "zeroinitializer".to_string() } else { "null".to_string() }
                         } else {
                             self.close_scope(&mut scratch);
                             value.operand
@@ -16472,7 +17329,10 @@ impl Emitter {
         }
         self.current_module = saved_module;
         let allocas = std::mem::replace(&mut self.entry_allocas, saved_allocas);
-        ir.push_str(&format!("define internal void @qiq_statics_init() {{\nentry:\n{allocas}{init}  ret void\n}}\n"));
+        // A constructor that throws goes to unwind, and main reports it.
+        let may_throw = init.contains("label %unwind");
+        let unwind = if may_throw { "unwind:\n  ret void\n" } else { "" };
+        ir.push_str(&format!("define internal void @qiq_statics_init() {{\nentry:\n{allocas}{init}  ret void\n{unwind}}}\n"));
         // For QIQ_DEBUG_MEMORY (see main): releases the static properties'
         // values.
         let mut release = String::new();
@@ -16485,8 +17345,21 @@ impl Emitter {
                 ));
             }
         }
+        for class in self.classes.clone() {
+            for property in &class.static_properties {
+                let Some(id) = self.counted_struct(property.value_type) else { continue };
+                let index = release.len();
+                let llvm = property.value_type.llvm();
+                release.push_str(&format!(
+                    "  %static{index} = load {llvm}, ptr @qiq_static.{}.{}, align 8\n  store {llvm} zeroinitializer, ptr @qiq_static.{}.{}, align 8\n",
+                    class.symbol, property.name, class.symbol, property.name
+                ));
+                let line = self.release_line(&struct_entry(&format!("%static{index}"), id));
+                release.push_str(&line);
+            }
+        }
         ir.push_str(&format!("define internal void @qiq_statics_release() {{\nentry:\n{release}  ret void\n}}\n"));
-        Ok(ir)
+        Ok((ir, may_throw))
     }
 
     /// Tables indexed by class id for static:: and new static.
@@ -16737,6 +17610,17 @@ impl Emitter {
                     ));
                     values.push(format!("ptr @.class.values{class_id}"));
                 }
+                _ if class.is_struct && !template => {
+                    // A struct: its name, then its fields' types.
+                    let fields: String = class.properties.iter().map(|property| self.type_descriptor(property.value_type)).collect();
+                    let text = format!("{}|({fields})", class.name);
+                    ir.push_str(&format!(
+                        "@.class.values{class_id} = private unnamed_addr constant [{} x i8] c\"{}\\00\", align 1\n",
+                        text.len() + 1,
+                        llvm_escape(text.as_bytes())
+                    ));
+                    values.push(format!("ptr @.class.values{class_id}"));
+                }
                 _ => values.push("ptr null".to_string()),
             }
         }
@@ -16787,7 +17671,8 @@ impl Emitter {
         let slot_of = |fields: &[(Property, usize)], name: &str| fields.iter().find(|(property, _)| property.name == name).map(|(_, slot)| *slot);
         for class_id in 0..self.classes.len() as u32 {
             let fields = self.class_fields(class_id);
-            let mut text = format!("{}|", OBJECT_HEADER_FIELDS + fields.len());
+            // Slots, as an object has: a struct property takes the struct's.
+            let mut text = format!("{}|", OBJECT_HEADER_FIELDS + self.class_field_count(class_id).unwrap_or(0));
             if self.stdlib_class("DateTime") == Some(class_id) {
                 text = format!("!T{},{}", slot_of(&fields, "micros").unwrap_or(0), slot_of(&fields, "zoneName").unwrap_or(0));
             } else if self.stdlib_class("Duration") == Some(class_id) {
@@ -16886,6 +17771,7 @@ impl Emitter {
             ValueType::Class(class_id) => self.class_may_cycle(class_id, visiting),
             ValueType::Array(_) => self.element_of(value_type).is_some_and(&mut within),
             ValueType::Map(type_id) => self.map_types.get(type_id as usize).is_some_and(|map| within(map.value_type)),
+            ValueType::Struct(id) => self.struct_leaves(id).into_iter().any(|(leaf, _)| self.may_cycle_within(leaf, visiting)),
             _ => false,
         }
     }
@@ -16925,6 +17811,10 @@ impl Emitter {
     /// type: 1 for references, plus 4 (QIQ_MAY_CYCLE) when they can be part
     /// of a cycle.
     fn contents_flags(&self, value_type: ValueType) -> i32 {
+        if let Some(id) = self.counted_struct(value_type) {
+            // QIQ_ELEMENTS_ARE_STRUCTS, with the struct's id (array.c).
+            return 8 | ((id as i32) << 8) | if self.may_cycle(value_type) { 4 } else { 0 };
+        }
         i32::from(is_reference(value_type)) | if self.may_cycle(value_type) { 4 } else { 0 }
     }
 
@@ -17018,7 +17908,13 @@ impl Emitter {
             Some(parent) => self.class_field_types(parent),
             None => Vec::new(),
         };
-        types.extend(class.properties.iter().map(|property| property.value_type));
+        for property in &class.properties {
+            match property.value_type {
+                // A struct's fields, inline.
+                ValueType::Struct(id) => types.extend(self.struct_leaves(id).into_iter().map(|(value_type, _)| value_type)),
+                other => types.push(other),
+            }
+        }
         types
     }
 
@@ -17040,6 +17936,7 @@ impl Emitter {
             ValueType::Double => "ret double 0.0".to_string(),
             ValueType::Bool => "ret i1 false".to_string(),
             ValueType::Byte => "ret i8 0".to_string(),
+            ValueType::Struct(_) => format!("ret {} zeroinitializer", return_type.llvm()),
             other => format!("ret {} null", other.llvm()),
         };
         format!(
@@ -17506,10 +18403,27 @@ impl Emitter {
                     Err(self.not_indexable("indexed value", true, array.value_type))
                 }
             }
+            Expr::Member(object_expression, property_name) if matches!(self.known_type(object_expression, variables), Some(ValueType::Struct(_))) => {
+                let borrow = std::mem::take(&mut self.borrow_read);
+                let Some(ValueType::Struct(class_id)) = self.known_type(object_expression, variables) else { unreachable!("checked above") };
+                if let Some(base) = self.struct_place(object_expression, variables, body)? {
+                    let (index, _) = self.visible_struct_field(class_id, property_name)?;
+                    let value = self.load_struct_field(&base, class_id, index, body)?;
+                    // Read from memory the program can change, as a property is.
+                    return Ok(if borrow { value } else { self.retained(value, body) });
+                }
+                let value = self.emit_expression(object_expression, variables, body)?;
+                let (index, _) = self.visible_struct_field(class_id, property_name)?;
+                self.extract_struct_field(&value, class_id, index, body)
+            }
             Expr::Member(object_expression, property_name) => {
                 let borrow = std::mem::take(&mut self.borrow_read);
                 // Only a null check runs before the property is read.
                 let object = self.emit_container(object_expression, None, variables, body)?;
+                if let ValueType::Struct(class_id) = object.value_type {
+                    let (index, _) = self.visible_struct_field(class_id, property_name)?;
+                    return self.extract_struct_field(&object, class_id, index, body);
+                }
                 let class_id = match object.value_type {
                     ValueType::Class(class_id) => class_id,
                     _ => return Err(self.needs_kind(&object, "property access requires a class instance", "read with ->")),
@@ -17526,6 +18440,13 @@ impl Emitter {
                     "  {address} = getelementptr inbounds i64, ptr {}, i64 {property_index}\n",
                     object.operand
                 ));
+                if let ValueType::Struct(_) = property_type {
+                    // Inline in the object: copied out whole.
+                    let loaded = self.new_register();
+                    body.push_str(&format!("  {loaded} = load {}, ptr {address}, align 8\n", property_type.llvm()));
+                    let value = Value { value_type: property_type, operand: loaded, slot: None };
+                    return Ok(if borrow { value } else { self.retained(value, body) });
+                }
                 let encoded = self.new_register();
                 let tag = self.field_tag(class_id, property_index);
                 body.push_str(&format!("  {encoded} = load i64, ptr {address}, align 8, {tag}\n"));
@@ -17553,12 +18474,35 @@ impl Emitter {
                 }
                 Ok(if borrow { value } else { self.retained(value, body) })
             }
+            Expr::MethodCall(object_expression, method_name, arguments)
+                if matches!(self.known_type(object_expression, variables), Some(ValueType::Struct(_))) =>
+            {
+                self.call_expectation = None;
+                self.generic_expectation = None;
+                if self.explicit_type_arguments.take().is_some() {
+                    return Err(not_generic(&format!("method '{method_name}'")));
+                }
+                let (receiver, class_id, copied) = self.struct_receiver(object_expression, variables, body)?;
+                let result = self.emit_struct_method_call(&receiver, class_id, method_name, arguments, variables, body)?;
+                if copied {
+                    self.release_struct_copy(&receiver, class_id, body);
+                }
+                Ok(result)
+            }
             Expr::MethodCall(object_expression, method_name, arguments) => {
                 // Only this call, not the ones in its receiver or arguments.
                 let expectation = self.call_expectation.take();
                 let generic_expectation = self.generic_expectation.take();
                 let explicit = self.explicit_type_arguments.take();
                 let object = self.emit_expression(object_expression, variables, body)?;
+                if let ValueType::Struct(class_id) = object.value_type {
+                    // A struct that isn't stored anywhere: the method gets a
+                    // copy, which it can change and nothing sees.
+                    let copy = self.struct_copy(&object, body);
+                    let result = self.emit_struct_method_call(&copy, class_id, method_name, arguments, variables, body)?;
+                    self.release_struct_copy(&copy, class_id, body);
+                    return Ok(result);
+                }
                 let class_id = match object.value_type {
                     ValueType::Class(class_id) => class_id,
                     _ => return Err(self.needs_kind(&object, "method call requires a class instance", "used to call a method with ->")),
@@ -18036,6 +18980,9 @@ impl Emitter {
                 if self.classes[*class_id as usize].is_interface {
                     return Err(format!("cannot instantiate interface '{class}'"));
                 }
+                if self.classes[*class_id as usize].is_struct {
+                    return self.emit_new_struct(*class_id, arguments, variables, body);
+                }
                 if self.classes[*class_id as usize].is_abstract {
                     return Err(format!("cannot instantiate abstract class '{class}'"));
                 }
@@ -18156,11 +19103,8 @@ impl Emitter {
                     // during this statement, so the value is retained.
                     let value_type = variable.value_type;
                     let at = self.new_register();
-                    let bits = self.new_register();
-                    body.push_str(&format!(
-                        "  {at} = getelementptr inbounds i64, ptr {cell}, i64 {OBJECT_HEADER_FIELDS}\n  {bits} = load i64, ptr {at}, align 8\n"
-                    ));
-                    let value = self.decode_payload(value_type, &bits, body)?;
+                    body.push_str(&format!("  {at} = getelementptr inbounds i64, ptr {cell}, i64 {OBJECT_HEADER_FIELDS}\n"));
+                    let value = self.load_field(&at, value_type, body)?;
                     return Ok(self.retained(value, body));
                 }
                 match &variable.slot {
@@ -18533,6 +19477,14 @@ impl Emitter {
                     if function == "len" && matches!(arguments.as_slice(), [Expr::Variable(name)] if name.starts_with('#')))
                     || self.module_is_stdlib.get(self.current_module).copied().unwrap_or(false);
                 let collections = matches!(element_type, ValueType::Array(_) | ValueType::Map(_));
+                if let ValueType::Struct(_) = element_type {
+                    if !filled_by_compiler {
+                        let name = self.type_name(*element_type);
+                        return Err(format!(
+                            "new {name}[...] would start with {name}s that its constructor never made: start with [] and append, or use array_repeat(new {name}(...), count)"
+                        ));
+                    }
+                }
                 if self.cannot_be_null(*element_type) && !filled_by_compiler && !collections {
                     let name = self.type_name(*element_type);
                     let written = if self.element_of(*element_type).is_some() { format!("({name})") } else { name.clone() };
@@ -18827,8 +19779,44 @@ impl Emitter {
             ValueType::Void | ValueType::Null => {
                 return Err("null values cannot be stored in a map".to_string())
             }
+            ValueType::Struct(_) => {
+                // The address of a copy, for a call that uses it straight
+                // away (print, ==, a lookup). A map keeps a box instead (see
+                // encode_stored).
+                let copy = self.new_register();
+                let llvm = value.value_type.llvm();
+                self.entry_allocas.push_str(&format!("  {copy} = alloca {llvm}, align 8\n"));
+                body.push_str(&format!("  store {llvm} {}, ptr {copy}, align 8\n  {encoded} = ptrtoint ptr {copy} to i64\n", value.operand));
+            }
         }
         Ok(encoded)
+    }
+
+    /// `value` encoded for a map to keep, with the reference taken already:
+    /// a struct goes in a box of its own (an object of the struct's class,
+    /// holding the struct's references), which the map holds.
+    fn encode_stored(&mut self, value: &Value, body: &mut String) -> Result<String, String> {
+        let ValueType::Struct(id) = value.value_type else {
+            return self.encode_payload(value, body);
+        };
+        self.use_class(id);
+        let (boxed, bits) = (self.new_register(), self.new_register());
+        body.push_str(&format!(
+            "  {boxed} = call nonnull ptr @qiq_object_new(i64 {}, i64 {id})\n  store {} {}, ptr {boxed}, align 8\n  {bits} = ptrtoint ptr {boxed} to i64\n",
+            OBJECT_HEADER_FIELDS + struct_slots(id),
+            value.value_type.llvm(),
+            value.operand
+        ));
+        Ok(bits)
+    }
+
+    /// The flags for qiq_map_new of a map whose values are `value_type`:
+    /// a struct's are in boxes, which are references (see encode_stored).
+    fn map_value_flags(&self, value_type: ValueType) -> i32 {
+        if let ValueType::Struct(_) = value_type {
+            return 1 | if self.may_cycle(value_type) { 4 } else { 0 };
+        }
+        self.contents_flags(value_type)
     }
 
     fn decode_payload(
@@ -18865,6 +19853,11 @@ impl Emitter {
             )),
             ValueType::Void | ValueType::Null => {
                 return Err("map values cannot be void or null".to_string())
+            }
+            ValueType::Struct(_) => {
+                // In a box (see encode_stored): copied out.
+                let boxed = self.new_register();
+                body.push_str(&format!("  {boxed} = inttoptr i64 {encoded} to ptr\n  {decoded} = load {}, ptr {boxed}, align 8\n", value_type.llvm()));
             }
         }
         Ok(Value {
@@ -18998,6 +19991,9 @@ impl Monomorphizer<'_> {
             ValueType::OrNull(id) => {
                 let inner = self.array_types[id as usize];
                 let replaced = self.subst(inner, bindings)?;
+                if matches!(replaced, ValueType::Struct(_)) {
+                    return Err("a struct can't be a type argument where the generic code uses ?T: a struct can't be null yet".to_string());
+                }
                 if replaced == inner { value_type } else { or_null_type_of(self.array_types, replaced) }
             }
             ValueType::Map(id) => {
@@ -19497,6 +20493,10 @@ impl Monomorphizer<'_> {
 fn emit_llvm(program: &Program) -> Result<String, String> {
     let mut program = program.clone();
     Monomorphizer::run(&mut program)?;
+    register_struct_layouts(&program.classes).map_err(|(module, error)| match program.modules.get(module as usize) {
+        Some(module) if !module.path.is_empty() => format!("{}:{error}", module.path),
+        _ => error,
+    })?;
     let program = &program;
     let signatures = program
         .functions
@@ -19838,6 +20838,114 @@ fn is_pure(expression: &Expr) -> bool {
 // `?User` for "User", `?(int[])` for "int[]": the ? form of a type, as it's written.
 fn maybe_name(name: &str) -> String {
     if name.ends_with(']') { format!("?({name})") } else { format!("?{name}") }
+}
+
+thread_local! {
+    /// The number of 8-byte slots each struct's value takes, by class id
+    /// (see register_struct_layouts): set before code is emitted, so a
+    /// ValueType::Struct knows its LLVM type and size without the class
+    /// table. Per thread, since tests compile programs in parallel.
+    static STRUCT_SLOTS: std::cell::RefCell<HashMap<u32, usize>> = std::cell::RefCell::new(HashMap::new());
+}
+
+/// The slots of struct `id`'s value (see STRUCT_SLOTS).
+fn struct_slots(id: u32) -> usize {
+    STRUCT_SLOTS.with(|slots| *slots.borrow().get(&id).unwrap_or_else(|| panic!("internal error: struct {id} has no layout")))
+}
+
+/// `[N x i64]`, the LLVM type of a struct of N slots. Interned, so
+/// ValueType::llvm can return it as a &'static str.
+/// An entry of `temporaries` or `owned_slots` for a struct holding
+/// references (the others are a reference's operand or slot): the operand
+/// or slot, and the struct's id after a \u{1}.
+fn struct_entry(operand: &str, id: u32) -> String {
+    format!("{operand}\u{1}{id}")
+}
+
+/// An entry's operand or slot, and its struct's id when it's a struct's.
+fn split_entry(entry: &str) -> (&str, Option<u32>) {
+    match entry.split_once('\u{1}') {
+        Some((operand, id)) => (operand, id.parse().ok()),
+        None => (entry, None),
+    }
+}
+
+/// The line that releases an entry of `temporaries` (whose struct's
+/// release function `own` asked for).
+fn release_text(entry: &str) -> String {
+    match split_entry(entry) {
+        (operand, Some(id)) => format!("  call void @qiq.struct.release.{id}({} {operand})\n", ValueType::Struct(id).llvm()),
+        (operand, None) => format!("  call void @qiq_release(ptr {operand})\n"),
+    }
+}
+
+/// The slots a field of `value_type` takes in an object: a struct's are
+/// inline, one per slot of the struct.
+fn field_slots(value_type: ValueType) -> usize {
+    match value_type {
+        ValueType::Struct(id) => struct_slots(id),
+        _ => 1,
+    }
+}
+
+fn struct_llvm_type(slots: usize) -> &'static str {
+    thread_local! {
+        static TYPES: std::cell::RefCell<HashMap<usize, &'static str>> = std::cell::RefCell::new(HashMap::new());
+    }
+    TYPES.with(|types| *types.borrow_mut().entry(slots).or_insert_with(|| Box::leak(format!("[{slots} x i64]").into_boxed_str())))
+}
+
+/// Works out how many slots each struct takes, and records it (see
+/// STRUCT_SLOTS): one per field, and a struct field's own slots in place.
+/// A struct that contains itself, directly or through other structs, has
+/// no size: that's an error, which names the fields on the way round.
+fn register_struct_layouts(classes: &[ClassDef]) -> Result<(), (u32, String)> {
+    fn slots_of(id: u32, classes: &[ClassDef], done: &mut HashMap<u32, usize>, path: &mut Vec<(u32, String)>) -> Result<usize, (u32, String)> {
+        if let Some(&slots) = done.get(&id) {
+            return Ok(slots);
+        }
+        if let Some(start) = path.iter().position(|(on_path, _)| *on_path == id) {
+            let mut route: Vec<String> = path[start..].iter().map(|(owner, field)| format!("{}->{field}", classes[*owner as usize].name)).collect();
+            route.push(classes[id as usize].name.clone());
+            let class = &classes[id as usize];
+            let mut text = route[0].clone();
+            for step in &route[1..] {
+                let article = if step.starts_with(['A', 'E', 'I', 'O', 'U', 'a', 'e', 'i', 'o', 'u']) { "an" } else { "a" };
+                text.push_str(&format!(" is {article} {step}"));
+            }
+            return Err((
+                class.module,
+                format!(
+                    "{}:{}: struct '{}' contains itself ({text}), so it would never end; make one of them a class, or the field an array",
+                    class.line, class.column, class.name
+                ),
+            ));
+        }
+        let mut total = 0;
+        for property in &classes[id as usize].properties {
+            total += match property.value_type {
+                ValueType::Struct(field) => {
+                    path.push((id, property.name.clone()));
+                    let slots = slots_of(field, classes, done, path)?;
+                    path.pop();
+                    slots
+                }
+                _ => 1,
+            };
+        }
+        // An empty struct still takes a slot, so its arrays have a size.
+        let total = total.max(1);
+        done.insert(id, total);
+        Ok(total)
+    }
+    let mut done = HashMap::new();
+    for (id, class) in classes.iter().enumerate() {
+        if class.is_struct {
+            slots_of(id as u32, classes, &mut done, &mut Vec::new())?;
+        }
+    }
+    STRUCT_SLOTS.with(|slots| *slots.borrow_mut() = done);
+    Ok(())
 }
 
 fn is_reference(value_type: ValueType) -> bool {
@@ -21321,6 +22429,7 @@ impl<'a> Loader<'a> {
             class_names,
             classes: std::mem::take(&mut self.classes),
             reserved_arity: HashMap::new(),
+            reserved_structs: HashSet::new(),
             pending_relations: Vec::new(),
             module: id,
             module_tag: tag,
@@ -25382,6 +26491,17 @@ mod tests {
     }
 
     #[test]
+    fn struct_fields_in_arrays_are_tagged_as_elements() {
+        // Changing a struct in an array doesn't change the array's header,
+        // so the field's load and store carry the element tag.
+        let ir = compile_source("struct P { public double x = 0.0; public double y = 0.0; } function step(P[] ps): void { ps[0]->y += ps[0]->x; } P q = new P(); q->x = 1.0; step([q]);").unwrap();
+        let step = &ir[ir.find("define void @step(").unwrap()..];
+        let step = &step[..step.find("\n}\n").unwrap()];
+        assert!(step.contains("= load i64, ptr %v") && step.contains("align 8, !tbaa !9002\n"), "{step}");
+        assert!(step.contains("store i64 ") && step.matches(", !tbaa !9002").count() >= 3, "{step}");
+    }
+
+    #[test]
     fn array_accesses_tell_llvm_what_it_needs_to_vectorize_loops() {
         // The print keeps the loop from caching the arrays (see the next test),
         // so each access loads the header itself.
@@ -25605,7 +26725,6 @@ mod tests {
         let reserved = "is reserved for a future version of qiq, so it can't be used as a name, except of a method or property";
         let cases = [
             ("function yield(): int { return 1; }", "'yield' "),
-            ("class struct {}", "'struct' "),
             ("function f(int trait): int { return 1; }", "'trait' "),
             ("int x = yield;", "'yield' "),
             ("import trait from \"std/os\";", "'trait' "),
@@ -25614,6 +26733,8 @@ mod tests {
             let error = compile_source(source).unwrap_err();
             assert!(error.contains(&format!("{message}{reserved}")), "{source}: got '{error}'");
         }
+        // struct is a keyword since 1.1, as class is.
+        assert!(compile_source("class struct {}").unwrap_err().contains("expected class name"));
         // Members can have them as names, as with the other keywords.
         assert!(compile_source("class A { public int struct = 1; function yield(): int { return this->struct; } static function trait(): int { return 2; } } print(new A()->yield(), A::trait());").is_ok());
         // Contextual keywords stay names, but not of classes or type parameters.

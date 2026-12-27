@@ -1,0 +1,264 @@
+// Structs: values copied on assignment, passing and returning; fields and
+// methods; == by fields; arrays that hold them inline; struct fields in
+// classes; and structs holding references (strings, arrays, objects).
+
+import Deque from "std/collections";
+import csv_encode from "std/csv";
+import csv_decode from "std/csv";
+
+struct Vec2 {
+    public double x;
+    public double y;
+    function __construct(double x, double y) { this->x = x; this->y = y; }
+    function length2(): double { return this->x * this->x + this->y * this->y; }
+    function scale(double k): void { this->x = this->x * k; this->y *= k; }
+    function add(Vec2 other): Vec2 { return new Vec2(this->x + other->x, this->y + other->y); }
+}
+
+struct Body {
+    public Vec2 position;
+    public Vec2 velocity;
+    public int id;
+    function __construct(Vec2 position, int id) {
+        this->position = position;
+        this->velocity = new Vec2(0.0, 0.0);
+        this->id = id;
+    }
+}
+
+function moved(Vec2 v): Vec2 {
+    v->x += 1.0;
+    return v;
+}
+
+// Copies, nested fields, methods that change the struct they're called on.
+Vec2 a = new Vec2(3.0, 4.0);
+Vec2 b = a;
+b->x = 10.0;
+println(a->x, b->x, a->length2());
+a->scale(2.0);
+println(a->x, a->y);
+Body body = new Body(new Vec2(1.0, 2.0), 7);
+body->velocity->x += 5.0;
+body->position = a;
+a->x = 0.0;
+println(body->position->x, body->velocity->x, body->id);
+println(new Vec2(1.0, 1.0)->length2(), a == b, a == a, a != b);
+Vec2 c = moved(a);
+println(a->x, c->x);
+
+// Arrays hold structs inline.
+struct P {
+    public int x;
+    public int y = 7;
+    function __construct(int x) { this->x = x; }
+    function bump(): void { this->x += 100; }
+}
+P[] ps = [new P(1), new P(2)];
+ps[0]->x = 9;
+ps[1]->bump();
+P q = ps[0];
+q->y = 50;
+println(len(ps), ps[0]->x, ps[0]->y, ps[1]->x, q->y);
+foreach (ps as p) { println(p->x + p->y); }
+P[] grown = [];
+for (int i = 0; i < 5; i++) { grown[] = new P(i); }
+P popped = array_pop(grown);
+array_unshift(grown, new P(-1));
+println(len(grown), popped->x, grown[0]->x, array_shift(grown)->x, grown[3]->x);
+P[] three = [new P(2), new P(3), new P(1)];
+P[] sorted = usort(three, fn(l, r) => l->x - r->x);
+println(sorted[0]->x, sorted[2]->x, array_reverse(three)[0]->x, array_slice(three, 1)[0]->x, three[1:][1]->x);
+println(in_array(three, new P(3)), array_search(three, new P(1)), in_array(three, new P(5)));
+P[] repeated = array_repeat(new P(4), 3);
+repeated[0]->x = 1;
+println(repeated[0]->x, repeated[2]->x, repeated[2]->y);
+P[][] grid = [[new P(1)]];
+grid[0][0]->x = 4;
+println(grid[0][0]->x);
+
+// Struct fields in classes are inline too.
+class Particle {
+    public string name;
+    public Vec2 position;
+    public Vec2 velocity;
+    public int steps = 0;
+    function __construct(string name, Vec2 position) {
+        this->name = name;
+        this->position = position;
+        this->velocity = new Vec2(1.0, 0.5);
+    }
+    function step(): void {
+        this->position = this->position->add(this->velocity);
+        this->steps++;
+        this->velocity->y -= 0.25;
+    }
+}
+class Tagged extends Particle {
+    public Vec2 extra;
+    function __construct() {
+        parent::__construct("t", new Vec2(9.0, 9.0));
+        this->extra = new Vec2(-1.0, -2.0);
+    }
+}
+Particle particle = new Particle("a", new Vec2(0.0, 0.0));
+particle->step();
+particle->step();
+println(particle->name, particle->position->x, particle->position->y, particle->velocity->y, particle->steps);
+particle->position->x = 100.0;
+Vec2 copy = particle->position;
+copy->y = 7.0;
+println(particle->position->x, particle->position->y, copy->y);
+Tagged tagged = new Tagged();
+tagged->step();
+println(tagged->name, tagged->position->x, tagged->extra->x, tagged->extra->y, tagged->steps);
+
+// Generic classes and the standard library's containers.
+class Box<T> {
+    public T value;
+    function __construct(T value) { this->value = value; }
+    function get(): T { return this->value; }
+}
+Box<P> box = new Box<P>(new P(5));
+box->value->x = 6;
+println(box->get()->x, box->value->y);
+Deque<P> deque = new Deque<P>();
+deque->pushBack(new P(1));
+deque->pushBack(new P(2));
+println(deque->popFront()->x, deque->size());
+
+// Structs holding references.
+class Tag {
+    public string label;
+    function __construct(string label) { this->label = label; }
+}
+struct Person {
+    public string name;
+    public int age;
+    public string[] nicknames = [];
+    public Tag tag;
+    function __construct(string name, int age) {
+        this->name = name;
+        this->age = age;
+        this->tag = new Tag("t-" + name);
+    }
+    function rename(string to): void { this->name = to; }
+    function greeting(): string { return "hi " + this->name; }
+}
+function older(Person p): Person {
+    p->age += 1;
+    p->name = p->name + "!";
+    return p;
+}
+function build(int i): Person { return new Person("p" + to_string(i), i); }
+Person ada = new Person("ada", 36);
+Person bob = ada;
+bob->rename("bob");
+// A copy has the same array: arrays are shared, as they always are.
+bob->nicknames[] = "b";
+println(ada->name, bob->name, len(ada->nicknames), len(bob->nicknames), ada->tag->label);
+Person aged = older(ada);
+println(ada->name, ada->age, aged->name, aged->age);
+// Each Tag is a different object, so two builds aren't ==.
+println(new Person("x", 1)->greeting(), build(5)->name, ada == bob, ada == ada, build(2) == build(2));
+Person[] people = [];
+for (int i = 0; i < 100; i++) { people[] = build(i); }
+people[3] = ada;
+people[4]->rename("four");
+Person last = array_pop(people);
+Person first = array_shift(people);
+array_unshift(people, aged);
+println(len(people), people[0]->name, people[3]->name, people[4]->name, last->name, first->name);
+Person[] oldest = usort(people, fn(l, r) => r->age - l->age);
+Person[] few = array_slice(oldest, 0, 3);
+println(oldest[0]->name, few[2]->name, array_reverse(few)[0]->name, in_array(people, ada), array_search(people, bob));
+foreach (people as i => person) {
+    if (i < 2) { println(person->greeting()); }
+}
+class Holder {
+    public Person who;
+    function __construct(Person who) { this->who = who; }
+}
+Holder holder = new Holder(ada);
+holder->who->rename("held");
+holder->who = build(77);
+println(ada->name, holder->who->name, holder->who->tag->label);
+ada = build(1);
+ada = build(2);
+println(ada->name);
+
+// Maps hold each struct in a box of its own; changes through the map stay.
+map[string, Vec2] places = {"home" => new Vec2(1.0, 2.0)};
+places["work"] = new Vec2(3.0, 4.0);
+places["home"]->x = 9.0;
+Vec2 home = places["home"];
+home->y = 0.0;
+println(places, home, map_values(places)[1]);
+// map_merge and map_filter make maps of their own: changing one leaves the other.
+map[string, Vec2] merged = map_merge(places, {"gym" => new Vec2(5.0, 5.0)});
+merged["home"]->x = -1.0;
+map[string, Vec2] kept = map_filter(places, fn(name, place) => place->x > 5.0);
+kept["home"]->y = 7.0;
+println(places["home"], merged["home"], kept, in_map(places, new Vec2(3.0, 4.0)));
+
+// Closures capture a struct by value; a struct method's closure copies this.
+Vec2 captured = new Vec2(1.0, 1.0);
+function(): double scaled = fn() => captured->length2();
+captured->x = 5.0;
+println(scaled(), captured->length2());
+struct Counter {
+    public int n = 0;
+    function adder(): function(int): int { return fn(int k) => this->n + k; }
+}
+Counter counter = new Counter();
+counter->n = 10;
+function(int): int add = counter->adder();
+counter->n = 20;
+println(add(1), counter->n);
+(Vec2, string) pair = (new Vec2(0.5, 0.25), "pair");
+println(pair, pair[0]->x);
+
+// Static properties and constants.
+struct Config {
+    public string name;
+    public int retries;
+    function __construct(string name, int retries) { this->name = name; this->retries = retries; }
+}
+class Settings {
+    public static Config current = new Config("default", 3);
+    const int LIMIT = 5;
+}
+Settings::current->retries = 4;
+Config saved = Settings::current;
+Settings::current = new Config("custom", Settings::LIMIT);
+println(saved, Settings::current);
+
+// JSON and CSV, by field.
+struct Row {
+    public string name;
+    public int age;
+    public ?string note;
+    function __construct(string name, int age, ?string note) { this->name = name; this->age = age; this->note = note; }
+}
+Row[] rows = [new Row("ada", 36, null), new Row("bob", 41, "on, call")];
+string text = json_encode(rows);
+println(text);
+Row[] decoded = json_decode(text);
+println(decoded, decoded == rows);
+class Trip {
+    public string title;
+    public Vec2[] stops;
+    function __construct(string title, Vec2[] stops) { this->title = title; this->stops = stops; }
+}
+Trip trip = json_decode("{\"title\": \"loop\", \"stops\": [{\"x\": 1, \"y\": 2}, {\"x\": 3.5, \"y\": -1}]}");
+println(trip->title, trip->stops, json_encode(trip));
+try {
+    Vec2[] broken = json_decode("[{\"x\": 1, \"y\": \"two\"}]");
+    println(broken);
+} catch (JsonException e) {
+    println(e->getMessage());
+}
+string table = csv_encode(rows);
+print(table);
+Row[] read = csv_decode(table);
+println(read);

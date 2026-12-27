@@ -473,6 +473,8 @@ static void qiq_drop(QiqCount *count) {
             void **elements = QIQ_ARRAY_DATA(value);
             int64_t length = QIQ_ARRAY_LENGTH(value);
             for (int64_t index = 0; index < length; index++) qiq_release(elements[index]);
+        } else if (QIQ_FULL(count)->flags & QIQ_ELEMENTS_ARE_STRUCTS) {
+            qiq_struct_elements_release(QIQ_ARRAY_STRUCT_MASK(value), QIQ_ARRAY_DATA(value), QIQ_ARRAY_LENGTH(value));
         }
         qiq_array_free_storage(value);
     } else if (QIQ_IS(count, QIQ_KIND_MAP)) {
@@ -612,7 +614,18 @@ static void qiq_children(QiqCount *count) {
             if (fields[field] == '2' && child != NULL) qiq_visit(QIQ_COUNT(child));
         }
     } else if (QIQ_IS(count, QIQ_KIND_ARRAY)) {
-        if (count->kind & QIQ_MAY_CYCLE) {
+        if ((count->kind & QIQ_MAY_CYCLE) && (QIQ_FULL(count)->flags & QIQ_ELEMENTS_ARE_STRUCTS)) {
+            // The slots of each element that can be part of a cycle.
+            const char *mask = QIQ_ARRAY_STRUCT_MASK(value);
+            size_t slots = strlen(mask);
+            uint64_t *element = QIQ_ARRAY_DATA(value);
+            for (int64_t index = 0; index < QIQ_ARRAY_LENGTH(value); index++, element += slots) {
+                for (size_t slot = 0; slot < slots; slot++) {
+                    void *child = (void *)(uintptr_t)element[slot];
+                    if (mask[slot] == '2' && child != NULL) qiq_visit(QIQ_COUNT(child));
+                }
+            }
+        } else if (count->kind & QIQ_MAY_CYCLE) {
             void **elements = QIQ_ARRAY_DATA(value);
             int64_t length = QIQ_ARRAY_LENGTH(value);
             for (int64_t index = 0; index < length; index++) {
@@ -728,6 +741,16 @@ static void qiq_free_collected(QiqCount *count) {
             void **elements = QIQ_ARRAY_DATA(value);
             int64_t length = QIQ_ARRAY_LENGTH(value);
             for (int64_t index = 0; index < length; index++) qiq_release(elements[index]);
+        } else if (QIQ_FULL(count)->flags & QIQ_ELEMENTS_ARE_STRUCTS) {
+            // Only the references that can't be part of a cycle, as for an object's fields.
+            const char *mask = QIQ_ARRAY_STRUCT_MASK(value);
+            size_t slots = strlen(mask);
+            uint64_t *element = QIQ_ARRAY_DATA(value);
+            for (int64_t index = 0; index < QIQ_ARRAY_LENGTH(value); index++, element += slots) {
+                for (size_t slot = 0; slot < slots; slot++) {
+                    if (mask[slot] == '1') qiq_release((void *)(uintptr_t)element[slot]);
+                }
+            }
         }
         qiq_array_free_storage(value);
     } else if (QIQ_IS(count, QIQ_KIND_MAP)) {

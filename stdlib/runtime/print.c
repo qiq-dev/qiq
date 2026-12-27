@@ -47,6 +47,7 @@ static const char *qiq_skip_type(const char *descriptor) {
     case 'a': return qiq_skip_type(descriptor + 1);
     case 'm': return qiq_skip_type(qiq_skip_type(descriptor + 1));
     case 'N': return descriptor + 2;
+    case 'S': return QIQ_STRUCT_DESCRIPTOR_END(descriptor);
     case '(': {
         // A tuple: its values' types, then ')'.
         const char *cursor = descriptor + 1;
@@ -58,10 +59,11 @@ static const char *qiq_skip_type(const char *descriptor) {
 }
 
 // Bytes an array element of this type occupies (see ValueType::size_bytes).
-static size_t qiq_element_size(char type) {
-    switch (type) {
+static size_t qiq_element_size(const char *type) {
+    switch (*type) {
     case 'b':
     case 'y': return 1;
+    case 'S': return 8 * QIQ_STRUCT_SLOTS(QIQ_STRUCT_DESCRIPTOR_CLASS(type));
     default: return 8;
     }
 }
@@ -71,6 +73,8 @@ static uint64_t qiq_read_element(const char *data, char type) {
     switch (type) {
     case 'b': return *(const uint8_t *)data != 0;
     case 'y': return *(const uint8_t *)data;
+    // A struct: where it is.
+    case 'S': return (uint64_t)(uintptr_t)data;
     default: {
         uint64_t bits;
         memcpy(&bits, data, sizeof bits);
@@ -131,15 +135,29 @@ static void qiq_write_value(const char *descriptor, uint64_t bits, int nested) {
         qiq_write_value(descriptor + 1, QIQ_BOX_VALUE(pointer), nested);
         return;
     case '(': {
-        // A tuple: an object whose fields are its values.
+        // A tuple: an object whose fields are its values (a struct's
+        // inline, in slots of their own).
         const uint64_t *fields = (const uint64_t *)pointer;
         fputc('(', qiq_out);
-        int index = 0;
-        for (const char *element = descriptor + 1; *element != ')'; element = qiq_skip_type(element), index++) {
-            if (index > 0) fputs(", ", qiq_out);
-            qiq_write_value(element, fields[index], 1);
+        size_t slot = 0;
+        for (const char *element = descriptor + 1; *element != ')'; element = qiq_skip_type(element)) {
+            if (element != descriptor + 1) fputs(", ", qiq_out);
+            if (*element == 'S') {
+                qiq_write_value(element, (uint64_t)(uintptr_t)&fields[slot], 1);
+                slot += QIQ_STRUCT_SLOTS(QIQ_STRUCT_DESCRIPTOR_CLASS(element));
+            } else {
+                qiq_write_value(element, fields[slot++], 1);
+            }
         }
         fputc(')', qiq_out);
+        return;
+    }
+    case 'S': {
+        // A struct: Name(fields), its fields' types from qiq_class_values.
+        const char *values = qiq_class_values[QIQ_STRUCT_DESCRIPTOR_CLASS(descriptor)];
+        const char *types = strchr(values, '|');
+        fwrite(values, 1, (size_t)(types - values), qiq_out);
+        qiq_write_value(types + 1, bits, 1);
         return;
     }
     case 's':
@@ -168,7 +186,7 @@ static void qiq_write_value(const char *descriptor, uint64_t bits, int nested) {
     }
     case 'a': {
         const char *element = descriptor + 1;
-        size_t size = qiq_element_size(*element);
+        size_t size = qiq_element_size(element);
         const char *data = QIQ_ARRAY_DATA(pointer);
         int64_t length = QIQ_ARRAY_LENGTH(pointer);
         fputc('[', qiq_out);

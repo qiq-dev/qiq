@@ -499,8 +499,9 @@ static size_t qiq_csv_properties(int64_t class_id, QiqCsvProperty *properties, s
 }
 
 static int64_t qiq_csv_class(const char *descriptor) {
-    // "ao<class id>", with a "V" before either when they can't be null.
-    while (*descriptor == 'V' || *descriptor == 'a' || *descriptor == 'o') descriptor++;
+    // "ao<class id>", with a "V" before either when they can't be null, or
+    // "aS<class id>;" for structs.
+    while (*descriptor == 'V' || *descriptor == 'a' || *descriptor == 'o' || *descriptor == 'S') descriptor++;
     return strtoll(descriptor, NULL, 10);
 }
 
@@ -685,9 +686,13 @@ QIQ_GUARDED(char *, qiq_csv_encode, NULL, (void *objects, const char *descriptor
     }
     qiq_csv_add(&out, line_ending, strlen(line_ending));
     void **data = QIQ_ARRAY_DATA(objects);
+    // Structs are inline, each its slots.
+    const char *element = descriptor + (descriptor[0] == 'V') + 1;
+    if (*element == 'V') element++;
+    size_t struct_slots = *element == 'S' ? QIQ_STRUCT_SLOTS(QIQ_STRUCT_DESCRIPTOR_CLASS(element)) : 0;
     QiqCsvText field = {0};
     for (int64_t row = 0; row < QIQ_ARRAY_LENGTH(objects); row++) {
-        const uint64_t *slots = data[row];
+        const uint64_t *slots = struct_slots > 0 ? (const uint64_t *)data + row * (int64_t)struct_slots : data[row];
         if (slots == NULL) {
             free(out.data);
             free(field.data);

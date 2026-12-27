@@ -219,6 +219,26 @@ _Static_assert(sizeof(QiqCount) == 8, "QiqCount must stay 8 bytes");
 // Flags, in a QiqHeader's `flags`.
 // Array flag: the elements are references (strings, arrays, objects, ...).
 #define QIQ_ELEMENTS_ARE_REFERENCES 1u
+// Array flag: the elements are structs holding references. The header's
+// `hash` (a string's only) holds the struct's class id, whose
+// qiq_class_reference_fields mask says which of each element's 8-byte slots
+// are references, as for an object of the class.
+#define QIQ_ELEMENTS_ARE_STRUCTS 8u
+// The struct class id an array with QIQ_ELEMENTS_ARE_STRUCTS takes from the
+// compiler, in `references` above the flags.
+#define QIQ_STRUCT_ID_SHIFT 8
+extern const char *const qiq_class_reference_fields[];
+#define QIQ_ARRAY_STRUCT_MASK(array) (qiq_class_reference_fields[QIQ_HEADER(array)->hash])
+// A struct in a type descriptor (print.c, map.c) is 'S', its class id, and
+// ';'; its payload is the address of its slots, as many as its mask has
+// characters (one at least: an empty struct takes one).
+#define QIQ_STRUCT_DESCRIPTOR_CLASS(descriptor) ((int64_t)strtoll((descriptor) + 1, NULL, 10))
+#define QIQ_STRUCT_DESCRIPTOR_END(descriptor) (strchr((descriptor), ';') + 1)
+#define QIQ_STRUCT_SLOTS(class_id) (strlen(qiq_class_reference_fields[class_id]) > 0 ? strlen(qiq_class_reference_fields[class_id]) : 1)
+// Retains or releases the references in `count` struct elements at `data`,
+// by `mask` (one character per slot of an element, as above).
+void qiq_struct_elements_retain(const char *mask, void *data, int64_t count);
+void qiq_struct_elements_release(const char *mask, void *data, int64_t count);
 // Map flags.
 #define QIQ_KEYS_ARE_REFERENCES 1u
 #define QIQ_VALUES_ARE_REFERENCES 2u

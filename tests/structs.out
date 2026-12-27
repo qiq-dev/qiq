@@ -1,0 +1,41 @@
+3 10 25
+6 8
+6 5 7
+2 false true true
+0 1
+2 9 7 102 50
+16
+109
+5 4 -1 -1 3
+1 3 1 3 1
+true 2 false
+1 4 7
+4
+a 2 0.75 0 2
+100 0.75 7
+t 10 -1 -2 1
+6 7
+1 1
+ada bob 1 1 t-ada
+ada 36 ada! 37
+hi x p5 false true false
+99 ada! ada four p99 p0
+p98 p96 p96 true -1
+hi ada!
+hi p1
+ada p77 t-p77
+p2
+{"home" => Vec2(9, 2), "work" => Vec2(3, 4)} Vec2(9, 0) Vec2(3, 4)
+Vec2(9, 2) Vec2(-1, 2) {"home" => Vec2(9, 7)} true
+2 26
+11 20
+(Vec2(0.5, 0.25), "pair") 0.5
+Config("default", 4) Config("custom", 5)
+[{"name":"ada","age":36,"note":null},{"name":"bob","age":41,"note":"on, call"}]
+[Row("ada", 36, null), Row("bob", 41, "on, call")] true
+loop [Vec2(1, 2), Vec2(3.5, -1)] {"title":"loop","stops":[{"x":1,"y":2},{"x":3.5,"y":-1}]}
+$[0].y: expected double, found a string
+name,age,note
+ada,36,
+bob,41,"on, call"
+[Row("ada", 36, null), Row("bob", 41, "on, call")]

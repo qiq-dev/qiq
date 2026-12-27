@@ -1,0 +1,144 @@
+<!-- title: Structs -->
+<h1>Structs</h1>
+<p>A struct is a value with fields, like a small class, but it's copied where an object would be shared. Assigning a struct, passing it to a function, or returning it copies its fields. An array of structs stores them one after another, with no object for each element, so reading an element doesn't follow a pointer. Points, vectors, colours, money amounts, and other small records that are passed around by value are good structs.</p>
+
+```qiq
+import sqrt from "std/math";
+
+struct Point {
+    function __construct(public double x, public double y) {}
+
+    function length(): double {
+        return sqrt(this->x * this->x + this->y * this->y);
+    }
+}
+
+Point a = new Point(3.0, 4.0);
+Point b = a;
+b->x = 0.0;
+println(a, b, a->length());
+```
+```output
+Point(3, 4) Point(0, 4) 5
+```
+
+<p>A struct is declared, created, and used as a class is: fields with types, visibility, defaults, and <code>readonly</code>, a constructor named <code>__construct</code> (with promoted parameters), methods, static methods, and constants. <code>new Point(3.0, 4.0)</code> makes one, and <code>-&gt;</code> reads its fields and calls its methods. A field without a modifier is private, as in a class. What's different:</p>
+<ul>
+<li>A struct is copied on assignment, when it's passed or returned, and when it's stored in an array, a map, or another value's field. Changing the copy leaves the original as it was.</li>
+<li>A struct can't be <code>null</code>, and there's no <code>?Point</code> yet. For a value that may be missing, give the struct a field that says whether it's set, or use a class.</li>
+<li>A struct can't extend a class or another struct, or implement an interface, and it can't be abstract or final. It has no subtypes, so <code>instanceof</code> doesn't apply.</li>
+<li><code>==</code> compares the fields, one by one.</li>
+<li>Printing a struct prints its name and its fields, in the order they're declared.</li>
+</ul>
+
+<h2>Changing a struct</h2>
+<p><code>a-&gt;x = 1.0</code> changes the struct in variable <code>a</code>. A method can change <code>this</code>, which changes the struct it was called on, wherever that is: a variable, an array element, a field, or a map value.</p>
+
+```qiq
+struct Counter {
+    public int count = 0;
+
+    function bump(): void {
+        this->count++;
+    }
+}
+
+Counter[] counters = [new Counter(), new Counter()];
+counters[1]->bump();
+counters[1]->bump();
+Counter c = counters[1];
+c->bump();
+println(counters, c);
+```
+```output
+[Counter(0), Counter(2)] Counter(3)
+```
+
+<p>A struct that isn't stored anywhere, such as a function's result, can't have its fields set: <code>make()-&gt;x = 1</code> is an error, as the change would be lost. Store it in a variable first. The variable of a <code>foreach</code> loop is a copy of the element, so setting its fields is an error too; set <code>array[index]-&gt;field</code> instead.</p>
+
+<h2>Fields that are references</h2>
+<p>A struct's fields can be of any type: numbers, strings, arrays, maps, objects, functions, other structs, and <code>?</code> types. Copying a struct copies each field as an assignment would, so an array or object in a field is shared by the copies, since <a href="arrays.html">arrays</a> and objects are references:</p>
+
+```qiq
+struct Team {
+    function __construct(public string name, public string[] members) {}
+}
+
+Team red = new Team("red", ["ada"]);
+Team blue = red;
+blue->name = "blue";
+blue->members[] = "bob";
+println(red, blue);
+```
+```output
+Team("red", ["ada", "bob"]) Team("blue", ["ada", "bob"])
+```
+
+<p>A struct can hold another struct, whose fields are then stored in place. It can't contain itself, directly or through other structs, as it would have no end: make one of them a class, or the field an array.</p>
+
+<h2>Arrays of structs</h2>
+<p>An array of structs holds the structs themselves. Appending, <code>array_pop</code>, <code>array_slice</code>, <code>usort</code>, and the other array functions copy them in and out. <code>new Point[10]</code> is an error, since it would hold Points that the constructor never made: start with <code>[]</code> and append, or use <code>array_repeat(new Point(0.0, 0.0), 10)</code>.</p>
+
+```qiq
+struct Body {
+    function __construct(public double x, public double speed) {}
+}
+
+Body[] bodies = [];
+for (int i = 0; i < 3; i++) {
+    bodies[] = new Body(0.0, to_double(i + 1));
+}
+for (int step = 0; step < 10; step++) {
+    for (int i = 0; i < len(bodies); i++) {
+        bodies[i]->x += bodies[i]->speed;
+    }
+}
+Body[] fastest = usort(bodies, fn(a, b) => b->speed > a->speed ? 1 : -1);
+println(bodies, fastest[0]);
+```
+```output
+[Body(10, 1), Body(20, 2), Body(30, 3)] Body(30, 3)
+```
+
+<p><code>in_array</code> and <code>array_search</code> compare the fields. <code>array_find</code>, <code>array_unique</code>, and <code>sort</code> don't work on arrays of structs yet: use <code>array_find_index</code>, which gives -1 when nothing matches, and <code>usort</code>.</p>
+
+<h2>Structs in classes, maps, and generics</h2>
+<p>A class can have struct fields, stored inline in its objects, and so can a <a href="static.html">static property</a>, whose default may be <code>new</code> and the struct with literal arguments. A map's values can be structs; <code>map[key]-&gt;field = value</code> changes the one in the map. A struct can't be a map key. Structs work as type arguments of <a href="generics.html">generic</a> classes and functions, such as <code>ArrayList&lt;Point&gt;</code> and <code>Deque&lt;Point&gt;</code>, except where the generic code uses <code>?T</code>, since a struct can't be null.</p>
+
+```qiq
+struct Money {
+    function __construct(public int cents, public string currency) {}
+}
+
+class Account {
+    public static Money limit = new Money(100000, "EUR");
+    function __construct(public string owner, public Money balance) {}
+}
+
+map[string, Money] prices = {"tea" => new Money(250, "EUR")};
+prices["tea"]->cents += 20;
+Account account = new Account("ada", prices["tea"]);
+account->balance->cents = 0;
+println(prices, account->balance, Account::limit);
+```
+```output
+{"tea" => Money(270, "EUR")} Money(0, "EUR") Money(100000, "EUR")
+```
+
+<h2>JSON and CSV</h2>
+<p><a href="function.json_encode.html"><code>json_encode</code></a> writes a struct as an object of its public fields, as it writes an object, and <a href="function.json_decode.html"><code>json_decode</code></a> reads one back, without calling the constructor. A field the JSON doesn't mention keeps its default; one without a default is zero, <code>false</code>, <code>null</code>, or empty, and a string or struct field without a default must be in the JSON. <code>csv_encode</code> and <code>csv_decode</code> take arrays of structs too, with a column for each public field.</p>
+
+```qiq
+struct Stop {
+    function __construct(public string name, public double km) {}
+}
+
+string text = json_encode([new Stop("start", 0.0), new Stop("lake", 4.5)]);
+println(text);
+Stop[] stops = json_decode(text);
+println(stops[1]);
+```
+```output
+[{"name":"start","km":0},{"name":"lake","km":4.5}]
+Stop("lake", 4.5)
+```

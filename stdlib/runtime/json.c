@@ -56,6 +56,7 @@ static const char *qiq_skip_descriptor(const char *descriptor) {
     case 'm':
         return qiq_skip_descriptor(qiq_skip_descriptor(descriptor + 1));
     case 'o':
+    case 'S':
         return strchr(descriptor, ';') + 1;
     case 't': {
         // A tuple: "t<class id>;", its values' types, then ')'.
@@ -79,30 +80,71 @@ static bool qiq_is_reference_descriptor(char kind) {
     return kind == 's' || kind == 'c' || kind == 'a' || kind == 'm' || kind == 'o' || kind == 'N' || kind == 't' || kind == 'V';
 }
 
-// Whether values of this type can be part of a cycle: it can hold an object.
+// Whether values of this type can be part of a cycle: it can hold an object
+// (a struct can, when one of its slots can).
 static bool qiq_descriptor_may_cycle(const char *descriptor) {
     const char *end = qiq_skip_descriptor(descriptor);
-    return memchr(descriptor, 'o', (size_t)(end - descriptor)) != NULL;
+    for (const char *cursor = descriptor; cursor < end; cursor++) {
+        if (*cursor == 'o') return true;
+        if (*cursor == 'S') {
+            if (strchr(qiq_class_reference_fields[QIQ_STRUCT_DESCRIPTOR_CLASS(cursor)], '2') != NULL) return true;
+            cursor = strchr(cursor, ';');
+        } else if (*cursor == 't') {
+            cursor = strchr(cursor, ';');
+        }
+    }
+    return false;
 }
 
-// Array and map flags for contents of this type (see qiq_array_create).
+// Map flags for values of this type (see qiq_map_new): a struct is in a
+// box, a reference.
 static int qiq_contents_flags(const char *descriptor) {
-    return (qiq_is_reference_descriptor(*descriptor) ? 1 : 0) | (qiq_descriptor_may_cycle(descriptor) ? QIQ_CONTENTS_MAY_CYCLE : 0);
+    bool reference = qiq_is_reference_descriptor(*descriptor) || *descriptor == 'S';
+    return (reference ? 1 : 0) | (qiq_descriptor_may_cycle(descriptor) ? QIQ_CONTENTS_MAY_CYCLE : 0);
 }
 
-static int64_t qiq_element_size(char kind) {
-    return kind == 'b' || kind == 'y' ? 1 : 8;
+// Array flags for elements of this type (see qiq_array_create): structs
+// are inline.
+static int qiq_element_flags(const char *element) {
+    if (*element != 'S') return qiq_contents_flags(element);
+    int64_t class_id = QIQ_STRUCT_DESCRIPTOR_CLASS(element);
+    const char *mask = qiq_class_reference_fields[class_id];
+    if (strspn(mask, "0") == strlen(mask)) return 0;
+    return (int)(QIQ_ELEMENTS_ARE_STRUCTS | ((uint32_t)class_id << QIQ_STRUCT_ID_SHIFT)) | (strchr(mask, '2') != NULL ? QIQ_CONTENTS_MAY_CYCLE : 0);
 }
 
-static uint64_t qiq_load_element(const void *data, int64_t index, char kind) {
-    if (kind == 'b' || kind == 'y') return ((const uint8_t *)data)[index];
+// The slots a value of this type takes inline: a struct's, or one.
+static size_t qiq_descriptor_slots(const char *descriptor) {
+    if (*descriptor == 'V') descriptor++;
+    return *descriptor == 'S' ? QIQ_STRUCT_SLOTS(QIQ_STRUCT_DESCRIPTOR_CLASS(descriptor)) : 1;
+}
+
+static int64_t qiq_element_size(const char *element) {
+    return *element == 'b' || *element == 'y' ? 1 : 8 * (int64_t)qiq_descriptor_slots(element);
+}
+
+// An array element as a payload: a struct's is its address.
+static uint64_t qiq_load_element(const void *data, int64_t index, const char *element) {
+    if (*element == 'b' || *element == 'y') return ((const uint8_t *)data)[index];
+    if (*element == 'S') return (uint64_t)(uintptr_t)((const uint64_t *)data + index * (int64_t)qiq_descriptor_slots(element));
     return ((const uint64_t *)data)[index];
+}
+
+// Moves the struct of class `class_id` json decoding made in `box` to
+// `to`, releasing what was there; the emptied box is freed.
+static void qiq_move_struct(int64_t class_id, void *to, void *box) {
+    size_t bytes = 8 * QIQ_STRUCT_SLOTS(class_id);
+    qiq_struct_elements_release(qiq_class_reference_fields[class_id], to, 1);
+    memcpy(to, box, bytes);
+    memset(box, 0, bytes);
+    qiq_release(box);
 }
 
 // The type as written in qiq, for error messages.
 static void qiq_descriptor_name(const char *descriptor, char *out, size_t size) {
     if (*descriptor == 'V') descriptor++;
     switch (*descriptor) {
+    case 'S': snprintf(out, size, "%s", qiq_class_names[QIQ_STRUCT_DESCRIPTOR_CLASS(descriptor)]); break;
     case 'i': snprintf(out, size, "int"); break;
     case 'd': snprintf(out, size, "double"); break;
     case 'b': snprintf(out, size, "bool"); break;
@@ -498,7 +540,9 @@ static bool qiq_encode_field(void *context, const char *name, size_t name_length
     qiq_buffer_add(&encoder->out, "\"", 1);
     qiq_buffer_add(&encoder->out, name, name_length);
     qiq_buffer_text(&encoder->out, encoder->pretty ? "\": " : "\":");
-    qiq_encode_value(encoder, descriptor, (uint64_t)object->slots[slot]);
+    // A struct is inline: its payload is where it is.
+    const char *kind = descriptor[0] == 'V' ? descriptor + 1 : descriptor;
+    qiq_encode_value(encoder, descriptor, *kind == 'S' ? (uint64_t)(uintptr_t)&object->slots[slot] : (uint64_t)object->slots[slot]);
     return encoder->error == NULL;
 }
 
@@ -554,11 +598,13 @@ static void qiq_encode_value(QiqEncoder *encoder, const char *descriptor, uint64
         const uint64_t *fields = (const uint64_t *)(uintptr_t)payload;
         if (!qiq_encode_open(encoder)) return;
         qiq_buffer_add(&encoder->out, "[", 1);
-        int64_t index = 0;
-        for (const char *element = qiq_tuple_elements(descriptor); *element != ')' && encoder->error == NULL; element = qiq_skip_descriptor(element), index++) {
-            if (index > 0) qiq_buffer_add(&encoder->out, ",", 1);
+        size_t slot = 0;
+        for (const char *element = qiq_tuple_elements(descriptor); *element != ')' && encoder->error == NULL; element = qiq_skip_descriptor(element)) {
+            if (slot > 0) qiq_buffer_add(&encoder->out, ",", 1);
             qiq_encode_newline(encoder);
-            qiq_encode_value(encoder, element, fields[index]);
+            const char *kind = element[0] == 'V' ? element + 1 : element;
+            qiq_encode_value(encoder, element, *kind == 'S' ? (uint64_t)(uintptr_t)&fields[slot] : fields[slot]);
+            slot += qiq_descriptor_slots(element);
         }
         encoder->depth--;
         qiq_encode_newline(encoder);
@@ -577,7 +623,7 @@ static void qiq_encode_value(QiqEncoder *encoder, const char *descriptor, uint64
         for (int64_t index = 0; index < length && encoder->error == NULL; index++) {
             if (index > 0) qiq_buffer_add(&encoder->out, ",", 1);
             qiq_encode_newline(encoder);
-            qiq_encode_value(encoder, descriptor + 1, qiq_load_element(QIQ_ARRAY_DATA(array), index, descriptor[1]));
+            qiq_encode_value(encoder, descriptor + 1, qiq_load_element(QIQ_ARRAY_DATA(array), index, descriptor + 1));
         }
         encoder->depth--;
         qiq_encode_newline(encoder);
@@ -642,9 +688,11 @@ static void qiq_encode_value(QiqEncoder *encoder, const char *descriptor, uint64
         return;
     }
     default: {
-        // An object: its own class's public properties.
+        // An object: its own class's public properties. A struct: its
+        // class's, the class its descriptor names.
         const int64_t *slots = (const int64_t *)(uintptr_t)payload;
-        const char *json = qiq_class_json[QIQ_CLASS_ID(slots)];
+        int64_t class_id = *descriptor == 'S' ? QIQ_STRUCT_DESCRIPTOR_CLASS(descriptor) : QIQ_CLASS_ID(slots);
+        const char *json = qiq_class_json[class_id];
         if (json[0] == '!') {
             qiq_encode_time_value(encoder, json, slots);
             return;
@@ -653,7 +701,7 @@ static void qiq_encode_value(QiqEncoder *encoder, const char *descriptor, uint64
         QiqObjectEncoding object = {encoder, slots, true};
         size_t start = encoder->out.length;
         qiq_buffer_add(&encoder->out, "{", 1);
-        const QiqJsonClass *class = qiq_json_class(QIQ_CLASS_ID(slots));
+        const QiqJsonClass *class = qiq_json_class(class_id);
         // A case of an enum whose cases carry values: "type", its name,
         // first (see qiq_decode_case).
         if (class->type != NULL) {
@@ -1138,16 +1186,19 @@ static bool qiq_decode_array(QiqDecoder *decoder, const char *descriptor, uint64
         }
     }
     if (!ok) {
-        if (qiq_is_reference_descriptor(*element)) {
+        // Structs are in boxes until they're moved into the array.
+        if (qiq_is_reference_descriptor(*element) || *element == 'S') {
             for (size_t index = 0; index < count; index++) qiq_release((void *)(uintptr_t)items[index]);
         }
         free(items);
         return false;
     }
-    int64_t size = qiq_element_size(*element);
-    void *array = qiq_array_create((int64_t)count, size, qiq_contents_flags(element));
+    int64_t size = qiq_element_size(element);
+    void *array = qiq_array_create((int64_t)count, size, qiq_element_flags(element));
     for (size_t index = 0; index < count; index++) {
-        if (size == 1) {
+        if (*element == 'S') {
+            qiq_move_struct(QIQ_STRUCT_DESCRIPTOR_CLASS(element), (char *)QIQ_ARRAY_DATA(array) + index * size, (void *)(uintptr_t)items[index]);
+        } else if (size == 1) {
             ((uint8_t *)QIQ_ARRAY_DATA(array))[index] = (uint8_t)items[index];
         } else {
             ((uint64_t *)QIQ_ARRAY_DATA(array))[index] = items[index];
@@ -1215,8 +1266,13 @@ static bool qiq_decode_key(QiqDecoder *decoder, char kind, const char *text, uin
 static bool qiq_decode_tuple(QiqDecoder *decoder, const char *descriptor, uint64_t *out) {
     int64_t class_id = strtol(descriptor + 1, NULL, 10);
     int64_t count = 0;
-    for (const char *element = qiq_tuple_elements(descriptor); *element != ')'; element = qiq_skip_descriptor(element)) count++;
-    int64_t *tuple = qiq_object_new(count, class_id);
+    int64_t slots = 0;
+    for (const char *element = qiq_tuple_elements(descriptor); *element != ')'; element = qiq_skip_descriptor(element)) {
+        count++;
+        slots += (int64_t)qiq_descriptor_slots(element);
+    }
+    int64_t *tuple = qiq_object_new(slots, class_id);
+    int64_t slot = 0;
     decoder->cursor++;  // '['
     bool ok = true;
     int64_t index = 0;
@@ -1235,7 +1291,10 @@ static bool qiq_decode_tuple(QiqDecoder *decoder, const char *descriptor, uint64
             ok = qiq_decode_value(decoder, element, &value);
             decoder->path_length = saved;
             if (!ok) break;
-            tuple[index] = (int64_t)value;
+            const char *kind = element[0] == 'V' ? element + 1 : element;
+            if (*kind == 'S') qiq_move_struct(QIQ_STRUCT_DESCRIPTOR_CLASS(kind), &tuple[slot], (void *)(uintptr_t)value);
+            else tuple[slot] = (int64_t)value;
+            slot += (int64_t)qiq_descriptor_slots(element);
             index++;
             element = qiq_skip_descriptor(element);
             qiq_skip_space(decoder);
@@ -1291,12 +1350,11 @@ static bool qiq_decode_object(QiqDecoder *decoder, const char *descriptor, uint6
         container = qiq_object_new(class->field_count, class_id);
         // The properties' defaults are stored once the object is read, for
         // the properties the JSON didn't give (see seen), so a default the
-        // JSON replaces, such as an empty array, isn't made for nothing.
-        if (qiq_class_defaults[class_id] != NULL) {
-            seen = (size_t)class->field_count <= sizeof seen_here ? seen_here : calloc((size_t)class->field_count, 1);
-            if (seen == NULL) qiq_fatal("out of memory");
-            memset(seen, 0, (size_t)class->field_count);
-        }
+        // JSON replaces, such as an empty array, isn't made for nothing. A
+        // struct property, which can't be null, must be given.
+        seen = (size_t)class->field_count <= sizeof seen_here ? seen_here : calloc((size_t)class->field_count, 1);
+        if (seen == NULL) qiq_fatal("out of memory");
+        memset(seen, 0, (size_t)class->field_count);
     }
     decoder->cursor++;  // '{'
     qiq_skip_space(decoder);
@@ -1368,9 +1426,14 @@ static bool qiq_decode_object(QiqDecoder *decoder, const char *descriptor, uint6
                     ok = qiq_decode_value(decoder, field->descriptor, &value);
                     if (ok) {
                         int64_t *slots = container;
-                        void *old = qiq_is_reference_descriptor(*field->descriptor) ? (void *)(intptr_t)slots[field->slot] : NULL;
-                        slots[field->slot] = (int64_t)value;
-                        qiq_release(old);
+                        const char *kind = field->descriptor[0] == 'V' ? field->descriptor + 1 : field->descriptor;
+                        if (*kind == 'S') {
+                            qiq_move_struct(QIQ_STRUCT_DESCRIPTOR_CLASS(kind), &slots[field->slot], (void *)(uintptr_t)value);
+                        } else {
+                            void *old = qiq_is_reference_descriptor(*field->descriptor) ? (void *)(intptr_t)slots[field->slot] : NULL;
+                            slots[field->slot] = (int64_t)value;
+                            qiq_release(old);
+                        }
                         if (seen != NULL) seen[field->slot] = 1;
                     }
                 }
@@ -1392,12 +1455,13 @@ static bool qiq_decode_object(QiqDecoder *decoder, const char *descriptor, uint6
             break;
         }
     }
-    if (ok && seen != NULL) qiq_class_defaults[class_id](container, seen);
-    if (seen != NULL && seen != seen_here) free(seen);
+    if (ok && seen != NULL && qiq_class_defaults[class_id] != NULL) qiq_class_defaults[class_id](container, seen);
     // A property that can't be null, missing, with no default to keep.
     for (size_t index = 0; ok && !is_map && index < class->count; index++) {
         const QiqJsonField *field = &class->fields[index];
-        if (*field->descriptor == 'V' && field->first_of_name && ((int64_t *)container)[field->slot] == 0) {
+        const char *kind = field->descriptor[0] == 'V' ? field->descriptor + 1 : field->descriptor;
+        bool missing = *kind == 'S' ? !seen[field->slot] : *field->descriptor == 'V' && ((int64_t *)container)[field->slot] == 0;
+        if (missing && field->first_of_name) {
             char expected[256];
             char message[400];
             qiq_descriptor_name(field->descriptor, expected, sizeof expected);
@@ -1407,6 +1471,7 @@ static bool qiq_decode_object(QiqDecoder *decoder, const char *descriptor, uint6
             ok = false;
         }
     }
+    if (seen != NULL && seen != seen_here) free(seen);
     if (!ok) {
         qiq_release(container);
         return false;
@@ -1658,7 +1723,7 @@ static bool qiq_decode_value(QiqDecoder *decoder, const char *descriptor, uint64
         qiq_syntax_error(decoder, "a JSON value");
         return false;
     }
-    bool matches = first == '[' ? (kind == 'a' || kind == 't') : (kind == 'm' || kind == 'o');
+    bool matches = first == '[' ? (kind == 'a' || kind == 't') : (kind == 'm' || kind == 'o' || kind == 'S');
     if (!matches) {
         qiq_type_error(decoder, descriptor, qiq_json_kind(first));
         return false;
