@@ -340,3 +340,29 @@ visits[new Body(new Vec2(0.0, 1.0), 2)] += 1;
 println(visits);
 Set<Vec2> seen = new Set<Vec2>([new Vec2(1.0, 1.0), new Vec2(1.0, 1.0), new Vec2(2.0, 1.0)]);
 println(seen->size(), seen->contains(new Vec2(2.0, 1.0)), seen->add(new Vec2(2.0, 1.0)), seen->toArray());
+
+// A case of an enum can carry structs, stored inline in the case; match
+// and instanceof patterns take them apart.
+enum Shape {
+    case Dot(Vec2 at);
+    case Segment(Vec2 from, Vec2 to, string label);
+    case Hidden(?Vec2 last);
+}
+function describe(Shape shape): string {
+    return match (shape) {
+        Shape::Dot(at) => f"dot at {at->x},{at->y}",
+        Shape::Segment(from, to, label) => f"{label}: {from->x} to {to->x}",
+        Shape::Hidden(last) => f"hidden, last {last}",
+    };
+}
+Shape[] shapes = [Shape::Dot(new Vec2(1.0, 2.0)),
+    Shape::Segment(new Vec2(0.0, 0.0), new Vec2(3.0, 0.0), "base" + "line"), Shape::Hidden(null)];
+foreach (shapes as shape) {
+    println(describe(shape));
+}
+Vec2 start = match (shapes[1]) { Shape::Segment(from, to, label) => to, default => new Vec2(0.0, 0.0) };
+start->x = 7.0;
+println(start, shapes[1]);
+if (shapes[0] instanceof Shape::Dot(at)) {
+    println(at->length2());
+}

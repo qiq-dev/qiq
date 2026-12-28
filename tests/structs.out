@@ -59,3 +59,8 @@ Vec2(0.0, 0.0) is origin again
 {Vec2(1, 2) => "corner"}
 {Body(Vec2(0, 1), Vec2(0, 0), 2) => 2}
 2 true false [Vec2(1, 1), Vec2(2, 1)]
+dot at 1,2
+baseline: 0 to 3
+hidden, last null
+Vec2(7, 0) Shape::Segment(Vec2(0, 0), Vec2(3, 0), "baseline")
+5

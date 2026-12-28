@@ -14890,11 +14890,16 @@ impl Emitter {
                     for (binding, case_id, field) in bindings {
                         let (property_index, property_type, ..) = self.find_property(*case_id, field)?;
                         let (address, encoded) = (self.new_register(), self.new_register());
-                        body.push_str(&format!(
-                            "  {address} = getelementptr inbounds i64, ptr {}, i64 {property_index}\n  {encoded} = load i64, ptr {address}, align 8\n",
-                            subject.operand
-                        ));
-                        let value = self.decode_payload(property_type, &encoded, body)?;
+                        body.push_str(&format!("  {address} = getelementptr inbounds i64, ptr {}, i64 {property_index}\n", subject.operand));
+                        // A struct is stored inline in the case's object, not
+                        // in a box as in a map: loaded from there.
+                        let value = if let ValueType::Struct(_) = property_type {
+                            body.push_str(&format!("  {encoded} = load {}, ptr {address}, align 8\n", property_type.llvm()));
+                            Value { value_type: property_type, operand: encoded, slot: None }
+                        } else {
+                            body.push_str(&format!("  {encoded} = load i64, ptr {address}, align 8\n"));
+                            self.decode_payload(property_type, &encoded, body)?
+                        };
                         scope.insert(binding.clone(), value);
                     }
                     bound = Some(scope);
@@ -14966,8 +14971,8 @@ impl Emitter {
         }
         let result = self.new_register();
         body.push_str(&format!("{end_label}:\n  {result} = load {}, ptr {slot}, align 8\n", result_type.llvm()));
-        let value = Value { value_type: result_type, operand: result, slot: None };
-        Ok(if is_reference(result_type) { self.own(value) } else { value })
+        // Owned: a reference, or a struct's references (see own).
+        Ok(self.own(Value { value_type: result_type, operand: result, slot: None }))
     }
 
     /// `condition ? then : otherwise`. Only the branch chosen runs; its
