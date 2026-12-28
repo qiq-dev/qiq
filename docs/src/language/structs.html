@@ -24,10 +24,10 @@ Point(3, 4) Point(0, 4) 5
 
 <p>A struct is declared, created, and used as a class is: fields with types, visibility, defaults, and <code>readonly</code>, a constructor named <code>__construct</code> (with promoted parameters), methods, static methods, and constants. <code>new Point(3.0, 4.0)</code> makes one, and <code>-&gt;</code> reads its fields and calls its methods. A field without a modifier is private, as in a class. What's different:</p>
 <ul>
-<li>A struct is copied on assignment, when it's passed or returned, and when it's stored in an array, a map, or another value's field. Changing the copy leaves the original as it was.</li>
+<li>A struct is copied on assignment, when it's passed or returned, and when it's stored in an array, a map, or another value's field. Changing the copy leaves the original as it was. An array, map, or object in a field isn't copied with it, though: as arrays, maps, and objects are when assigned, it's shared, so after <code>Order copy = order;</code>, <code>copy-&gt;items[] = item</code> changes <code>order-&gt;items</code> too. Copy it yourself, with <a href="function.array-slice.html"><code>array_slice</code></a> or <a href="function.map-merge.html"><code>map_merge</code></a>, for an independent one.</li>
 <li>A <code>Point</code> can't be <code>null</code>; a <code>?Point</code> can (see <a href="#null">?Point</a>).</li>
 <li>A struct can't extend a class or another struct, or implement an interface, and it can't be abstract or final. It has no subtypes, so <code>instanceof</code> doesn't apply.</li>
-<li><code>==</code> compares the fields, one by one, and <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code>, and <code>&gt;=</code> order structs by their fields (see below).</li>
+<li><code>==</code> compares the fields, one by one, as <code>==</code> compares each: objects and functions by whether they're the same one. <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code>, and <code>&gt;=</code> order structs by their fields (see below).</li>
 <li>Printing a struct prints its name and its fields, in the order they're declared, unless it declares <code>__toString</code> (see <a href="#keys">below</a>).</li>
 </ul>
 

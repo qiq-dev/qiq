@@ -9583,8 +9583,10 @@ impl Emitter {
     }
 
     /// `==` or `!=` on two values of the same struct: each field equal, as
-    /// == compares it. Doubles compare as numbers (0.0 equals -0.0, NaN
-    /// equals nothing); the other fields by their bits.
+    /// == compares it, and a function field the same function value.
+    /// Doubles compare as numbers (0.0 equals -0.0, NaN equals nothing);
+    /// ints, bools, bytes, and functions by their bits; strings, chars, and
+    /// the rest as == compares them (strings by content).
     fn emit_struct_equality(&mut self, left: &Value, operator: CompareOp, right: &Value, body: &mut String) -> Result<Value, String> {
         let ValueType::Struct(class_id) = left.value_type else { unreachable!("a struct") };
         let negate = match operator {
@@ -9606,7 +9608,10 @@ impl Emitter {
                     "  {x} = bitcast i64 {a} to double\n  {y} = bitcast i64 {b} to double\n  {same} = fcmp oeq double {x}, {y}\n"
                 ));
                 same
-            } else if leaf.is_scalar() {
+            } else if matches!(leaf, ValueType::Int | ValueType::Bool | ValueType::Byte) || matches!(self.without_null(leaf), ValueType::Function(_)) {
+                // (A function field: the same function value, as an object
+                // field is the same object, though == can't compare two
+                // functions on their own.)
                 let same = self.new_register();
                 body.push_str(&format!("  {same} = icmp eq i64 {a}, {b}\n"));
                 same

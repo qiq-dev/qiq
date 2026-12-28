@@ -404,3 +404,25 @@ struct Money {
 Money price = new Money(1250, "EUR");
 ?Money refund = null;
 println(price, refund, f"{price} / {refund}", "cost: " + price, to_string(price), [price]);
+
+// == compares a function field by whether it's the same function value,
+// so structs holding functions work in generic collections.
+struct Handler {
+    function __construct(public string name, public function(int): int run) {}
+}
+function(int): int twice = fn(n) => n * 2;
+Deque<Handler> handlers = new Deque<Handler>();
+handlers->pushBack(new Handler("double", twice));
+handlers->pushBack(new Handler("double", fn(n) => n * 2));
+println(handlers->contains(new Handler("double", twice)), handlers->size(), (handlers->popBack()->run)(21));
+// A struct's array is shared by its copies, as arrays are when assigned.
+struct Basket {
+    function __construct(public int[] items) {}
+}
+Basket basket = new Basket([1]);
+Basket alias = basket;
+alias->items[0] = 9;
+println(basket->items, alias->items);
+// == compares string fields by content, also for strings made at run time.
+string joined = "dou" + "ble";
+println(new Handler(joined, twice) == new Handler("double", twice), handlers->contains(new Handler(joined, twice)));
