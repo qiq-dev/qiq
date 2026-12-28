@@ -1459,7 +1459,8 @@ static bool qiq_decode_object(QiqDecoder *decoder, const char *descriptor, uint6
         }
     }
     if (ok && seen != NULL && qiq_class_defaults[class_id] != NULL) qiq_class_defaults[class_id](container, seen);
-    // A property that can't be null, missing, with no default to keep.
+    // A property that can't be null, missing, with no default to keep. (A
+    // struct property's default, filled in above, marks its slot as seen.)
     for (size_t index = 0; ok && !is_map && index < class->count; index++) {
         const QiqJsonField *field = &class->fields[index];
         const char *kind = field->descriptor[0] == 'V' ? field->descriptor + 1 : field->descriptor;

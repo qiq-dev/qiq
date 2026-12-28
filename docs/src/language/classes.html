@@ -59,7 +59,7 @@ println(mine->currency, mine->items, mine->quantities, yours->items);
 EUR ["tea", "tea"] {"tea" => 2} []
 ```
 
-<p>A default must be a constant: a literal, a class constant, <code>null</code> (for a <code>?</code> type), or an array or map literal made of those. Set anything else, such as a value worked out from the constructor's arguments, in the constructor. Each object gets its own copy of a default array or map, so <code>yours</code> above has no items. Subclasses get their parents' defaults too.</p>
+<p>A default must be a constant: a literal, a class constant, <code>null</code> (for a <code>?</code> type), or an array or map literal made of those; a <a href="structs.html">struct</a> property's default can be <code>new</code> and the struct with literal arguments. Set anything else, such as a value worked out from the constructor's arguments, in the constructor. Each object gets its own copy of a default array or map, so <code>yours</code> above has no items. Subclasses get their parents' defaults too.</p>
 
 <h3 id="properties">Properties without a default</h3>
 <p>A property without a default starts as:</p>

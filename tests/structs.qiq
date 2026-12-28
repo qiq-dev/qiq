@@ -373,3 +373,22 @@ println(new Vec2(1.0, 5.0) < new Vec2(2.0, 0.0), new Vec2(1.0, 5.0) <= new Vec2(
     new Vec2(1.0, 5.0) > new Vec2(1.0, 6.0));
 Vec2 odd = new Vec2(0.0 / 0.0, 0.0);
 println(odd < points[0], odd >= points[0], points[0] > new Vec2(-1.0, 0.0 / 0.0));
+
+// A struct property's default is made once and copied into each object; a
+// parameter's is made for each call that leaves it out.
+class Wallet {
+    public Vec2 spot = new Vec2(1.0, -2.0);
+}
+class Purse extends Wallet {
+    public Body body = new Body(new Vec2(0.0, 0.0), 0);
+}
+Wallet left = new Wallet();
+Wallet right = new Wallet();
+left->spot->x = 5.0;
+println(left->spot, right->spot, new Purse()->spot);
+function offset(Vec2 by = new Vec2(0.5, 0.5)): Vec2 {
+    return by->add(new Vec2(1.0, 1.0));
+}
+println(offset(), offset(new Vec2(2.0, 2.0)));
+Wallet[] wallets = json_decode("[{}, {\"spot\": {\"x\": 3.0, \"y\": 4.0}}]");
+println(wallets[0]->spot, wallets[1]->spot);

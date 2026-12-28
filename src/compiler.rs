@@ -1185,6 +1185,18 @@ impl ValueType {
     }
 }
 
+/// `new Point(1.5, -2.0, "a")`: a struct made from literals (or from
+/// other such `new`s), which a property or parameter default may be (see
+/// check_constant_value).
+fn is_literal_construction(expression: &Expr) -> bool {
+    let literal = |argument: &Expr| {
+        matches!(argument, Expr::Number(_) | Expr::Decimal(_) | Expr::Boolean(_) | Expr::Text(_) | Expr::Character(_) | Expr::Null)
+            || matches!(argument, Expr::Negate(operand) if matches!(**operand, Expr::Number(_) | Expr::Decimal(_)))
+            || is_literal_construction(argument)
+    };
+    matches!(expression, Expr::NewObject(_, arguments) if arguments.iter().all(literal))
+}
+
 /// For a struct used as a map key: its first field that can't be hashed (see
 /// check_map_key), as `Name->field`, with its type. A key's fields must be
 /// scalars, bytes, their ? forms, or structs of these.
@@ -2463,6 +2475,14 @@ impl Parser {
             },
             other => other,
         };
+        // `Point origin = new Point(0.0, 0.0)`: a struct made from literals,
+        // for each call that leaves the argument out.
+        if let (ValueType::Struct(id), Expr::NewObject(class_id, _)) = (value_type, &default) {
+            if *class_id == id && is_literal_construction(&default) {
+                return Ok(default);
+            }
+            return Err(error_at(self, format!("default for '{name}' must be a literal, or new and the struct with literal arguments")));
+        }
         // A case of the parameter's enum: `Suit suit = Suit::Hearts`.
         if let (ValueType::Class(class_id), Expr::StaticProperty(StaticTarget::Class { class_id: target, .. }, case)) = (value_type, &default) {
             if *target == class_id {
@@ -3023,10 +3043,8 @@ impl Parser {
                             // A struct: made once, before the program starts, from literals.
                             let at = self.error("");
                             let default = self.parse_expression()?;
-                            let literal = |argument: &Expr| matches!(argument, Expr::Number(_) | Expr::Decimal(_) | Expr::Boolean(_) | Expr::Text(_) | Expr::Character(_) | Expr::Null)
-                                || matches!(argument, Expr::Negate(operand) if matches!(**operand, Expr::Number(_) | Expr::Decimal(_)));
                             match &default {
-                                Expr::NewObject(_, arguments) if arguments.iter().all(literal) => Some(default),
+                                Expr::NewObject(..) if is_literal_construction(&default) => Some(default),
                                 _ => return Err(format!("{at}default for '{property_name}' must be new and the struct, with literal arguments")),
                             }
                         } else {
@@ -12297,6 +12315,28 @@ impl Emitter {
                 }
                 _ => Err(format!("{at}the default for '{name}' must be {}, found a map", self.type_name(expected))),
             },
+            // A struct property's default: made once, before the program
+            // starts, and copied into each object (see
+            // emit_static_property_globals).
+            Expr::NewObject(class_id, _) if matches!(expected, ValueType::Struct(id) if id == *class_id) => {
+                // Only structs inside: an object made once would be shared by
+                // every object's copy.
+                fn nested_object(emitter: &Emitter, expression: &Expr) -> Option<u32> {
+                    let Expr::NewObject(id, arguments) = expression else { return None };
+                    if !emitter.classes[*id as usize].is_struct {
+                        return Some(*id);
+                    }
+                    arguments.iter().find_map(|argument| nested_object(emitter, argument))
+                }
+                if let Some(object) = nested_object(self, default) {
+                    let class_name = &self.classes[object as usize].name;
+                    Err(format!("{at}the default for '{name}' can't make a {class_name}: every object would share it; make it in the constructor"))
+                } else if is_literal_construction(default) {
+                    Ok(())
+                } else {
+                    Err(format!("{at}the default for '{name}' must be new {}(...) with literal arguments; set other values in the constructor", self.classes[*class_id as usize].name))
+                }
+            }
             Expr::Tuple(elements) => match self.tuple_elements(self.without_null(expected)) {
                 Some(types) if types.len() == elements.len() => {
                     for (item, element) in elements.iter().zip(types) {
@@ -12582,9 +12622,37 @@ impl Emitter {
                     let seen_address = self.new_register();
                     let seen = self.new_register();
                     let unset = self.new_register();
+                    body.push_str(&format!("  %seen.address{slot} = getelementptr inbounds i8, ptr %seen, i64 {slot}\n"));
                     body.push_str(&format!(
                         "  {seen_address} = getelementptr inbounds i8, ptr %seen, i64 {slot}\n  {seen} = load i8, ptr {seen_address}, align 1\n  {unset} = icmp eq i8 {seen}, 0\n  br i1 {unset}, label %defaults.set{slot}, label %{skip}\ndefaults.set{slot}:\n"
                     ));
+                }
+                if let ValueType::Struct(_) = property.value_type {
+                    // Made before the program started (see
+                    // emit_static_property_globals): copied, with its
+                    // references retained, into the object's slots.
+                    let llvm = property.value_type.llvm();
+                    // The global is the declaring class's: this one or a parent.
+                    let mut owner = class_id;
+                    while !self.classes[owner as usize].properties.iter().any(|own| own.name == property.name) {
+                        owner = self.classes[owner as usize].parent_class.expect("a parent declares the property");
+                    }
+                    let owner_symbol = self.classes[owner as usize].symbol.clone();
+                    let (loaded, address) = (self.new_register(), self.new_register());
+                    body.push_str(&format!("  {loaded} = load {llvm}, ptr @qiq_default.{owner_symbol}.{}, align 8\n", property.name));
+                    let copy = Value { value_type: property.value_type, operand: loaded.clone(), slot: None };
+                    self.take(&copy, &mut body);
+                    body.push_str(&format!("  {address} = getelementptr inbounds i64, ptr %object, i64 {slot}\n  store {llvm} {loaded}, ptr {address}, align 8\n"));
+                    if fill {
+                        // Marked as set, so json_decode doesn't call it missing
+                        // (see qiq_decode_object, which checks a struct by it).
+                        body.push_str(&format!("  store i8 1, ptr %seen.address{slot}, align 1\n  br label %{skip}\n{skip}:\n"));
+                        fill_body.push_str(&body);
+                    } else {
+                        any_new = true;
+                        new_body.push_str(&body);
+                    }
+                    continue;
                 }
                 let (line, column) = property.default_at;
                 // Checked already (see validate_constants_and_defaults).
@@ -17725,6 +17793,23 @@ impl Emitter {
                 };
                 ir.push_str(&format!("{global} = internal global {} {initial}, align 8\n", property.value_type.llvm()));
             }
+            // A struct property's default, `public Point p = new Point(0, 0);`:
+            // made here once, and copied into each object (see
+            // emit_defaults_functions), as a constructor that throws can't
+            // throw from there.
+            for property in &class.properties {
+                let (ValueType::Struct(_), Some(default)) = (property.value_type, &property.default) else { continue };
+                let global = format!("@qiq_default.{}.{}", class.symbol, property.name);
+                let mut scratch = String::new();
+                self.open_scope();
+                let (line, column) = property.default_at;
+                let value = self.emit_expecting(default, Some(property.value_type), &HashMap::new(), &mut scratch).map_err(|error| at(line, column, error))?;
+                let operand = self.take(&value, &mut scratch);
+                self.close_scope(&mut scratch);
+                init.push_str(&scratch);
+                init.push_str(&format!("  store {} {operand}, ptr {global}, align 8\n", property.value_type.llvm()));
+                ir.push_str(&format!("{global} = internal global {} zeroinitializer, align 8\n", property.value_type.llvm()));
+            }
         }
         self.current_module = saved_module;
         let allocas = std::mem::replace(&mut self.entry_allocas, saved_allocas);
@@ -17745,13 +17830,15 @@ impl Emitter {
             }
         }
         for class in self.classes.clone() {
-            for property in &class.static_properties {
-                let Some(id) = self.counted_struct(property.value_type) else { continue };
+            let statics = class.static_properties.iter().map(|property| ("static", property.name.clone(), property.value_type));
+            let defaults = class.properties.iter().filter(|property| property.default.is_some()).map(|property| ("default", property.name.clone(), property.value_type));
+            for (kind, name, value_type) in statics.chain(defaults).collect::<Vec<_>>() {
+                let Some(id) = self.counted_struct(value_type) else { continue };
                 let index = release.len();
-                let llvm = property.value_type.llvm();
+                let llvm = value_type.llvm();
                 release.push_str(&format!(
-                    "  %static{index} = load {llvm}, ptr @qiq_static.{}.{}, align 8\n  store {llvm} zeroinitializer, ptr @qiq_static.{}.{}, align 8\n",
-                    class.symbol, property.name, class.symbol, property.name
+                    "  %static{index} = load {llvm}, ptr @qiq_{kind}.{}.{name}, align 8\n  store {llvm} zeroinitializer, ptr @qiq_{kind}.{}.{name}, align 8\n",
+                    class.symbol, class.symbol
                 ));
                 let line = self.release_line(&struct_entry(&format!("%static{index}"), id));
                 release.push_str(&line);
@@ -26907,6 +26994,9 @@ mod tests {
             ("struct A { public int[] xs = []; } map[A, int] m = {};", "an A can't be a map key: keys are compared by their fields, and A->xs is an int[]"),
             ("struct A { public int n = 0; } map[A, int] m = {new A() => 1}; println(json_encode(m));", "json_encode can't write a map[A, int]: JSON object keys are strings, not structs"),
             ("map[int[], int] m = {};", "map keys must use a scalar type or a struct"),
+            ("struct P { public int x = 0; function __construct(int x) { this->x = x; } } class H { public P p = new P(1 + 1); }", "the default for 'p' must be new P(...) with literal arguments"),
+            ("class K {} struct P { function __construct(public K k) {} } class H { public P p = new P(new K()); }", "the default for 'p' can't make a K: every object would share it"),
+            ("struct P { public int x = 0; function __construct(int x) { this->x = x; } } function f(P p = new P(len(\"ab\"))): int { return p->x; }", "default for 'p' must be a literal, or new and the struct with literal arguments"),
             ("struct A { public int[] xs = []; } A a = new A(); println(a < a);", "A values are ordered by their fields, first to last, and A->xs is an int[], which has no order"),
         ] {
             assert!(error(source).contains(expected), "{source}: {}", error(source));
