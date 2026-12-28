@@ -64,3 +64,5 @@ baseline: 0 to 3
 hidden, last null
 Vec2(7, 0) Shape::Segment(Vec2(0, 0), Vec2(3, 0), "baseline")
 5
+true true false
+false false true

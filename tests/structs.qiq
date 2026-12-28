@@ -366,3 +366,10 @@ println(start, shapes[1]);
 if (shapes[0] instanceof Shape::Dot(at)) {
     println(at->length2());
 }
+
+// <, <=, >, and >= order structs by their fields, first to last; a NaN
+// field that decides makes each false.
+println(new Vec2(1.0, 5.0) < new Vec2(2.0, 0.0), new Vec2(1.0, 5.0) <= new Vec2(1.0, 5.0),
+    new Vec2(1.0, 5.0) > new Vec2(1.0, 6.0));
+Vec2 odd = new Vec2(0.0 / 0.0, 0.0);
+println(odd < points[0], odd >= points[0], points[0] > new Vec2(-1.0, 0.0 / 0.0));

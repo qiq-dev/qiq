@@ -27,7 +27,7 @@ Point(3, 4) Point(0, 4) 5
 <li>A struct is copied on assignment, when it's passed or returned, and when it's stored in an array, a map, or another value's field. Changing the copy leaves the original as it was.</li>
 <li>A <code>Point</code> can't be <code>null</code>; a <code>?Point</code> can (see <a href="#null">?Point</a>).</li>
 <li>A struct can't extend a class or another struct, or implement an interface, and it can't be abstract or final. It has no subtypes, so <code>instanceof</code> doesn't apply.</li>
-<li><code>==</code> compares the fields, one by one.</li>
+<li><code>==</code> compares the fields, one by one, and <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code>, and <code>&gt;=</code> order structs by their fields (see below).</li>
 <li>Printing a struct prints its name and its fields, in the order they're declared.</li>
 </ul>
 
@@ -100,7 +100,21 @@ println(bodies, fastest[0]);
 [Body(10, 1), Body(20, 2), Body(30, 3)] Body(30, 3)
 ```
 
-<p><code>in_array</code>, <code>array_search</code>, and <code>array_unique</code> compare the fields, as <code>==</code> does. <code>sort</code> and <code>rsort</code> order structs by their fields, first to last, when each field is a number, bool, byte, string, char, a <code>?</code> form of one (null first), or a struct of those; for another order, use <code>usort</code>.</p>
+<p><code>in_array</code>, <code>array_search</code>, and <code>array_unique</code> compare the fields, as <code>==</code> does. <code>sort</code> and <code>rsort</code> order structs by their fields, first to last, when each field is a number, bool, byte, string, char, a <code>?</code> form of one (null first), or a struct of those; for another order, use <code>usort</code>. <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code>, and <code>&gt;=</code> order two structs the same way: the first field that differs decides, so <code>new Version(1, 10) &gt; new Version(1, 2)</code>. If that field is a NaN double, all four are false, as they are for NaN itself. A struct with a field that has no order, such as an array, is an error with them.</p>
+
+```qiq
+struct Version {
+    function __construct(public int major, public int minor) {}
+}
+
+Version installed = new Version(1, 2);
+Version latest = new Version(1, 10);
+println(installed < latest, installed >= new Version(1, 2), latest > new Version(2, 0));
+```
+```output
+true true false
+```
+
 
 <h2 id="null">?Point</h2>
 <p>A <code>?Point</code> is a Point or <code>null</code>, for a value that may be missing, such as a search's result. It works as other <a href="types.html#null">? types</a> do: a Point goes where a <code>?Point</code> is expected, and <code>!= null</code>, <code>??</code>, and <code>?-&gt;</code> get the Point out. <code>==</code> is true for two nulls or two equal Points.</p>
@@ -188,7 +202,7 @@ Cell(0, 2): O
 2 true
 ```
 
-<p>A struct with another kind of field, such as an array or an object, is the error <code>a Grid can't be a map key: keys are compared by their fields, and Grid-&gt;cells is an int[]; ...</code>. <a href="function.json-encode.html"><code>json_encode</code></a> and <a href="function.json-decode.html"><code>json_decode</code></a> don't take maps with struct keys, as JSON object keys are strings. A struct key can't be compared with <code>&lt;</code>, so generic code with a <code>K: key</code> that compares keys that way doesn't work for structs. An f-string or <a href="function.to-string.html"><code>to_string</code></a> shows a struct as print does, as <code>Cell(1, 1)</code>, with doubles written in full.</p>
+<p>A struct with another kind of field, such as an array or an object, is the error <code>a Grid can't be a map key: keys are compared by their fields, and Grid-&gt;cells is an int[]; ...</code>. <a href="function.json-encode.html"><code>json_encode</code></a> and <a href="function.json-decode.html"><code>json_decode</code></a> don't take maps with struct keys, as JSON object keys are strings. A struct key's fields all have an order, so generic code with a <code>K: key</code> can compare struct keys with <code>&lt;</code> too. An f-string or <a href="function.to-string.html"><code>to_string</code></a> shows a struct as print does, as <code>Cell(1, 1)</code>, with doubles written in full.</p>
 
 <h2>JSON and CSV</h2>
 <p><a href="function.json_encode.html"><code>json_encode</code></a> writes a struct as an object of its public fields, as it writes an object, and <a href="function.json_decode.html"><code>json_decode</code></a> reads one back, without calling the constructor. A field the JSON doesn't mention keeps its default; one without a default is zero, <code>false</code>, <code>null</code>, or empty, and a string or struct field without a default must be in the JSON. <code>csv_encode</code> and <code>csv_decode</code> take arrays of structs too, with a column for each public field.</p>

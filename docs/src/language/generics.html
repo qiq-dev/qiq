@@ -322,7 +322,7 @@ println(largest([new Money(5), new Money(12), new Money(7)])->cents);
 ```
 
 <h3 id="key-bound">Map keys</h3>
-<p>A map's keys can be ints, doubles, bools, strings, or chars, or <a href="structs.html#keys">structs</a> of these, so <code>map[K, V]</code> needs <code>K</code> to be one of those. The bound <code>K: key</code> says so: generic code can use a <code>K</code> as a map key, compare it with <code>==</code>, and turn it into a string with <code>to_string</code> or an f-string. It can also compare it with <code>&lt;</code>, but then the code doesn't work for a struct, which has no <code>&lt;</code>.</p>
+<p>A map's keys can be ints, doubles, bools, strings, or chars, or <a href="structs.html#keys">structs</a> of these, so <code>map[K, V]</code> needs <code>K</code> to be one of those. The bound <code>K: key</code> says so: generic code can use a <code>K</code> as a map key, compare it with <code>==</code> and <code>&lt;</code> (a struct by its fields, first to last), and turn it into a string with <code>to_string</code> or an f-string.</p>
 
 ```qiq
 function groupBy<T, K: key>(T[] items, function(T): K keyOf): map[K, T[]] {

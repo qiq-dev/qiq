@@ -517,6 +517,11 @@ extern const char *const qiq_class_values[];
 
 static int qiq_compare_fields(const char *fields, const uint64_t *left, const uint64_t *right);
 
+// Set when a comparison met a NaN double, which has no order: the
+// comparison stops there (as Rust's derived PartialOrd gives None), and
+// qiq_struct_compare reports it. Cleared before each comparison of structs.
+static _Thread_local bool qiq_compare_unordered;
+
 // <0, 0, or >0 for two payloads of the type `descriptor` describes (see
 // print.c): numbers, bools, bytes, strings, chars, their ? forms (null
 // first), and structs, by their fields in order. The compiler allows sort
@@ -539,6 +544,7 @@ static int qiq_compare_payloads(const char *descriptor, uint64_t x, uint64_t y, 
         double p, q;
         memcpy(&p, &x, sizeof p);
         memcpy(&q, &y, sizeof q);
+        if (p != p || q != q) qiq_compare_unordered = true;
         return p < q ? -1 : p > q;
     }
     case 'i':
@@ -570,10 +576,22 @@ static int qiq_compare_fields(const char *fields, const uint64_t *left, const ui
             result = qiq_compare_payloads(field, left[slot], right[slot], &next);
             slot++;
         }
-        if (result != 0) return result;
+        if (result != 0 || qiq_compare_unordered) return result;
         field = next;
     }
     return 0;
+}
+
+// `<`, `<=`, `>`, and `>=` on two structs of the type `descriptor` describes
+// ("S<class id>;"), given as their slots' addresses: -1, 0, or 1, by their
+// fields first to last, as sort orders them; or 2 when a NaN field decides,
+// so that each of the four is false, as for a NaN double.
+int32_t qiq_struct_compare(const char *descriptor, void *left, void *right) {
+    const char *end;
+    qiq_compare_unordered = false;
+    int result = qiq_compare_payloads(descriptor, (uint64_t)(uintptr_t)left, (uint64_t)(uintptr_t)right, &end);
+    if (qiq_compare_unordered) return 2;
+    return result < 0 ? -1 : result > 0;
 }
 
 // <0, 0, or >0 for elements `left` and `right` (indexes into the data).
@@ -585,6 +603,7 @@ static int qiq_sort_compare(QiqSortOrder *order, int64_t left, int64_t right) {
         uint64_t x = boxed ? qiq_load(order->data, left, 8) : (uint64_t)(uintptr_t)(order->data + left * order->size);
         uint64_t y = boxed ? qiq_load(order->data, right, 8) : (uint64_t)(uintptr_t)(order->data + right * order->size);
         const char *end;
+        qiq_compare_unordered = false;
         result = qiq_compare_payloads(order->descriptor, x, y, &end);
         return order->descending ? -result : result;
     }
