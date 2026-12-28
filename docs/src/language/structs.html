@@ -28,7 +28,7 @@ Point(3, 4) Point(0, 4) 5
 <li>A <code>Point</code> can't be <code>null</code>; a <code>?Point</code> can (see <a href="#null">?Point</a>).</li>
 <li>A struct can't extend a class or another struct, or implement an interface, and it can't be abstract or final. It has no subtypes, so <code>instanceof</code> doesn't apply.</li>
 <li><code>==</code> compares the fields, one by one, and <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code>, and <code>&gt;=</code> order structs by their fields (see below).</li>
-<li>Printing a struct prints its name and its fields, in the order they're declared.</li>
+<li>Printing a struct prints its name and its fields, in the order they're declared, unless it declares <code>__toString</code> (see <a href="#keys">below</a>).</li>
 </ul>
 
 <h2>Changing a struct</h2>
@@ -202,7 +202,7 @@ Cell(0, 2): O
 2 true
 ```
 
-<p>A struct with another kind of field, such as an array or an object, is the error <code>a Grid can't be a map key: keys are compared by their fields, and Grid-&gt;cells is an int[]; ...</code>. <a href="function.json-encode.html"><code>json_encode</code></a> and <a href="function.json-decode.html"><code>json_decode</code></a> don't take maps with struct keys, as JSON object keys are strings. A struct key's fields all have an order, so generic code with a <code>K: key</code> can compare struct keys with <code>&lt;</code> too. An f-string or <a href="function.to-string.html"><code>to_string</code></a> shows a struct as print does, as <code>Cell(1, 1)</code>, with doubles written in full.</p>
+<p>A struct with another kind of field, such as an array or an object, is the error <code>a Grid can't be a map key: keys are compared by their fields, and Grid-&gt;cells is an int[]; ...</code>. <a href="function.json-encode.html"><code>json_encode</code></a> and <a href="function.json-decode.html"><code>json_decode</code></a> don't take maps with struct keys, as JSON object keys are strings. A struct key's fields all have an order, so generic code with a <code>K: key</code> can compare struct keys with <code>&lt;</code> too. An f-string or <a href="function.to-string.html"><code>to_string</code></a> shows a struct as print does, as <code>Cell(1, 1)</code>, with doubles written in full. A struct that declares <code>public function __toString(): string</code> prints, interpolates, and converts as that text instead, as an object does; inside an array or map it still shows its fields.</p>
 
 <h2>JSON and CSV</h2>
 <p><a href="function.json_encode.html"><code>json_encode</code></a> writes a struct as an object of its public fields, as it writes an object, and <a href="function.json_decode.html"><code>json_decode</code></a> reads one back, without calling the constructor. A field the JSON doesn't mention keeps its default; one without a default is zero, <code>false</code>, <code>null</code>, or empty, and a string or struct field without a default must be in the JSON. <code>csv_encode</code> and <code>csv_decode</code> take arrays of structs too, with a column for each public field.</p>

@@ -69,3 +69,4 @@ false false true
 Vec2(5, -2) Vec2(1, -2) Vec2(1, -2)
 Vec2(1.5, 1.5) Vec2(3, 3)
 Vec2(1, -2) Vec2(3, 4)
+12.50 EUR null 12.50 EUR / null cost: 12.50 EUR 12.50 EUR [Money(1250, "EUR")]

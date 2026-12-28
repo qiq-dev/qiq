@@ -1017,7 +1017,7 @@ CONVERSIONS = {
             "purpose": "Convert a value to a string",
             "params": [param("value", "int|double|byte|bool|char", "The value to convert.")],
             "returns": "string",
-            "description": "Converts <code>value</code> to text: ints and bytes in decimal, doubles formatted like <code>print</code> (<code>%g</code>), booleans as <code>true</code> or <code>false</code>, and a <code>char</code> as a one-character string. A <a href=\"tuples.html\">tuple</a> or a <a href=\"structs.html\">struct</a> is written as <code>print</code> writes it inside an array, with strings quoted and doubles in full: <code>(1, \"a\")</code>, <code>Point(1.5, 2.0)</code>.",
+            "description": "Converts <code>value</code> to text: ints and bytes in decimal, doubles formatted like <code>print</code> (<code>%g</code>), booleans as <code>true</code> or <code>false</code>, and a <code>char</code> as a one-character string. A <a href=\"tuples.html\">tuple</a> or a <a href=\"structs.html\">struct</a> is written as <code>print</code> writes it inside an array, with strings quoted and doubles in full: <code>(1, \"a\")</code>, <code>Point(1.5, 2.0)</code>; a struct that declares <code>__toString</code>, as its text.",
             "return_description": "The text.",
             "errors": [],
             "examples": [

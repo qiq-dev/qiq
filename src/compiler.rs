@@ -7540,9 +7540,18 @@ impl Emitter {
                         // An object with __toString prints as its text, or as
                         // "null" when it's null: `object?->__toString() ?? "null"`.
                         let value = match self.without_null(value.value_type) {
-                            ValueType::Class(class_id) if self.find_method(class_id, "__toString").is_ok() => {
+                            // A struct with __toString: its text; a `?Point`'s,
+                            // or "null", as for an object.
+                            ValueType::Struct(id) if value.value_type == ValueType::Struct(id) && self.find_method(id, "__toString").is_ok() => {
+                                self.emit_to_string_call(&value, &variables, &mut body)?.expect("a struct with __toString")
+                            }
+                            ValueType::Class(class_id) | ValueType::Struct(class_id) if self.find_method(class_id, "__toString").is_ok() => {
                                 let mut scope = variables.clone();
-                                let value_type = self.or_null(ValueType::Class(class_id));
+                                // (A struct is here only as a `?Point`.)
+                                let value_type = match value.value_type {
+                                    ValueType::OrNull(_) => value.value_type,
+                                    _ => self.or_null(ValueType::Class(class_id)),
+                                };
                                 scope.insert("#printed".to_string(), Value { slot: None, value_type, ..value.clone() });
                                 let call = Expr::Nullsafe(
                                     Box::new(Expr::Variable("#printed".to_string())),
@@ -8981,7 +8990,7 @@ impl Emitter {
         variables: &HashMap<String, Value>,
         body: &mut String,
     ) -> Result<Option<Value>, String> {
-        let ValueType::Class(class_id) = value.value_type else { return Ok(None) };
+        let (ValueType::Class(class_id) | ValueType::Struct(class_id)) = value.value_type else { return Ok(None) };
         if self.find_method(class_id, "__toString").is_err() {
             return Ok(None);
         }
@@ -13376,7 +13385,21 @@ impl Emitter {
     fn interpolated_text(&mut self, value: Value, variables: &HashMap<String, Value>, body: &mut String) -> Result<Value, String> {
         // A struct: as print writes it, `Point(1, 2)`; a `?Point` (its box)
         // the same, or "null".
-        if matches!(self.without_null(value.value_type), ValueType::Struct(_)) {
+        if let ValueType::Struct(id) = self.without_null(value.value_type) {
+            // Its __toString, if it has one, as for an object.
+            if self.find_method(id, "__toString").is_ok() {
+                if value.value_type == ValueType::Struct(id) {
+                    return Ok(self.emit_to_string_call(&value, variables, body)?.expect("a struct with __toString"));
+                }
+                let mut scope = variables.clone();
+                scope.insert("#interpolated".to_string(), Value { slot: None, ..value.clone() });
+                let call = Expr::Nullsafe(
+                    Box::new(Expr::Variable("#interpolated".to_string())),
+                    "#interpolated.object".to_string(),
+                    Box::new(Expr::MethodCall(Box::new(Expr::Variable("#interpolated.object".to_string())), "__toString".to_string(), Vec::new())),
+                );
+                return self.emit_coalesce(&call, &Expr::Text("null".to_string()), &scope, body);
+            }
             return self.emit_described(&value, body);
         }
         // A `?Money` shows as a Money does, or "null".
@@ -13525,7 +13548,14 @@ impl Emitter {
             | ("to_string", ValueType::String) => return Ok(value),
             ("to_string", ValueType::Char) => return Ok(result(ValueType::String, value.operand)),
             ("to_string", ValueType::Class(_)) if self.tuple_elements(from).is_some() => return self.emit_described(&value, body),
-            ("to_string", ValueType::Struct(_)) => return self.emit_described(&value, body),
+            ("to_string", ValueType::Struct(_)) => {
+                // Its __toString, if it has one, as for an object; else as
+                // print writes it.
+                return match self.emit_to_string_call(&value, variables, body)? {
+                    Some(text) => Ok(text),
+                    None => self.emit_described(&value, body),
+                };
+            }
             ("to_string", ValueType::Class(_)) => {
                 return match self.emit_to_string_call(&value, variables, body)? {
                     Some(text) => Ok(text),

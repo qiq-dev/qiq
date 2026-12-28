@@ -392,3 +392,15 @@ function offset(Vec2 by = new Vec2(0.5, 0.5)): Vec2 {
 println(offset(), offset(new Vec2(2.0, 2.0)));
 Wallet[] wallets = json_decode("[{}, {\"spot\": {\"x\": 3.0, \"y\": 4.0}}]");
 println(wallets[0]->spot, wallets[1]->spot);
+
+// A struct with __toString prints, interpolates, and converts as its text,
+// as an object does; inside an array it shows its fields.
+struct Money {
+    function __construct(public int cents, public string currency) {}
+    function __toString(): string {
+        return to_string(this->cents / 100) + "." + to_string(this->cents % 100) + " " + this->currency;
+    }
+}
+Money price = new Money(1250, "EUR");
+?Money refund = null;
+println(price, refund, f"{price} / {refund}", "cost: " + price, to_string(price), [price]);
