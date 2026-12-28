@@ -39,7 +39,8 @@ typedef struct {
 _Static_assert(sizeof(QiqEntry) == 32, "QiqEntry must stay 32 bytes");
 
 typedef struct {
-    uint32_t key_type;     // 0 int, 1 double, 2 bool, 3 string, 4 char
+    uint32_t key_type;     // 0 int, 1 double, 2 bool, 3 string, 4 char, 5 struct
+    uint32_t key_class;    // for struct keys, the struct's class id
     size_t length;         // live entries
     size_t used;           // entries in `entries`, live or dead
     size_t capacity;       // room in `entries`
@@ -134,7 +135,56 @@ QIQ_ALWAYS_INLINE uint64_t qiq_hash_typed(uint32_t type, uint64_t key) {
     }
 }
 
+static const char *qiq_skip_value_descriptor(const char *descriptor);
+static bool qiq_payloads_equal(const char *descriptor, uint64_t left, uint64_t right);
+static uint64_t qiq_hash_fields(int64_t class_id, const uint64_t *fields);
+
+// A field's hash, for struct keys: equal as == says means the same hash, so
+// -0.0 hashes as 0.0, and null (0) as 0.
+static uint64_t qiq_hash_payload(const char *descriptor, uint64_t payload) {
+    switch (*descriptor) {
+    case 'd':
+        return qiq_hash_typed(1, payload);
+    case 's':
+    case 'c':
+        return payload == 0 ? 0 : qiq_hash_string((const char *)(uintptr_t)payload);
+    case 'N':
+        return payload == 0 ? 0 : qiq_mix(qiq_hash_payload(descriptor + 1, QIQ_BOX_VALUE(payload)) + 1);
+    case 'S':
+        return qiq_hash_fields(QIQ_STRUCT_DESCRIPTOR_CLASS(descriptor), (const uint64_t *)(uintptr_t)payload);
+    case 'B':
+        return payload == 0 ? 0 : qiq_mix(qiq_hash_fields(QIQ_STRUCT_DESCRIPTOR_CLASS(descriptor), (const uint64_t *)(uintptr_t)payload) + 1);
+    default:
+        return qiq_mix(payload);
+    }
+}
+
+// A struct key's hash, from its fields (`fields`, its slots). The compiler
+// allows only fields that can be hashed: scalars, their ? forms, and structs
+// of these.
+static uint64_t qiq_hash_fields(int64_t class_id, const uint64_t *fields) {
+    uint64_t hash = UINT64_C(0x9e3779b97f4a7c15);
+    size_t slot = 0;
+    const char *tuple = strchr(qiq_class_values[class_id], '|') + 1;
+    for (const char *field = tuple + 1; *field != ')'; field = qiq_skip_value_descriptor(field)) {
+        if (*field == 'S') {
+            hash = qiq_mix(hash ^ qiq_hash_payload(field, (uint64_t)(uintptr_t)&fields[slot]));
+            slot += QIQ_STRUCT_SLOTS(QIQ_STRUCT_DESCRIPTOR_CLASS(field));
+        } else {
+            hash = qiq_mix(hash ^ qiq_hash_payload(field, fields[slot]));
+            slot++;
+        }
+    }
+    return hash;
+}
+
+// Whether two struct keys (their slots' addresses) have equal fields.
+static bool qiq_struct_keys_equal(int64_t class_id, uint64_t left, uint64_t right) {
+    return left == right || qiq_payloads_equal(strchr(qiq_class_values[class_id], '|') + 1, left, right);
+}
+
 static uint64_t qiq_hash_key(const QiqMap *map, uint64_t key) {
+    if (map->key_type == 5) return qiq_hash_fields(map->key_class, (const uint64_t *)(uintptr_t)key);
     return qiq_hash_typed(map->key_type, key);
 }
 
@@ -192,7 +242,8 @@ QIQ_ALWAYS_INLINE size_t qiq_probe_typed(const QiqMap *map, uint32_t type, uint6
         }
         if ((tagged & ~(uint64_t)UINT32_MAX) != QIQ_TAG(hash)) continue;
         const QiqEntry *entry = &map->entries[QIQ_POSITION(tagged)];
-        if (entry->live && entry->hash == hash && qiq_entry_has(entry, type, key)) {
+        if (entry->live && entry->hash == hash
+            && (type == 5 ? qiq_struct_keys_equal(map->key_class, entry->key, key) : qiq_entry_has(entry, type, key))) {
             *found = true;
             return slot;
         }
@@ -211,9 +262,13 @@ static QiqEntry *qiq_find(QiqMap *map, uint64_t key, uint64_t hash) {
 }
 
 // Whether the fast paths below can take `key`: hashing it can't throw, as it
-// does for a null string or a NaN double.
+// does for a null string or a NaN double. Struct keys (5) always take the
+// slow paths: they're passed as the address of a copy that changes, so the
+// recent-lookup cache can't tell them apart by address.
 QIQ_ALWAYS_INLINE bool qiq_fast_key(uint32_t type, uint64_t key) {
     switch (type) {
+        case 5:
+            return false;
         case 1: {
             union { uint64_t bits; double number; } value = { .bits = key };
             return !isnan(value.number);
@@ -266,7 +321,20 @@ QIQ_ALWAYS_INLINE bool qiq_search(QiqMap *map, uint64_t key, size_t *slot, uint6
 
 // Adds a new key at `slot`, the empty index slot its search ended at; the
 // entries must have room.
+void *qiq_object_new(int64_t field_count, int64_t class_id);
+
+// A struct key, given as its slots' address, copied into a box the map owns
+// (holding a reference to each string in it).
+static uint64_t qiq_struct_key_box(int64_t class_id, uint64_t key) {
+    size_t slots = QIQ_STRUCT_SLOTS(class_id);
+    void *copy = qiq_object_new((int64_t)slots, class_id);
+    memcpy(copy, (const void *)(uintptr_t)key, slots * 8);
+    qiq_struct_elements_retain(qiq_class_reference_fields[class_id], copy, 1);
+    return (uint64_t)(uintptr_t)copy;
+}
+
 static inline void qiq_add_at(QiqMap *map, size_t slot, uint64_t key, uint64_t value, uint64_t hash) {
+    if (map->key_type == 5) key = qiq_struct_key_box(map->key_class, key);
     size_t position = map->used++;
     QiqEntry *entry = &map->entries[position];
     *entry = (QiqEntry){.key = key, .value = value, .hash = hash, .live = true};
@@ -321,13 +389,22 @@ static void qiq_rebuild(QiqMap *map, size_t capacity) {
 
 // `value_references` is 1 when values are references, plus QIQ_CONTENTS_MAY_CYCLE
 // when they can be part of a cycle. Key types 3 and 4 (string and char) are
-// references.
+// references. For struct keys, `key_type` is 5 plus the struct's class id
+// shifted left 8 bits; the map keeps each key in a box of its own (see
+// qiq_struct_key_box), and is passed the address of the key's slots, which
+// it copies when it adds the key and otherwise only reads.
 void *qiq_map_new(uint32_t key_type, int32_t value_references) {
-    uint32_t flags = (key_type == 3 || key_type == 4 ? QIQ_KEYS_ARE_REFERENCES : 0)
+    uint32_t key_class = 0;
+    if ((key_type & 0xff) == 5) {
+        key_class = key_type >> 8;
+        key_type = 5;
+    }
+    uint32_t flags = (key_type >= 3 ? QIQ_KEYS_ARE_REFERENCES : 0)
         | (value_references & 1 ? QIQ_VALUES_ARE_REFERENCES : 0)
         | ((uint32_t)value_references & QIQ_CONTENTS_MAY_CYCLE);
     QiqMap *map = qiq_allocate(sizeof(QiqMap), QIQ_KIND_MAP, flags);
     map->key_type = key_type;
+    map->key_class = key_class;
     map->shape = 1;
     map->capacity = 8;
     map->entries = malloc(map->capacity * sizeof *map->entries);
@@ -336,7 +413,8 @@ void *qiq_map_new(uint32_t key_type, int32_t value_references) {
     return map;
 }
 
-// Takes over one reference to `key` and `value` when they are references.
+// Takes over one reference to `key` (except a struct key, which is copied)
+// and `value` when they are references.
 // The guarded slow path of qiq_map_set: any key type, growing the entries,
 // and a null map.
 __attribute__((noinline, cold)) void qiq_map_set_slow(void *handle, uint64_t key, uint64_t value);
@@ -347,7 +425,7 @@ QIQ_GUARDED_VOID(qiq_map_set_slow, (void *handle, uint64_t key, uint64_t value),
     QiqEntry *entry = qiq_find(map, key, hash);
     if (entry != NULL) {
         // An existing key: keep the stored key, replace the value.
-        if (flags & QIQ_KEYS_ARE_REFERENCES) qiq_release((void *)(uintptr_t)key);
+        if ((flags & QIQ_KEYS_ARE_REFERENCES) && map->key_type != 5) qiq_release((void *)(uintptr_t)key);
         uint64_t old = entry->value;
         entry->value = value;
         if (flags & QIQ_VALUES_ARE_REFERENCES) qiq_release((void *)(uintptr_t)old);
@@ -574,7 +652,7 @@ uint64_t qiq_map_value_at(void *handle, int64_t position) {
 
 static void *qiq_map_column(QiqMap *map, bool keys, int64_t element_size, int32_t flags) {
     int64_t index = 0;
-    if (!keys && (flags & QIQ_ELEMENTS_ARE_STRUCTS)) {
+    if (flags & QIQ_ELEMENTS_ARE_STRUCTS) {
         // Structs, each copied out of its box. The compiler passes the
         // struct's id even when it holds no references, and then the array
         // doesn't need the flag.
@@ -586,7 +664,7 @@ static void *qiq_map_column(QiqMap *map, bool keys, int64_t element_size, int32_
         for (size_t position = 0; position < map->used; position++) {
             QiqEntry *entry = &map->entries[position];
             if (!entry->live) continue;
-            memcpy(data + (size_t)index++ * slots, (void *)(uintptr_t)entry->value, slots * 8);
+            memcpy(data + (size_t)index++ * slots, (void *)(uintptr_t)(keys ? entry->key : entry->value), slots * 8);
         }
         if (flags & QIQ_ELEMENTS_ARE_STRUCTS) qiq_struct_elements_retain(qiq_class_reference_fields[class_id], data, index);
         return array;
@@ -794,13 +872,13 @@ QIQ_GUARDED(bool, qiq_map_contains_value, false, (void *handle, uint64_t value, 
 // A new, empty map of the same type as `map`.
 static QiqMap *qiq_map_like(QiqMap *map) {
     uint32_t flags = QIQ_HEADER(map)->flags;
-    return qiq_map_new(map->key_type, (flags & QIQ_VALUES_ARE_REFERENCES ? 1 : 0) | (QIQ_MAYBE_CYCLIC(map) ? QIQ_CONTENTS_MAY_CYCLE : 0));
+    return qiq_map_new(map->key_type | map->key_class << 8, (flags & QIQ_VALUES_ARE_REFERENCES ? 1 : 0) | (QIQ_MAYBE_CYCLIC(map) ? QIQ_CONTENTS_MAY_CYCLE : 0));
 }
 
 // Adds an entry to `map`, which takes references of its own.
 static void qiq_map_add(QiqMap *map, uint64_t key, uint64_t value) {
     uint32_t flags = QIQ_HEADER(map)->flags;
-    if ((flags & QIQ_KEYS_ARE_REFERENCES) && key != 0) qiq_retain((void *)(uintptr_t)key);
+    if ((flags & QIQ_KEYS_ARE_REFERENCES) && map->key_type != 5 && key != 0) qiq_retain((void *)(uintptr_t)key);
     if ((flags & QIQ_VALUES_ARE_REFERENCES) && value != 0) qiq_retain((void *)(uintptr_t)value);
     qiq_map_set(map, key, value);
 }

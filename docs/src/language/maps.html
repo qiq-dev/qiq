@@ -21,6 +21,7 @@ println(total, len(ages));
 <h2>Keys and values</h2>
 <ul>
 <li>Keys can be <code>int</code>, <code>double</code>, <code>bool</code>, <code>string</code>, or <code>char</code>. String and char keys compare by content; for doubles, <code>-0.0</code> and <code>0.0</code> are the same key, and NaN is rejected.</li>
+<li>Keys can also be <a href="structs.html#keys">structs</a> whose fields are of those types (or bytes, their <code>?</code> forms, or other such structs), compared by their fields as <code>==</code> compares them: <code>map[Point, string]</code>.</li>
 <li>Values can be any type, including arrays and other maps: <code>map[string, int[]]</code>, <code>map[string, map[string, int]]</code>.</li>
 <li>Reading a key that isn't in the map throws <code>KeyNotFoundException</code>.</li>
 <li><a href="function.len.html"><code>len(map)</code></a> is the number of entries.</li>

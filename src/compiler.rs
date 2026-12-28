@@ -1178,9 +1178,41 @@ impl ValueType {
             Self::Bool => Ok(2),
             Self::String => Ok(3),
             Self::Char => Ok(4),
+            // The struct's id above the tag (see qiq_map_new).
+            Self::Struct(id) => Ok(5 | id << 8),
             _ => Err("map key must use a scalar type".to_string()),
         }
     }
+}
+
+/// For a struct used as a map key: its first field that can't be hashed (see
+/// check_map_key), as `Name->field`, with its type. A key's fields must be
+/// scalars, bytes, their ? forms, or structs of these.
+fn unhashable_field(classes: &[ClassDef], array_types: &[ValueType], id: u32) -> Option<(String, ValueType)> {
+    fn search(classes: &[ClassDef], array_types: &[ValueType], id: u32, path: &str) -> Option<(String, ValueType)> {
+        for property in &classes[id as usize].properties {
+            let field = format!("{path}->{}", property.name);
+            match without_null(array_types, property.value_type) {
+                ValueType::Int | ValueType::Double | ValueType::Bool | ValueType::Byte | ValueType::String | ValueType::Char | ValueType::Nullable(_) => {}
+                ValueType::Struct(inner) => {
+                    if let Some(found) = search(classes, array_types, inner, &field) {
+                        return Some(found);
+                    }
+                }
+                _ => return Some((field, property.value_type)),
+            }
+        }
+        None
+    }
+    search(classes, array_types, id, &classes[id as usize].name)
+}
+
+fn unhashable_message(name: &str, field: &str, type_name: &str) -> String {
+    let an = |word: &str| if word.starts_with(['a', 'e', 'i', 'o', 'u', 'A', 'E', 'I', 'O', 'U']) { "an" } else { "a" };
+    let (article, named) = (an(type_name), an(name));
+    format!(
+        "{named} {name} can't be a map key: keys are compared by their fields, and {field} is {article} {type_name}; a key's fields must be ints, doubles, bools, bytes, strings, chars, their ? forms, or structs of these"
+    )
 }
 
 /// The array type whose elements are `element`, registering it if needed.
@@ -5539,8 +5571,10 @@ impl Parser {
                     let name = &definition.name;
                     return Err(format!("{at}a {name} can't be a map key: {name} could be a type keys can't have; declare it as {name}: key"));
                 }
-            } else if !key_type.is_scalar_key() {
-                return Err(self.error("map keys must use a scalar type"));
+            } else if !key_type.is_scalar_key() && !matches!(key_type, ValueType::Struct(_)) {
+                // (A struct's fields are checked where the map is made: see
+                // check_map_key.)
+                return Err(self.error("map keys must use a scalar type or a struct"));
             }
             self.expect(TokenKind::Comma, "expected ',' between map key and value types")?;
             let value_type = self.parse_value_type()?;
@@ -7270,7 +7304,7 @@ impl Emitter {
                             let map = self.new_register();
                             body.push_str(&format!(
                                 "  {map} = call ptr @qiq_map_new(i32 {}, i32 {})\n",
-                                signature.key_type.runtime_tag()?,
+                                self.map_key_tag(signature.key_type)?,
                                 self.map_value_flags(signature.value_type)
                             ));
                             self.own(Value {
@@ -7337,7 +7371,10 @@ impl Emitter {
                                 self.type_name(value.value_type)
                             ));
                         }
-                        self.take(&index, &mut body);
+                        // A struct key is copied by the map (see qiq_map_new).
+                        if !matches!(index.value_type, ValueType::Struct(_)) {
+                            self.take(&index, &mut body);
+                        }
                         self.take(&value, &mut body);
                         let key_bits = self.encode_payload(&index, &mut body)?;
                         let value_bits = self.encode_stored(&value, &mut body)?;
@@ -13238,6 +13275,11 @@ impl Emitter {
 
     /// An f-string part's value as the text the f-string shows.
     fn interpolated_text(&mut self, value: Value, variables: &HashMap<String, Value>, body: &mut String) -> Result<Value, String> {
+        // A struct: as print writes it, `Point(1, 2)`; a `?Point` (its box)
+        // the same, or "null".
+        if matches!(self.without_null(value.value_type), ValueType::Struct(_)) {
+            return self.emit_described(&value, body);
+        }
         // A `?Money` shows as a Money does, or "null".
         let value = Value { value_type: self.without_null(value.value_type), ..value };
         match value.value_type {
@@ -13384,6 +13426,7 @@ impl Emitter {
             | ("to_string", ValueType::String) => return Ok(value),
             ("to_string", ValueType::Char) => return Ok(result(ValueType::String, value.operand)),
             ("to_string", ValueType::Class(_)) if self.tuple_elements(from).is_some() => return self.emit_described(&value, body),
+            ("to_string", ValueType::Struct(_)) => return self.emit_described(&value, body),
             ("to_string", ValueType::Class(_)) => {
                 return match self.emit_to_string_call(&value, variables, body)? {
                     Some(text) => Ok(text),
@@ -13485,7 +13528,10 @@ impl Emitter {
                 self.emit_expression(expression, variables, body)?
             };
             // `{name}` in an f-string shows null as "null"; `+` needs a value.
-            let value = if interpolated.is_some() && matches!(value.value_type, ValueType::OrNull(_)) {
+            // (A `?Point` stays one: it's a box, which interpolated_text shows.)
+            let value = if interpolated.is_some() && matches!(self.without_null(value.value_type), ValueType::Struct(_)) {
+                value
+            } else if interpolated.is_some() && matches!(value.value_type, ValueType::OrNull(_)) {
                 Value { value_type: self.without_null(value.value_type), ..value }
             } else {
                 self.require_non_null(value, "used with '+'")?
@@ -15825,6 +15871,26 @@ impl Emitter {
     /// For sort and rsort of struct `id`s: that each field has an order (a
     /// number, bool, byte, string, char, one of those that may be null, or
     /// a struct of such fields), or the error naming the first that hasn't.
+    /// A map key type: a scalar, or a struct whose fields can be hashed
+    /// (scalars, bytes, their ? forms, and structs of these), which the map
+    /// compares by its fields, as == does.
+    fn check_map_key(&self, key_type: ValueType) -> Result<(), String> {
+        match key_type {
+            ValueType::Struct(id) => match unhashable_field(&self.classes, &self.array_types, id) {
+                None => Ok(()),
+                Some((field, value_type)) => Err(unhashable_message(&self.classes[id as usize].name, &field, &self.type_name(value_type))),
+            },
+            _ if key_type.is_scalar_key() => Ok(()),
+            _ => Err(format!("map keys must be scalar or a struct, found {}", self.type_name(key_type))),
+        }
+    }
+
+    /// The key type's tag for qiq_map_new, once it's checked to be a key.
+    fn map_key_tag(&self, key_type: ValueType) -> Result<u32, String> {
+        self.check_map_key(key_type)?;
+        key_type.runtime_tag()
+    }
+
     fn check_sortable_struct(&self, function: &str, id: u32) -> Result<(), String> {
         fn unordered(emitter: &Emitter, id: u32, path: &str) -> Option<(String, ValueType)> {
             for property in &emitter.classes[id as usize].properties {
@@ -16039,9 +16105,9 @@ impl Emitter {
         let register = self.new_register();
         match name {
             "map_flip" => {
-                if !first.value_type.is_scalar_key() {
+                if !first.value_type.is_scalar_key() && !matches!(first.value_type, ValueType::Struct(_)) {
                     return Err(format!(
-                        "map_flip makes the values keys, and keys must be int, double, bool, string, or char, found {}",
+                        "map_flip makes the values keys, and keys must be int, double, bool, string, char, or a struct, found {}",
                         self.type_name(first.value_type)
                     ));
                 }
@@ -16050,7 +16116,7 @@ impl Emitter {
                 body.push_str(&format!(
                     "  {register} = call ptr @qiq_map_flip(ptr {}, i32 {}, i32 {})\n",
                     maps[0].operand,
-                    first.value_type.runtime_tag()?,
+                    self.map_key_tag(first.value_type)?,
                     self.contents_flags(first.key_type)
                 ));
                 self.emit_exception_check(body);
@@ -16466,7 +16532,13 @@ impl Emitter {
             ValueType::Function(_) => Err(format!("json_decode can't create a {}: JSON has no functions", self.type_name(value_type))),
             ValueType::OrNull(_) => self.check_json_target(self.without_null(value_type), visited),
             ValueType::Array(_) => self.check_json_target(self.element_of(value_type).expect("array type"), visited),
-            ValueType::Map(type_id) => self.check_json_target(self.map_types[type_id as usize].value_type, visited),
+            ValueType::Map(type_id) => {
+                let signature = self.map_types[type_id as usize];
+                if let ValueType::Struct(_) = signature.key_type {
+                    return Err(format!("json_decode can't create a {}: JSON object keys are strings, not structs", self.type_name(value_type)));
+                }
+                self.check_json_target(signature.value_type, visited)
+            }
             ValueType::Struct(id) => {
                 for property in &self.classes[id as usize].properties {
                     if property.visibility == Visibility::Public {
@@ -16545,7 +16617,13 @@ impl Emitter {
             ValueType::Function(_) => Err(format!("json_encode can't write a {}: JSON has no functions", self.type_name(value_type))),
             ValueType::OrNull(_) => self.check_json_source(self.without_null(value_type), visited),
             ValueType::Array(_) => self.check_json_source(self.element_of(value_type).expect("array type"), visited),
-            ValueType::Map(type_id) => self.check_json_source(self.map_types[type_id as usize].value_type, visited),
+            ValueType::Map(type_id) => {
+                let signature = self.map_types[type_id as usize];
+                if let ValueType::Struct(_) = signature.key_type {
+                    return Err(format!("json_encode can't write a {}: JSON object keys are strings, not structs", self.type_name(value_type)));
+                }
+                self.check_json_source(signature.value_type, visited)
+            }
             ValueType::Class(class_id) => {
                 if visited.contains(&class_id) {
                     return Ok(());
@@ -17145,9 +17223,7 @@ impl Emitter {
             evaluated.push((key, value));
         }
         let signature = signature.expect("set from expected type or first entry");
-        if !signature.key_type.is_scalar_key() {
-            return Err(format!("map keys must be scalar, found {}", self.type_name(signature.key_type)));
-        }
+        self.check_map_key(signature.key_type)?;
         if matches!(signature.value_type, ValueType::Void | ValueType::Null) {
             return Err("map values cannot be void or null".to_string());
         }
@@ -17155,12 +17231,15 @@ impl Emitter {
         let map = self.new_register();
         body.push_str(&format!(
             "  {map} = call ptr @qiq_map_new(i32 {}, i32 {})\n",
-            signature.key_type.runtime_tag()?,
+            self.map_key_tag(signature.key_type)?,
             self.map_value_flags(signature.value_type)
         ));
         for (key, value) in &evaluated {
-            // The map takes a reference to each key and value.
-            self.take(key, body);
+            // The map takes a reference to each key and value, and copies a
+            // struct key (see qiq_map_new).
+            if !matches!(key.value_type, ValueType::Struct(_)) {
+                self.take(key, body);
+            }
             self.take(value, body);
             let key_bits = self.encode_payload(key, body)?;
             let value_bits = self.encode_stored(value, body)?;
@@ -20393,9 +20472,13 @@ impl Monomorphizer<'_> {
         let bindings = Bindings { given: false, types: params.iter().copied().zip(arguments.iter().copied()).collect(), own_class: None, parent: None };
         for (param, argument) in params.iter().zip(arguments) {
             let definition = self.generics.params[*param as usize].clone();
-            if definition.keys_only && !argument.is_scalar_key() {
+            if let (true, ValueType::Struct(id)) = (definition.keys_only, argument) {
+                if let Some((field, value_type)) = unhashable_field(self.classes, self.array_types, *id) {
+                    return Err(unhashable_message(&self.classes[*id as usize].name, &field, &self.type_name(value_type)));
+                }
+            } else if definition.keys_only && !argument.is_scalar_key() {
                 return Err(format!(
-                    "{owner}'s type parameter {} must be a map key type (int, double, bool, string, or char), but {} isn't one",
+                    "{owner}'s type parameter {} must be a map key type (int, double, bool, string, char, or a struct of these), but {} isn't one",
                     definition.name,
                     self.type_name(*argument)
                 ));
@@ -26478,12 +26561,12 @@ mod tests {
         let note = "(code with K: key is checked with K as int and as string, since it must work for every key type)";
         let cases = [
             ("function f<K>(map[K, int] m): int { return len(m); }", "a K can't be a map key: K could be a type keys can't have; declare it as K: key"),
-            ("class B {} function f<K: key>(K k): K { return k; } print(f(new B()));", "f's type parameter K must be a map key type (int, double, bool, string, or char), but B isn't one"),
+            ("class B {} function f<K: key>(K k): K { return k; } print(f(new B()));", "f's type parameter K must be a map key type (int, double, bool, string, char, or a struct of these), but B isn't one"),
             ("function f<K: key>(K k): K { return k; } print(f([1]));", "but int[] isn't one"),
             ("function f<K: key>(K k): int { return len(k); }", note),
             ("class Idx<K: key> { function m(K k): int { return k + 1; } }", note),
             ("class C { function m<K: key>(K k): int { return len(k); } }", note),
-            ("function f<K: key>(K[] ks): map[K, bool] { return {}; } function g<T>(T[] xs): int { return len(f(xs)); }", "f's type parameter K must be a map key type (int, double, bool, string, or char), but T isn't one"),
+            ("function f<K: key>(K[] ks): map[K, bool] { return {}; } function g<T>(T[] xs): int { return len(f(xs)); }", "f's type parameter K must be a map key type (int, double, bool, string, char, or a struct of these), but T isn't one"),
         ];
         for (code, message) in cases {
             let error = compile_source(code).err().unwrap_or_else(|| panic!("{code}: compiled"));
@@ -26779,11 +26862,17 @@ mod tests {
             ("struct P { public int x = 0; } function f(?P p): void { if (p != null) { p->x = 1; } }", "a ?P parameter is a copy of its P where it's checked not to be null; copy it into a variable"),
             ("struct P { public int x = 0; } ?P p = null; p->x = 1;", "this ?P may be null"),
             ("struct P { public int x = 0; } P[] ps = new P[2];", "new P[...] would start with Ps that its constructor never made"),
+            ("struct A { public int[] xs = []; } map[A, int] m = {};", "an A can't be a map key: keys are compared by their fields, and A->xs is an int[]"),
+            ("struct A { public int n = 0; } map[A, int] m = {new A() => 1}; println(json_encode(m));", "json_encode can't write a map[A, int]: JSON object keys are strings, not structs"),
+            ("map[int[], int] m = {};", "map keys must use a scalar type or a struct"),
         ] {
             assert!(error(source).contains(expected), "{source}: {}", error(source));
         }
         // A ?Point given a Point is one until something may make it null.
         assert!(compile_source("struct P { public int x = 0; } ?P p = new P(); p->x = 1; p = null; println(p);").is_ok());
+        // A Set's struct is checked where the Set is named, not in its code.
+        let set = error("import Set from \"std/collections\"; struct A { public ?A[] more = null; } Set<A> s = new Set<A>();");
+        assert!(set.contains("an A can't be a map key") && !set.contains("collections.qiq"), "{set}");
     }
 
     #[test]

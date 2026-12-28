@@ -1017,7 +1017,7 @@ CONVERSIONS = {
             "purpose": "Convert a value to a string",
             "params": [param("value", "int|double|byte|bool|char", "The value to convert.")],
             "returns": "string",
-            "description": "Converts <code>value</code> to text: ints and bytes in decimal, doubles formatted like <code>print</code> (<code>%g</code>), booleans as <code>true</code> or <code>false</code>, and a <code>char</code> as a one-character string.",
+            "description": "Converts <code>value</code> to text: ints and bytes in decimal, doubles formatted like <code>print</code> (<code>%g</code>), booleans as <code>true</code> or <code>false</code>, and a <code>char</code> as a one-character string. A <a href=\"tuples.html\">tuple</a> or a <a href=\"structs.html\">struct</a> is written as <code>print</code> writes it inside an array, with strings quoted and doubles in full: <code>(1, \"a\")</code>, <code>Point(1.5, 2.0)</code>.",
             "return_description": "The text.",
             "errors": [],
             "examples": [
@@ -5505,7 +5505,7 @@ println(lengths->toArray(), lengths->reduce(fn(sum, n) => sum + n, 0));
 """
 
 SET_CLASS = r"""<h1>The Set class</h1>
-<p>Values without repeats, with a fast check for whether it holds one. It keeps the order values were first added in, as <a href="maps.html">maps</a> do. Import it from <code>std/collections</code>. Its values are of a type a map's keys can have: <code>int</code>, <code>double</code>, <code>bool</code>, <code>string</code>, or <code>char</code> (see <a href="generics.html#key-bound">map keys</a>).</p>
+<p>Values without repeats, with a fast check for whether it holds one. It keeps the order values were first added in, as <a href="maps.html">maps</a> do. Import it from <code>std/collections</code>. Its values are of a type a map's keys can have: <code>int</code>, <code>double</code>, <code>bool</code>, <code>string</code>, <code>char</code>, or a <a href="structs.html#keys">struct</a> of these (see <a href="generics.html#key-bound">map keys</a>).</p>
 <h2>Class synopsis</h2>
 """ + _synopsis("final class Set<T: key> extends AbstractCollection<T>", [
     "function __construct(T[] values = [])",
@@ -5545,7 +5545,7 @@ println(seen->intersect(wanted)->toArray(), wanted->diff(seen)->toArray());
 """
 
 HASHMAP_CLASS = r"""<h1>The HashMap class</h1>
-<p>A map from keys to values, as a class with methods. It wraps a built-in <a href="maps.html">map</a>, so a map can be passed as a <a href="class.collection.html">Collection</a> and transformed in chains; for everyday code, the built-in map, with its literals, <code>m[key]</code>, and <code>??</code>, is shorter and a little faster. It keeps the order keys were first set in. Import it from <code>std/collections</code>. Its keys are of a type a map's keys can have: <code>int</code>, <code>double</code>, <code>bool</code>, <code>string</code>, or <code>char</code>.</p>
+<p>A map from keys to values, as a class with methods. It wraps a built-in <a href="maps.html">map</a>, so a map can be passed as a <a href="class.collection.html">Collection</a> and transformed in chains; for everyday code, the built-in map, with its literals, <code>m[key]</code>, and <code>??</code>, is shorter and a little faster. It keeps the order keys were first set in. Import it from <code>std/collections</code>. Its keys are of a type a map's keys can have: <code>int</code>, <code>double</code>, <code>bool</code>, <code>string</code>, <code>char</code>, or a <a href="structs.html#keys">struct</a> of these.</p>
 <p>As a collection, a <code>HashMap&lt;K, V&gt;</code> is a <code>Collection&lt;(K, V)&gt;</code>: its values are <code>(key, value)</code> <a href="tuples.html">tuples</a>, so <code>foreach (ages as (string name, int age))</code> takes each entry apart, and <code>reduce</code>, <code>any</code>, <code>all</code>, and <code>count</code> look at entries.</p>
 <h2>Class synopsis</h2>
 """ + _synopsis("final class HashMap<K: key, V> extends AbstractCollection<(K, V)>", [

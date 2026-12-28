@@ -52,3 +52,10 @@ Vec2(-1, 1) Vec2(1, 1)
 [Vec2(1, 5), Vec2(1, 5), Vec2(2, 0.5), Vec2(2, 1)] [Vec2(2, 1), Vec2(2, 0.5), Vec2(1, 5), Vec2(1, 5)] [Vec2(2, 1), Vec2(1, 5), Vec2(2, 0.5)]
 [Row("ada", 36, null), Row("bob", 41, "on, call")] [Row("ada", 36, null), Row("bob", 41, "on, call")]
 [null, Vec2(1, 0), Vec2(3, 0)]
+2 corner none true
+Vec2(1.0, 2.0) is corner
+Vec2(0.0, 0.0) is origin again
+[Vec2(1, 2), Vec2(0, 0)] {Vec2(1, 2) => "corner", Vec2(0, 0) => "origin again"}
+{Vec2(1, 2) => "corner"}
+{Body(Vec2(0, 1), Vec2(0, 0), 2) => 2}
+2 true false [Vec2(1, 1), Vec2(2, 1)]

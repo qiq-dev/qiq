@@ -322,7 +322,7 @@ println(largest([new Money(5), new Money(12), new Money(7)])->cents);
 ```
 
 <h3 id="key-bound">Map keys</h3>
-<p>A map's keys can be ints, doubles, bools, strings, or chars, so <code>map[K, V]</code> needs <code>K</code> to be one of those. The bound <code>K: key</code> says so: generic code can use a <code>K</code> as a map key, compare it with <code>==</code> and <code>&lt;</code>, and turn it into a string with <code>to_string</code> or an f-string.</p>
+<p>A map's keys can be ints, doubles, bools, strings, or chars, or <a href="structs.html#keys">structs</a> of these, so <code>map[K, V]</code> needs <code>K</code> to be one of those. The bound <code>K: key</code> says so: generic code can use a <code>K</code> as a map key, compare it with <code>==</code>, and turn it into a string with <code>to_string</code> or an f-string. It can also compare it with <code>&lt;</code>, but then the code doesn't work for a struct, which has no <code>&lt;</code>.</p>
 
 ```qiq
 function groupBy<T, K: key>(T[] items, function(T): K keyOf): map[K, T[]] {
@@ -345,7 +345,7 @@ println(groupBy([1, 2, 3, 4], fn(n) => n % 2 == 0));
 {false => [1, 3], true => [2, 4]}
 ```
 
-<p>Without the bound, <code>map[K, V]</code> is the error <code>a K can't be a map key: K could be a type keys can't have; declare it as K: key</code>, and passing another type for a <code>K: key</code> is the error <code>groupBy's type parameter K must be a map key type (int, double, bool, string, or char), but int[] isn't one</code>. Generic code with a <code>K: key</code> is checked with <code>K</code> as an <code>int</code> and as a <code>string</code>, since it must work for every key type, so a mistake such as <code>len(k)</code> names one of them: <code>function 'f&lt;int&gt;': len expects a string, array, or map, found int</code>, with a note saying why.</p>
+<p>Without the bound, <code>map[K, V]</code> is the error <code>a K can't be a map key: K could be a type keys can't have; declare it as K: key</code>, and passing another type for a <code>K: key</code> is the error <code>groupBy's type parameter K must be a map key type (int, double, bool, string, char, or a struct of these), but int[] isn't one</code>. Generic code with a <code>K: key</code> is checked with <code>K</code> as an <code>int</code> and as a <code>string</code>, since it must work for every key type, so a mistake such as <code>len(k)</code> names one of them: <code>function 'f&lt;int&gt;': len expects a string, array, or map, found int</code>, with a note saying why.</p>
 
 <h2>How it works</h2>
 <p>The compiler makes a copy of a generic class or function for each set of type arguments the program uses, with the types filled in, so generic code runs exactly as fast as code written for those types: a <code>Stack&lt;int&gt;</code> stores plain ints. Generic code is also checked once on its own, even if nothing uses it, with each <code>T</code> standing for its bound, or for a type with no methods; a mistake shows up there rather than at some later use.</p>

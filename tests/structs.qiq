@@ -3,6 +3,7 @@
 // classes; and structs holding references (strings, arrays, objects).
 
 import Deque from "std/collections";
+import Set from "std/collections";
 import csv_encode from "std/csv";
 import csv_decode from "std/csv";
 
@@ -317,3 +318,25 @@ println(sort(points), rsort(points), array_unique(points));
 println(sort(rows), array_unique([rows[0], rows[1], rows[0]]));
 ?Vec2[] gaps = [new Vec2(3.0, 0.0), null, new Vec2(1.0, 0.0)];
 println(sort(gaps));
+
+// Structs as map keys and Set elements: compared by their fields, as ==
+// does. The map keeps a copy, so changing the struct later doesn't change
+// the key.
+map[Vec2, string] labels = {};
+Vec2 corner = new Vec2(1.0, 2.0);
+labels[corner] = "corner";
+labels[new Vec2(0.0, 0.0)] = "origin";
+labels[new Vec2(-0.0, 0.0)] = "origin again";
+corner->x = 9.0;
+println(len(labels), labels[new Vec2(1.0, 2.0)], labels[corner] ?? "none", map_key_exists(labels, new Vec2(0.0, 0.0)));
+foreach (labels as at => label) {
+    println(f"{at} is {label}");
+}
+println(map_keys(labels), labels);
+unset(labels[new Vec2(0.0, 0.0)]);
+println(labels);
+map[Body, int] visits = {new Body(new Vec2(0.0, 1.0), 2) => 1};
+visits[new Body(new Vec2(0.0, 1.0), 2)] += 1;
+println(visits);
+Set<Vec2> seen = new Set<Vec2>([new Vec2(1.0, 1.0), new Vec2(1.0, 1.0), new Vec2(2.0, 1.0)]);
+println(seen->size(), seen->contains(new Vec2(2.0, 1.0)), seen->add(new Vec2(2.0, 1.0)), seen->toArray());
