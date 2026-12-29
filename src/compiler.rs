@@ -12632,11 +12632,10 @@ impl Emitter {
                 }
                 let mut body = String::new();
                 let skip = format!("defaults.skip{slot}");
+                let seen_address = self.new_register();
                 if fill {
-                    let seen_address = self.new_register();
                     let seen = self.new_register();
                     let unset = self.new_register();
-                    body.push_str(&format!("  %seen.address{slot} = getelementptr inbounds i8, ptr %seen, i64 {slot}\n"));
                     body.push_str(&format!(
                         "  {seen_address} = getelementptr inbounds i8, ptr %seen, i64 {slot}\n  {seen} = load i8, ptr {seen_address}, align 1\n  {unset} = icmp eq i8 {seen}, 0\n  br i1 {unset}, label %defaults.set{slot}, label %{skip}\ndefaults.set{slot}:\n"
                     ));
@@ -12660,7 +12659,7 @@ impl Emitter {
                     if fill {
                         // Marked as set, so json_decode doesn't call it missing
                         // (see qiq_decode_object, which checks a struct by it).
-                        body.push_str(&format!("  store i8 1, ptr %seen.address{slot}, align 1\n  br label %{skip}\n{skip}:\n"));
+                        body.push_str(&format!("  store i8 1, ptr {seen_address}, align 1\n  br label %{skip}\n{skip}:\n"));
                         fill_body.push_str(&body);
                     } else {
                         any_new = true;
