@@ -1,0 +1,27 @@
+0
+two 8
+three four 18
+three
+one 3
+false 3
+false wo
+true null
+true [] 1000
+false four
+seek position must not be negative, found -1
+tests/file_seek_output.txt is closed
+tests/file_seek_output.txt is closed
+3
+two
+ONE TWO
+ONE
+TWO
+three
+four
+[97, 98, 0, 0, 99]
+tart end
+start end
+5000000003
+[0, 102, 97, 114]
+cannot seek in tests/file_seek_output.txt: a pipe or terminal has no positions
+cannot get the position in tests/file_seek_output.txt: a pipe or terminal has no positions

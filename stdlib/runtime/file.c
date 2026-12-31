@@ -506,6 +506,27 @@ QIQ_GUARDED(bool, qiq_stdlib___file_eof, false, (int64_t handle), (handle)) {
     return false;
 }
 
+_Noreturn static void qiq_throw_seek_error(int error, const char *action, const char *path) {
+    if (error == ESPIPE) qiq_throwf(QIQ_IO_EXCEPTION, "cannot %s %s: a pipe or terminal has no positions", action, path);
+    qiq_throw_file_error(error, action, path);
+}
+
+// Where the next read or write starts, in bytes from the start of the file.
+QIQ_GUARDED(int64_t, qiq_stdlib___file_position, 0, (int64_t handle), (handle)) {
+    QiqOpenFile *file = qiq_open_file(handle);
+    off_t position = ftello(file->stream);
+    if (position < 0) qiq_throw_seek_error(errno, "get the position in", file->path);
+    return (int64_t)position;
+}
+
+// Writes what's buffered, then moves to `position`. It forgets the byte that
+// __file_eof looked ahead at.
+QIQ_GUARDED_VOID(qiq_stdlib___file_seek, (int64_t handle, int64_t position), (handle, position)) {
+    QiqOpenFile *file = qiq_open_file(handle);
+    if (position < 0) qiq_throwf(QIQ_INVALID_ARGUMENT_EXCEPTION, "seek position must not be negative, found %lld", (long long)position);
+    if (fseeko(file->stream, (off_t)position, SEEK_SET) != 0) qiq_throw_seek_error(errno, "seek in", file->path);
+}
+
 QIQ_GUARDED_VOID(qiq_stdlib___file_flush, (int64_t handle), (handle)) {
     QiqOpenFile *file = qiq_open_file(handle);
     if (fflush(file->stream) != 0) qiq_throw_file_error(errno, "write", file->path);

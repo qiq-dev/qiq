@@ -4302,6 +4302,8 @@ FILE_CLASS = """<h1>The File class</h1>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">read</span>(<span class="type">int</span> length): <span class="type">byte[]</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">write</span>(<span class="type">string</span> text): <span class="type">void</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">writeBytes</span>(<span class="type">byte[]</span> data): <span class="type">void</span><br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">position</span>(): <span class="type">int</span><br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">seek</span>(<span class="type">int</span> position): <span class="type">void</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">eof</span>(): <span class="type">bool</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">hasNext</span>(): <span class="type">bool</span><br>
 &nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">next</span>(): <span class="type">string</span><br>
@@ -4320,6 +4322,8 @@ FILE_CLASS = """<h1>The File class</h1>
 <tr><td><code>read(length)</code></td><td>Up to <code>length</code> bytes: fewer only at the end of the file, and an empty array after it. Works for any file, including binary ones.</td></tr>
 <tr><td><code>write(text)</code></td><td>Writes a string as UTF-8.</td></tr>
 <tr><td><code>writeBytes(data)</code></td><td>Writes raw bytes.</td></tr>
+<tr><td><code>position()</code></td><td>Where the next read or write starts, in bytes from the start of the file.</td></tr>
+<tr><td><code>seek(position)</code></td><td>Moves to <code>position</code>, in bytes from the start of the file, so the next read or write starts there. Past the end of the file there's nothing to read, and a write fills the gap with 0 bytes. In the <code>"a"</code> modes, writes still go to the end. Standard input can seek only when it's a file, not a pipe or a terminal.</td></tr>
 <tr><td><code>eof()</code></td><td>Whether there's nothing left to read. It looks ahead, so it's <code>true</code> before a read would come back empty. On standard input it waits for input.</td></tr>
 <tr><td><code>hasNext()</code>, <code>next()</code></td><td><code>!eof()</code> and <code>readLine()</code>: a <code>File</code> is an <code>Iterator&lt;string&gt;</code> of its lines, so <code>foreach (file as line)</code> reads it a line at a time.</td></tr>
 <tr><td><code>flush()</code></td><td>Writes buffered output now.</td></tr>
@@ -4340,7 +4344,7 @@ FILE_CLASS = """<h1>The File class</h1>
 <p>Add <code>+</code> (<code>"r+"</code>, <code>"w+"</code>, <code>"a+"</code>, <code>"x+"</code>) to allow both reading and writing. Files are always opened in binary mode: nothing translates line endings.</p>
 
 <h2>Errors</h2>
-<p>Methods throw the same exceptions as the <a href="ref.files.html">file functions</a>: <code>FileNotFoundException</code>, <code>PermissionDeniedException</code>, or <code>IOException</code>. Using a file after <code>close()</code> throws <code>IOException</code>, an unknown mode or a negative <code>read</code> length throws <code>InvalidArgumentException</code>, and writing a <code>null</code> string or array throws <code>RuntimeException</code>.</p>
+<p>Methods throw the same exceptions as the <a href="ref.files.html">file functions</a>: <code>FileNotFoundException</code>, <code>PermissionDeniedException</code>, or <code>IOException</code>. Using a file after <code>close()</code> throws <code>IOException</code>, an unknown mode, or a negative <code>read</code> length or <code>seek</code> position, throws <code>InvalidArgumentException</code>, seeking in a pipe or a terminal throws <code>IOException</code>, and writing a <code>null</code> string or array throws <code>RuntimeException</code>.</p>
 
 <h2>Examples</h2>
 <h3>Reading line by line</h3>
@@ -4397,6 +4401,27 @@ data->close();
 [4, 5, 6]
 [7]
 ```
+
+<h3>Reading part of a file</h3>
+<p><code>seek</code> goes straight to a place in the file, without reading what's before it, so the end of a large file is as quick to read as its start:</p>
+```qiq
+int written = file_put_contents("events.log", "one\\ntwo\\nthree\\nfour\\n");
+
+File log = File::open("events.log");
+log->seek(filesize("events.log") - 11);
+println(log->readLine());
+int place = log->position();
+println(log->readLine(), log->eof());
+log->seek(place);
+println(log->readLine());
+log->close();
+```
+```output
+three
+four true
+four
+```
+<p>Positions count bytes, not characters, so seeking into the middle of a character makes <code>readLine</code> throw <code>InvalidUtf8Exception</code>. To read one file in several <a href="function.parallel.html">parallel</a> workers, open it in each worker: a <code>File</code> opened before they start has one position that they all move.</p>
 
 <h3>Reading standard input</h3>
 <p>A program that reads <code>File::stdin()</code> works in a shell pipeline:</p>

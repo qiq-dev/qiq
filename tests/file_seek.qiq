@@ -1,0 +1,107 @@
+// Moving around in a file with File's seek and position.
+// Run from the repository root: writes tests/file_seek_output.txt.
+import File, file_get_bytes, file_get_contents, file_put_contents, filesize, unlink from "std/file";
+import exec from "std/os";
+
+string path = "tests/file_seek_output.txt";
+file_put_contents(path, "one\ntwo\nthree\nfour");
+
+// Reading: forwards, backwards, and back to a position.
+File log = File::open(path);
+println(log->position());
+log->seek(4);
+println(log->readLine(), log->position());
+int place = log->position();
+println(log->readLine(), log->readLine(), log->position());
+log->seek(place);
+println(log->readLine());
+log->seek(0);
+println(bytes_to_string(log->read(3)), log->position());
+
+// eof looks a byte ahead, which moves nothing.
+println(log->eof(), log->position());
+log->seek(5);
+println(log->eof(), log->readLine());
+
+// At the end and past it there's nothing to read; seeking back ends that.
+log->seek(filesize(path));
+println(log->eof(), log->readLine());
+log->seek(1000);
+println(log->eof(), log->read(10), log->position());
+log->seek(14);
+println(log->eof(), log->readLine());
+
+try {
+    log->seek(-1);
+} catch (InvalidArgumentException e) {
+    println(e->getMessage());
+}
+log->close();
+try {
+    log->seek(0);
+} catch (IOException e) {
+    println(e->getMessage());
+}
+try {
+    log->position();
+} catch (IOException e) {
+    println(e->getMessage());
+}
+
+// Reading and writing the same file. What's written but still buffered
+// counts, and seeking writes it.
+File both = File::open(path, "r+");
+both->write("ONE");
+println(both->position());
+both->seek(4);
+println(both->readLine());
+both->seek(4);
+both->write("TWO");
+both->seek(0);
+println(both->readLine(), both->readLine());
+both->close();
+println(file_get_contents(path));
+
+// Writing past the end leaves 0 bytes between.
+File gap = File::open(path, "w");
+gap->write("ab");
+gap->seek(4);
+gap->write("c");
+gap->close();
+println(file_get_bytes(path));
+
+// Appending: writes go to the end wherever it is.
+file_put_contents(path, "start");
+File appended = File::open(path, "a+");
+appended->seek(0);
+appended->write(" end");
+appended->seek(1);
+println(appended->readLine());
+appended->close();
+println(file_get_contents(path));
+
+// Past 4 GB, in a file with nothing in most of it.
+File large = File::open(path, "w+");
+large->seek(5000000000);
+large->write("far");
+println(large->position());
+large->seek(4999999999);
+println(large->read(4));
+large->close();
+unlink(path);
+
+// A pipe can only be read in order.
+exec(["mkfifo", path]);
+File pipe = File::open(path, "r+");
+try {
+    pipe->seek(0);
+} catch (IOException e) {
+    println(e->getMessage());
+}
+try {
+    pipe->position();
+} catch (IOException e) {
+    println(e->getMessage());
+}
+pipe->close();
+unlink(path);

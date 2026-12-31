@@ -139,6 +139,8 @@ extern function __file_read(int handle, int length): byte[];
 extern function __file_write(int handle, string text): void;
 extern function __file_write_bytes(int handle, byte[] data): void;
 extern function __file_eof(int handle): bool;
+extern function __file_position(int handle): int;
+extern function __file_seek(int handle, int position): void;
 extern function __file_flush(int handle): void;
 extern function __file_close(int handle): void;
 
@@ -208,6 +210,21 @@ final class File implements Iterator<string> {
     // Whether there is nothing left to read.
     function eof(): bool {
         return __file_eof(this->handle);
+    }
+
+    // Where the next read or write starts, in bytes from the start of the
+    // file, for seek() to come back to.
+    function position(): int {
+        return __file_position(this->handle);
+    }
+
+    // Moves to `position`, in bytes from the start of the file: the next
+    // read or write starts there. Past the end there's nothing to read, and
+    // a write fills the gap with 0 bytes. In the "a" modes, writes still go
+    // to the end. Throws IOException for a pipe or a terminal, which can
+    // only be read in order.
+    function seek(int position): void {
+        __file_seek(this->handle, position);
     }
 
     // Writes buffered data to the file now.
