@@ -118,6 +118,9 @@ void qiq_set_database_error(const char *state, int64_t code);
 
 // Like qiq_throw, with a printf-style message.
 _Noreturn void qiq_throwf(QiqExceptionKind kind, const char *format, ...);
+// Raises the exception matching `error` (an errno value) for `action`, such as
+// "open", on the file at `path` (file.c).
+_Noreturn void qiq_throw_file_error(int error, const char *action, const char *path);
 
 // Prints an error and exits; for failures no exception can report, such as
 // running out of memory.

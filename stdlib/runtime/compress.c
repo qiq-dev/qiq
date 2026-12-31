@@ -4,11 +4,13 @@
 // is compressed in one call, or through streams kept by handle, which
 // std/net/websocket uses for permessage-deflate (RFC 7692): a stream keeps
 // its window from one message to the next.
+#include <errno.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #include "qiq_runtime.h"
 #include "zlib.h"
@@ -303,4 +305,203 @@ QIQ_GUARDED_VOID(qiq_stdlib___zstream_close, (int64_t handle), (handle)) {
     else inflateEnd(&stream->stream);
     free(stream);
     qiq_zstreams[handle] = NULL;
+}
+
+// ---------------------------------------------------------------------------
+// Gzip files read a piece at a time, for the GzipReader class in
+// stdlib/compress.qiq. A GzipReader holds a handle: an index into
+// `qiq_gzip_files`. As for a File's, handles are never reused.
+
+#define QIQ_GZIP_BUFFER 65536
+
+typedef struct {
+    char *path;            // for error messages
+    FILE *file;            // NULL once closed
+    z_stream stream;       // next_in and avail_in are what's left of `input`
+    unsigned char *input;  // QIQ_GZIP_BUFFER bytes each
+    unsigned char *output;
+    size_t start, end;     // what's decompressed but not read: output[start..end)
+    bool any;              // whether anything has decompressed, or a member ended
+    bool ended;            // everything has decompressed
+    // Why no more can be read, once it can't: an errno value, or what's
+    // wrong with the data.
+    int error;
+    const char *problem;
+} QiqGzipFile;
+
+static QiqGzipFile **qiq_gzip_files = NULL;
+static int64_t qiq_gzip_file_count = 0;
+
+static QiqGzipFile *qiq_gzip_file(int64_t handle) {
+    if (handle < 0 || handle >= qiq_gzip_file_count) qiq_throw(QIQ_IO_EXCEPTION, "invalid file handle");
+    QiqGzipFile *reader = qiq_gzip_files[handle];
+    if (reader->file == NULL) qiq_throwf(QIQ_IO_EXCEPTION, "%s is closed", reader->path);
+    return reader;
+}
+
+QIQ_GUARDED(int64_t, qiq_stdlib___gzip_open, 0, (const char *path), (path)) {
+    if (path == NULL) qiq_throw(QIQ_RUNTIME_EXCEPTION, "path is null");
+    struct stat info;
+    if (stat(path, &info) == 0 && S_ISDIR(info.st_mode)) qiq_throw_file_error(EISDIR, "open", path);
+    FILE *file = fopen(path, "rb");
+    if (file == NULL) qiq_throw_file_error(errno, "open", path);
+    // Reads go straight into `input`.
+    setvbuf(file, NULL, _IONBF, 0);
+    QiqGzipFile *reader = calloc(1, sizeof *reader);
+    QiqGzipFile **grown = realloc(qiq_gzip_files, (size_t)(qiq_gzip_file_count + 1) * sizeof *grown);
+    if (reader == NULL || grown == NULL) qiq_fatal("out of memory");
+    qiq_gzip_files = grown;
+    reader->file = file;
+    reader->path = strdup(path);
+    reader->input = malloc(QIQ_GZIP_BUFFER);
+    reader->output = malloc(QIQ_GZIP_BUFFER);
+    if (reader->path == NULL || reader->input == NULL || reader->output == NULL
+        || inflateInit2(&reader->stream, QIQ_GZIP) != Z_OK) {
+        qiq_fatal("out of memory");
+    }
+    qiq_gzip_files[qiq_gzip_file_count] = reader;
+    return qiq_gzip_file_count++;
+}
+
+// Reads more of the file into `input`, after what's left there. False at
+// the end of the file, and after an error, which it keeps.
+static bool qiq_gzip_more_input(QiqGzipFile *reader) {
+    z_stream *stream = &reader->stream;
+    if (stream->avail_in > 0) memmove(reader->input, stream->next_in, stream->avail_in);
+    stream->next_in = reader->input;
+    size_t read = fread(reader->input + stream->avail_in, 1, QIQ_GZIP_BUFFER - stream->avail_in, reader->file);
+    if (read == 0 && ferror(reader->file)) reader->error = errno;
+    stream->avail_in += (uInt)read;
+    return read > 0;
+}
+
+// Makes sure there's something in `output` to read. False when there isn't:
+// the data has ended, or can't be read (`error` or `problem` says why).
+static bool qiq_gzip_fill(QiqGzipFile *reader) {
+    z_stream *stream = &reader->stream;
+    while (reader->start == reader->end) {
+        if (reader->ended || reader->error != 0 || reader->problem != NULL) return false;
+        if (stream->avail_in == 0 && !qiq_gzip_more_input(reader)) {
+            if (reader->error == 0) reader->problem = "the data ends partway through";
+            return false;
+        }
+        stream->next_out = reader->output;
+        stream->avail_out = QIQ_GZIP_BUFFER;
+        int result = inflate(stream, Z_NO_FLUSH);
+        reader->start = 0;
+        reader->end = QIQ_GZIP_BUFFER - stream->avail_out;
+        if (reader->end > 0) reader->any = true;
+        if (result == Z_STREAM_END) {
+            // Another member may follow, as in what `cat a.gz b.gz` makes.
+            reader->any = true;
+            while (stream->avail_in < 2 && qiq_gzip_more_input(reader)) {}
+            if (reader->error != 0) continue;
+            if (stream->avail_in >= 2 && stream->next_in[0] == 0x1f && stream->next_in[1] == 0x8b) {
+                inflateReset(stream);
+            } else if (stream->avail_in > 0) {
+                reader->problem = "there's more data after the end of the compressed data";
+            } else {
+                reader->ended = true;
+            }
+        } else if (result == Z_MEM_ERROR) {
+            qiq_fatal("out of memory");
+        } else if (result != Z_OK && result != Z_BUF_ERROR) {
+            reader->problem = stream->msg != NULL ? stream->msg : "the data is corrupt";
+        }
+    }
+    return true;
+}
+
+// Throws what stopped qiq_gzip_fill, unless it was the end of the data.
+static void qiq_gzip_check(QiqGzipFile *reader) {
+    if (reader->error != 0) qiq_throw_file_error(reader->error, "read", reader->path);
+    if (reader->problem == NULL) return;
+    qiq_throwf(QIQ_IO_EXCEPTION, reader->any ? "%s: the gzip data is damaged: %s" : "%s: this isn't gzip data: %s",
+               reader->path, reader->problem);
+}
+
+// Up to `length` bytes, and none at the end. What comes before damaged data
+// is returned; the read after it throws.
+QIQ_GUARDED(void *, qiq_stdlib___gzip_read, NULL, (int64_t handle, int64_t length), (handle, length)) {
+    QiqGzipFile *reader = qiq_gzip_file(handle);
+    if (length < 0) qiq_throwf(QIQ_INVALID_ARGUMENT_EXCEPTION, "read length must not be negative, found %lld", (long long)length);
+    QiqOutput bytes = {0};
+    while (bytes.length < (size_t)length && qiq_gzip_fill(reader)) {
+        size_t part = reader->end - reader->start;
+        if (part > (size_t)length - bytes.length) part = (size_t)length - bytes.length;
+        qiq_output_room(&bytes, part);
+        memcpy(bytes.data + bytes.length, reader->output + reader->start, part);
+        bytes.length += part;
+        reader->start += part;
+    }
+    if (bytes.length == 0 && length > 0) qiq_gzip_check(reader);
+    return qiq_output_array(&bytes);
+}
+
+// The next line without its line ending, or null at the end. A line that
+// damaged data cuts short isn't returned: it throws.
+QIQ_GUARDED(char *, qiq_stdlib___gzip_read_line, NULL, (int64_t handle), (handle)) {
+    QiqGzipFile *reader = qiq_gzip_file(handle);
+    QiqOutput line = {0};   // the parts of a line that crosses buffers
+    const unsigned char *text = NULL;
+    size_t length = 0;
+    while (text == NULL) {
+        if (!qiq_gzip_fill(reader)) {
+            if (reader->error != 0 || reader->problem != NULL) {
+                free(line.data);
+                qiq_gzip_check(reader);
+            }
+            if (line.length == 0) return NULL;
+            text = line.data;
+            length = line.length;
+            break;
+        }
+        const unsigned char *from = reader->output + reader->start;
+        const unsigned char *found = memchr(from, '\n', reader->end - reader->start);
+        size_t part = found != NULL ? (size_t)(found - from) : reader->end - reader->start;
+        reader->start += part + (found != NULL);
+        if (found != NULL && line.data == NULL) {
+            text = from;
+            length = part;
+            break;
+        }
+        qiq_output_room(&line, part);
+        memcpy(line.data + line.length, from, part);
+        line.length += part;
+        if (found != NULL) {
+            text = line.data;
+            length = line.length;
+        }
+    }
+    if (length > 0 && text[length - 1] == '\r') length--;
+    for (size_t index = 0; index < length;) {
+        size_t width = text[index] == 0 ? 0 : qiq_utf8_sequence(text + index, length - index);
+        if (width == 0) {
+            free(line.data);
+            qiq_throwf(QIQ_INVALID_UTF8_EXCEPTION, "%s contains a line that isn't valid UTF-8 text", reader->path);
+        }
+        index += width;
+    }
+    char *result = qiq_string_from((const char *)text, length);
+    free(line.data);
+    return result;
+}
+
+// Whether everything has been read. False before damaged data, so that the
+// next read throws rather than a loop ending early.
+QIQ_GUARDED(bool, qiq_stdlib___gzip_eof, false, (int64_t handle), (handle)) {
+    QiqGzipFile *reader = qiq_gzip_file(handle);
+    return !qiq_gzip_fill(reader) && reader->error == 0 && reader->problem == NULL;
+}
+
+// Closing twice does nothing, so close() is safe in `finally`.
+QIQ_GUARDED_VOID(qiq_stdlib___gzip_close, (int64_t handle), (handle)) {
+    if (handle < 0 || handle >= qiq_gzip_file_count) qiq_throw(QIQ_IO_EXCEPTION, "invalid file handle");
+    QiqGzipFile *reader = qiq_gzip_files[handle];
+    if (reader->file == NULL) return;
+    fclose(reader->file);
+    reader->file = NULL;
+    inflateEnd(&reader->stream);
+    free(reader->input);
+    free(reader->output);
 }

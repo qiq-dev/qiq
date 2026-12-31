@@ -1,0 +1,159 @@
+// Reading gzip files a piece at a time with GzipReader.
+// Run from the repository root: writes tests/gzip_reader_output.gz.
+import gzencode, GzipReader from "std/compress";
+import file_put_bytes, unlink from "std/file";
+
+string path = "tests/gzip_reader_output.gz";
+
+function gzip(string text): byte[] {
+    return gzencode(string_to_bytes(text));
+}
+
+// Everything `path` holds, read `size` bytes at a time.
+function read_all(string path, int size): byte[] {
+    GzipReader reader = GzipReader::open(path);
+    byte[] all = [];
+    byte[] chunk = reader->read(size);
+    while (len(chunk) > 0) {
+        foreach (chunk as b) {
+            all[] = b;
+        }
+        chunk = reader->read(size);
+    }
+    reader->close();
+    return all;
+}
+
+// The lines before an error, how many there are, and the error.
+function lines_of(string path, byte[] data): string {
+    file_put_bytes(path, data);
+    GzipReader reader = GzipReader::open(path);
+    int count = 0;
+    try {
+        foreach (reader as line) {
+            count++;
+        }
+        return f"{count} lines";
+    } catch (IOException e) {
+        // It's thrown again, not taken for the end.
+        try {
+            reader->read(1);
+        } catch (IOException again) {
+            if (again->getMessage() == e->getMessage() && !reader->eof()) {
+                return f"{count} lines, then {e->getMessage()}";
+            }
+        }
+        return "the error went away";
+    } finally {
+        reader->close();
+    }
+}
+
+// Lines.
+file_put_bytes(path, gzip("one\r\ntwo\n\nhéllo\nlast"));
+GzipReader reader = GzipReader::open(path);
+println(reader->eof(), reader->readLine(), reader->readLine(), reader->readLine() == "", reader->readLine());
+println(reader->eof(), reader->readLine(), reader->eof(), reader->readLine(), len(reader->read(5)));
+reader->close();
+reader->close();
+
+// Lines and bytes in turn.
+reader = GzipReader::open(path);
+println(bytes_to_string(reader->read(2)), reader->readLine(), len(reader->read(0)), bytes_to_string(reader->read(4)),
+    reader->eof(), len(reader->read(1000)), reader->eof());
+reader->close();
+
+// More data than its buffers hold, compressed and not, however it's read.
+int seed = 1;
+byte[] noise = [];
+for (int i = 0; i < 300000; i++) {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    noise[] = to_byte(seed / 65536 % 256);
+}
+file_put_bytes(path, gzencode(noise));
+foreach ([1, 1000, 65536, 100000, 1000000] as size) {
+    println(size, read_all(path, size) == noise);
+}
+string[] lines = [];
+for (int i = 0; i < 20000; i++) {
+    lines[] = f"line {i} {str_repeat("é", i % 90)}";
+}
+string longest = str_repeat("x", 200000);
+lines[] = longest;
+file_put_bytes(path, gzip(implode(lines, "\n")));
+reader = GzipReader::open(path);
+int matching = 0;
+foreach (reader as index => line) {
+    matching += line == lines[index] ? 1 : 0;
+}
+reader->close();
+println(matching == len(lines));
+
+// Several members one after another, empty ones too, and a line that goes
+// on from one to the next.
+byte[] first = gzip("a\nb");
+byte[] second = gzip("c\nd\n");
+byte[] joined = [];
+foreach ([first, gzencode([]), second, gzencode([])] as member) {
+    foreach (member as b) {
+        joined[] = b;
+    }
+}
+file_put_bytes(path, joined);
+println(bytes_to_string(read_all(path, 3)) == "a\nbc\nd\n");
+println(lines_of(path, joined), "|", lines_of(path, gzencode([])));
+
+// Files that can't be read, or not to their end.
+byte[] good = gzip(implode(lines, "\n") + "\n");
+println(lines_of(path, []));
+println(lines_of(path, string_to_bytes("plain text\n")));
+println(lines_of(path, good[:5]));
+println(lines_of(path, gzip("a\nb\n")[:-3]));
+byte[] corrupt = gzip("a\nb\n");
+corrupt[len(corrupt) - 8] = corrupt[len(corrupt) - 8] == 0 ? 1 : 0;
+println(lines_of(path, corrupt));
+byte[] trailing = gzip("a\nb\n");
+trailing[] = 7;
+println(lines_of(path, trailing));
+
+// What comes before the damage is returned.
+file_put_bytes(path, gzencode(noise)[:200000]);
+reader = GzipReader::open(path);
+int total = 0;
+try {
+    while (!reader->eof()) {
+        byte[] chunk = reader->read(70000);
+        println(chunk == noise[total:total + len(chunk)]);
+        total += len(chunk);
+    }
+} catch (IOException e) {
+    println(total > 190000 && total < 200000, e->getMessage());
+}
+reader->close();
+
+// Other errors.
+foreach ([
+    fn() => reader->readLine() ?? "", fn() => to_string(GzipReader::open("tests/no-such-file.gz")->eof()),
+    fn() => to_string(GzipReader::open("tests")->eof())
+] as attempt) {
+    try {
+        println(attempt());
+    } catch (IOException e) {
+        println(e::class, e->getMessage());
+    }
+}
+file_put_bytes(path, gzencode([104, 255, 10, 111, 107]));
+reader = GzipReader::open(path);
+try {
+    reader->read(-1);
+} catch (InvalidArgumentException e) {
+    println(e->getMessage());
+}
+try {
+    reader->readLine();
+} catch (InvalidUtf8Exception e) {
+    println(e->getMessage());
+}
+println(reader->readLine());
+reader->close();
+unlink(path);

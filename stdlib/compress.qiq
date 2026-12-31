@@ -13,6 +13,10 @@
 // be (0 for no limit): a few kilobytes of compressed data can decompress
 // to gigabytes, so set it for data from outside.
 
+// To read a gzip file too large for memory, see GzipReader below.
+
+import Iterator from "iterators";
+
 // `data` compressed as gzip, as the gzip command and PHP's gzencode make it.
 extern function gzencode(byte[] data, int level = -1): byte[];
 
@@ -39,3 +43,66 @@ extern function __inflate_open(int windowBits): int;
 extern function __deflate_write(int handle, byte[] data, int flush, bool reset): byte[];
 extern function __inflate_write(int handle, byte[] data, int maxLength, bool reset): byte[];
 extern function __zstream_close(int handle): void;
+
+// A gzip file open for reading, for std/compress's GzipReader.
+extern function __gzip_open(string path): int;
+extern function __gzip_read(int handle, int length): byte[];
+extern function __gzip_read_line(int handle): ?string;
+extern function __gzip_eof(int handle): bool;
+extern function __gzip_close(int handle): void;
+
+// Reads a gzip file a piece at a time, so a file of any size takes little
+// memory. It reads as a File from std/file does, but gives the data the
+// file holds. It's an Iterator<string> of the data's lines:
+//
+//   foreach (GzipReader::open("access.log.gz") as line) { ... }
+//
+// A file made of several gzip members one after another, as
+// `cat a.gz b.gz` makes, reads as all of them. A file that isn't gzip, is
+// corrupt, or is cut short throws IOException once the data before that has
+// been read.
+final class GzipReader implements Iterator<string> {
+    private int handle;
+
+    private function __construct(int handle) {
+        this->handle = handle;
+    }
+
+    // Opens the file at `path`. Whether it holds gzip data is only known
+    // when it's read.
+    static function open(string path): GzipReader {
+        return new GzipReader(__gzip_open(path));
+    }
+
+    // The next line without its line ending ("\n" or "\r\n"), or null at the
+    // end of the data. Throws InvalidUtf8Exception if the line isn't UTF-8.
+    function readLine(): ?string {
+        return __gzip_read_line(this->handle);
+    }
+
+    // Up to `length` bytes of data; fewer only at its end, or before a part
+    // that can't be read, and an empty array after its end.
+    function read(int length): byte[] {
+        return __gzip_read(this->handle, length);
+    }
+
+    // Whether there's another line to read: !eof().
+    function hasNext(): bool {
+        return !this->eof();
+    }
+
+    // The next line, as readLine() reads it ("" if there's none after all).
+    function next(): string {
+        return this->readLine() ?? "";
+    }
+
+    // Whether all the data has been read.
+    function eof(): bool {
+        return __gzip_eof(this->handle);
+    }
+
+    // Closes the file. Closing twice does nothing.
+    function close(): void {
+        __gzip_close(this->handle);
+    }
+}

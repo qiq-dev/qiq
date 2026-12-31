@@ -33,7 +33,7 @@ static const char *qiq_require_path(const char *path) {
 }
 
 // Raises the exception matching `error` (an errno value) for `action` on `path`.
-_Noreturn static void qiq_throw_file_error(int error, const char *action, const char *path) {
+_Noreturn void qiq_throw_file_error(int error, const char *action, const char *path) {
     QiqExceptionKind kind = QIQ_IO_EXCEPTION;
     // ENOTDIR is a missing path (a part of it is a file), except where the
     // path itself had to be a directory.

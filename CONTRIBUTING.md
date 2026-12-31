@@ -32,7 +32,7 @@ stdlib/
   http.qiq          the HTTP client, Response, and URL encoding (written in qiq)
   server.qiq        the HTTP server and router (written in qiq)
   websocket.qiq     WebSockets: the client, and websocket_accept for the server (written in qiq)
-  compress.qiq      gzip, zlib, and raw deflate, with zlib (runtime/compress.c)
+  compress.qiq      gzip, zlib, raw deflate, and the GzipReader class, with zlib (runtime/compress.c)
   runtime/          the C runtime linked into every program
     qiq_runtime.h   shared declarations, and the exception kinds the runtime raises
     core.c          raising exceptions and reporting uncaught ones

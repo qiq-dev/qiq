@@ -1,0 +1,28 @@
+false one two true héllo
+false last true null 0
+on e 0 two
+ false 12 true
+1 true
+1000 true
+65536 true
+100000 true
+1000000 true
+true
+true
+3 lines | 0 lines
+0 lines, then tests/gzip_reader_output.gz: this isn't gzip data: the data ends partway through
+0 lines, then tests/gzip_reader_output.gz: this isn't gzip data: incorrect header check
+0 lines, then tests/gzip_reader_output.gz: this isn't gzip data: the data ends partway through
+2 lines, then tests/gzip_reader_output.gz: the gzip data is damaged: the data ends partway through
+2 lines, then tests/gzip_reader_output.gz: the gzip data is damaged: incorrect data check
+2 lines, then tests/gzip_reader_output.gz: the gzip data is damaged: there's more data after the end of the compressed data
+true
+true
+true
+true tests/gzip_reader_output.gz: the gzip data is damaged: the data ends partway through
+IOException tests/gzip_reader_output.gz is closed
+FileNotFoundException cannot open tests/no-such-file.gz: No such file or directory
+IOException cannot open tests: Is a directory
+read length must not be negative, found -1
+tests/gzip_reader_output.gz contains a line that isn't valid UTF-8 text
+ok

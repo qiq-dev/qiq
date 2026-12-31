@@ -3755,6 +3755,52 @@ CSV = {
     ],
 }
 
+GZIPREADER_CLASS = r"""<h1>The GzipReader class</h1>
+<p>Reads a gzip file, such as a rotated log, a line or a chunk at a time, so a file of any size takes little memory. It reads as a <a href="class.file.html">File</a> does, but gives the data that the file holds. To decompress data that's already in memory, use <a href="function.gzdecode.html">gzdecode</a>.</p>
+<h2>Class synopsis</h2>
+<div class="synopsis"><code><span class="kw">final class</span> <span class="cls">GzipReader</span> <span class="kw">implements</span> <span class="cls">Iterator</span>&lt;<span class="type">string</span>&gt; {<br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">static function</span> <span class="fn">open</span>(<span class="type">string</span> path): <span class="cls">GzipReader</span><br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">readLine</span>(): <span class="type">?string</span><br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">read</span>(<span class="type">int</span> length): <span class="type">byte[]</span><br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">eof</span>(): <span class="type">bool</span><br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">hasNext</span>(): <span class="type">bool</span><br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">next</span>(): <span class="type">string</span><br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">function</span> <span class="fn">close</span>(): <span class="type">void</span><br>
+}</code></div>
+<table>
+<thead><tr><th>Method</th><th>Description</th></tr></thead>
+<tbody>
+<tr><td><code>GzipReader::open(path)</code></td><td>Opens the file. Throws <code>FileNotFoundException</code>, <code>PermissionDeniedException</code>, or <code>IOException</code> if it can't. Whether the file holds gzip data is only known when it's read.</td></tr>
+<tr><td><code>readLine()</code></td><td>The next line without its line ending (<code>\n</code> or <code>\r\n</code>), or <code>null</code> at the end of the data. Throws <code>InvalidUtf8Exception</code> if the line isn't UTF-8.</td></tr>
+<tr><td><code>read(length)</code></td><td>Up to <code>length</code> bytes of data: fewer only at its end, or before a part that can't be read, and an empty array after its end.</td></tr>
+<tr><td><code>eof()</code></td><td>Whether all the data has been read.</td></tr>
+<tr><td><code>hasNext()</code>, <code>next()</code></td><td><code>!eof()</code> and <code>readLine()</code>: a <code>GzipReader</code> is an <code>Iterator&lt;string&gt;</code> of its lines, so <code>foreach (reader as line)</code> reads it a line at a time.</td></tr>
+<tr><td><code>close()</code></td><td>Closes the file. Closing twice does nothing, so it's safe in <code>finally</code>. Reading after it throws <code>IOException</code>.</td></tr>
+</tbody>
+</table>
+<p>A file made of several gzip members one after another, as <code>cat a.gz b.gz</code> makes, reads as all of them, as <code>gunzip</code> reads it. There's no <code>seek</code>: gzip data can only be read from its start.</p>
+<h2>Damaged files</h2>
+<p>A file that isn't gzip, is corrupt, is cut short, or has other data after its end throws <code>IOException</code>, but only when the reading gets there: the lines or bytes before that are returned first. gzip's checksum comes at the end, so damage may only be noticed after the wrong data has been read: don't rely on the data until <code>eof()</code> is <code>true</code>.</p>
+<h2>Example</h2>
+```qiq
+int written = file_put_bytes("app.log.gz", gzencode(string_to_bytes("INFO started\nERROR disk full\nINFO done\n")));
+
+GzipReader log = GzipReader::open("app.log.gz");
+try {
+    foreach (log as line) {
+        if (str_starts_with(line, "ERROR")) {
+            println(line);
+        }
+    }
+} finally {
+    log->close();
+}
+```
+```output
+ERROR disk full
+```
+"""
+
 CSVREADER_CLASS = r"""<h1>The CsvReader class</h1>
 <p>Reads a CSV file a record at a time, so a file of any size takes little memory. Import it from <code>std/csv</code>. It reads as <a href="function.csv-parse.html">csv_parse</a> does.</p>
 <h2>Class synopsis</h2>
@@ -4181,6 +4227,7 @@ COMPRESS = {
 file_put_bytes("access.log.gz", gzencode(text, 9));   // gunzip can read it
 
 string again = bytes_to_string(gzdecode(file_get_bytes("access.log.gz"), maxLength: 100000000));</pre>
+<p>These work on data that's in memory. To read a <code>.gz</code> file of any size a line or a chunk at a time, use <a href="class.gzipreader.html">GzipReader</a>.</p>
 <p>For HTTP, <a href="function.http-get.html">the HTTP client</a> decompresses gzip responses itself, <a href="function.http-gzip.html">http_gzip</a> compresses a server's responses, and <a href="ref.websocket.html">WebSockets</a> can compress their messages.</p>""",
     "functions": [
         {
@@ -4204,7 +4251,7 @@ string again = bytes_to_string(gzdecode(file_get_bytes("access.log.gz"), maxLeng
             "errors": _DECOMPRESS_ERRORS,
             "examples": [{"title": "Limiting the size", "code": 'byte[] bomb = gzencode(new byte[10000000]);\nprintln(len(bomb) < 20000);\ntry {\n    gzdecode(bomb, maxLength: 1000000);\n} catch (InvalidArgumentException e) {\n    println(e->getMessage());\n}', "output": "true\ngzdecode: the data decompresses to more than 1000000 bytes (maxLength)"}],
             "notes": ["PHP's <code>gzdecode</code> returns <code>false</code> for data it can't read; qiq throws, so corrupt data is noticed."],
-            "see_also": ["gzencode", "gzuncompress"],
+            "see_also": ["GzipReader", "gzencode", "gzuncompress"],
         },
         {
             "name": "gzcompress",
@@ -5365,6 +5412,7 @@ foreach (digits as digit) {
 <thead><tr><th>Class</th><th>Is an</th><th>Gives</th></tr></thead>
 <tbody>
 <tr><td><a href="class.file.html">File</a></td><td><code>Iterator&lt;string&gt;</code></td><td>Its lines, as <code>readLine()</code> reads them</td></tr>
+<tr><td><a href="class.gzipreader.html">GzipReader</a></td><td><code>Iterator&lt;string&gt;</code></td><td>The lines of the data in a gzip file</td></tr>
 <tr><td><a href="class.csvreader.html">CsvReader</a></td><td><code>Iterator&lt;string[]&gt;</code></td><td>Its records' fields</td></tr>
 <tr><td><a href="class.cursor.html">Cursor</a></td><td><code>Iterator&lt;Row&gt;</code></td><td>A query's rows, read a batch at a time</td></tr>
 </tbody>
@@ -5959,6 +6007,7 @@ println("closed:", ws-&gt;closeCode(), ws-&gt;closeReason());</pre>
 
 CLASS_PAGES = [
     ("class.file.html", "The File class", "Reading and writing files a line or a chunk at a time, including standard input and output.", FILE_CLASS),
+    ("class.gzipreader.html", "The GzipReader class", "Reads a gzip file a line or a chunk at a time.", GZIPREADER_CLASS),
     ("class.response.html", "The Response class", "The result of an HTTP request: status, headers, and body.", RESPONSE_CLASS),
     ("class.request.html", "The Request class", "A request received by the HTTP server: method, path, headers, and body.", REQUEST_CLASS),
     ("class.responsewriter.html", "The ResponseWriter class", "Builds the HTTP server's response to a request.", RESPONSEWRITER_CLASS),
