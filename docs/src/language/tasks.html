@@ -190,7 +190,7 @@ println(parallel_map([10, 100, 1000], fn(int n) => countPrimes(1, n)));
 
 <ul>
 <li>A worker starts as a copy of the program at the moment <code>parallel</code> is called: the function sees the values it captures as they are then, and what it changes stays in the worker.</li>
-<li>Its result is copied back as JSON, so it can be any type <a href="function.json-encode.html">json_encode</a> writes (numbers, strings, arrays, maps, tuples, enums, and objects, whose public properties are copied); a function value is a compile error. An exception it throws becomes a <code>WorkerException</code>, whose message starts with the original's class.</li>
+<li>Its result is copied back by JSON's rules, so it can be any type <a href="function.json-encode.html">json_encode</a> writes (numbers, strings, arrays, maps, tuples, enums, and objects, whose public properties are copied); a function value is a compile error. Unlike in JSON text, <code>INF</code> and <code>NAN</code> are allowed, and arrays of numbers, bools, and strings are copied as they are in memory, which is fast even for millions of values. An exception it throws becomes a <code>WorkerException</code>, whose message starts with the original's class.</li>
 <li>It's a task like any other: <code>await</code> lets other tasks run, and cancelling it (or a <code>with_timeout</code> around it) stops the worker's process.</li>
 <li>A worker shouldn't use the parent's open database connections or sockets, which it shares the underlying connection of; open its own.</li>
 </ul>

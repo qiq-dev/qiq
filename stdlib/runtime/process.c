@@ -381,13 +381,16 @@ QIQ_GUARDED(char *, qiq_stdlib___process_output, NULL, (int64_t stream), (stream
 // ---------------------------------------------------------------------------
 // Worker processes, for std/async's parallel: a forked copy of the program
 // runs a function on another processor core and sends its result back
-// through a pipe, as text (JSON, from the qiq side).
+// through a pipe (as json.c writes it).
 
 void qiq_fiber_become_root(void);
 
 typedef struct {
     pid_t pid;
-    int fd;   // the pipe's read end; -1 for a free slot
+    int fd;   // the pipe's read end; -1 once it's been read
+    // The result it sent, until qiq_worker_take takes it. A slot with
+    // neither is free.
+    char *result;
 } QiqWorkerProcess;
 
 static QiqWorkerProcess *qiq_workers = NULL;
@@ -423,21 +426,20 @@ QIQ_GUARDED(int64_t, qiq_stdlib___process_fork, 0, (void), ()) {
     close(pipe_ends[1]);
     fcntl(pipe_ends[0], F_SETFL, fcntl(pipe_ends[0], F_GETFL) | O_NONBLOCK);
     size_t slot = 0;
-    while (slot < qiq_worker_count && qiq_workers[slot].fd >= 0) slot++;
+    while (slot < qiq_worker_count && (qiq_workers[slot].fd >= 0 || qiq_workers[slot].result != NULL)) slot++;
     if (slot == qiq_worker_count) {
         QiqWorkerProcess *grown = realloc(qiq_workers, (qiq_worker_count + 1) * sizeof *grown);
         if (grown == NULL) qiq_fatal("out of memory");
         qiq_workers = grown;
         qiq_worker_count++;
     }
-    qiq_workers[slot] = (QiqWorkerProcess){pid, pipe_ends[0]};
+    qiq_workers[slot] = (QiqWorkerProcess){pid, pipe_ends[0], NULL};
     return (int64_t)slot + 1;
 }
 
-// In a worker process: sends `payload` to the parent and ends the process
-// (without the parent's exit handlers, which aren't the worker's).
-void qiq_stdlib___process_finish(const char *payload) {
-    size_t length = payload == NULL ? 0 : strlen(payload);
+// In a worker process: sends `length` bytes to the parent and ends the
+// process (without the parent's exit handlers, which aren't the worker's).
+_Noreturn void qiq_worker_finish(const char *payload, size_t length) {
     size_t sent = 0;
     while (sent < length) {
         ssize_t wrote = write(qiq_worker_result, payload + sent, length - sent);
@@ -450,6 +452,12 @@ void qiq_stdlib___process_finish(const char *payload) {
     close(qiq_worker_result);
     fflush(NULL);
     _exit(0);
+}
+
+// The same for an exception the function threw: `payload` is "e" and what it
+// was. (A result is sent by qiq_wire_send, in json.c.)
+void qiq_stdlib___process_finish(const char *payload) {
+    qiq_worker_finish(payload == NULL ? "" : payload, payload == NULL ? 0 : strlen(payload));
 }
 
 // Stops worker `slot`'s process and frees the slot.
@@ -467,21 +475,28 @@ static void qiq_end_worker(size_t slot, bool kill_it, int *status) {
     }
 }
 
-// The worker's result, once its process ends: what it sent (see
-// std/async), or, if it ended without sending anything (it crashed or was
-// killed), "e" and why. Other tasks run while it waits; cancelled, it stops
-// the worker.
+// Waits for the worker to end: "" if it sent a result, which
+// qiq_worker_take then gives, or else what went wrong (the exception it
+// threw, or how it ended without sending anything). Other tasks run while it
+// waits; cancelled, it stops the worker.
 QIQ_GUARDED(char *, qiq_stdlib___process_result, NULL, (int64_t handle), (handle)) {
     if (handle < 1 || (size_t)handle > qiq_worker_count || qiq_workers[handle - 1].fd < 0) {
         qiq_throw(QIQ_PROCESS_EXCEPTION, "not a running worker process");
     }
     size_t slot = (size_t)handle - 1;
     QiqBuffer received = {0};
-    char chunk[65536];
     for (;;) {
-        ssize_t got = read(qiq_workers[slot].fd, chunk, sizeof chunk);
+        // Straight into the buffer, with room for a NUL after it.
+        if (received.capacity - received.length < 65537) {
+            size_t capacity = received.capacity == 0 ? 131072 : received.capacity * 2;
+            char *data = realloc(received.data, capacity);
+            if (data == NULL) qiq_fatal("out of memory");
+            received.data = data;
+            received.capacity = capacity;
+        }
+        ssize_t got = read(qiq_workers[slot].fd, received.data + received.length, received.capacity - received.length - 1);
         if (got > 0) {
-            qiq_buffer_append(&received, chunk, (size_t)got);
+            received.length += (size_t)got;
             continue;
         }
         if (got == 0) break;
@@ -501,14 +516,30 @@ QIQ_GUARDED(char *, qiq_stdlib___process_result, NULL, (int64_t handle), (handle
         qiq_buffer_free(&received);
         char reason[200];
         if (WIFSIGNALED(status)) {
-            snprintf(reason, sizeof reason, "eWorkerException: the worker process was killed by signal %d (%s)", WTERMSIG(status), strsignal(WTERMSIG(status)));
+            snprintf(reason, sizeof reason, "WorkerException: the worker process was killed by signal %d (%s)", WTERMSIG(status), strsignal(WTERMSIG(status)));
         } else {
-            snprintf(reason, sizeof reason, "eWorkerException: the worker process exited with status %d without a result", WEXITSTATUS(status));
+            snprintf(reason, sizeof reason, "WorkerException: the worker process exited with status %d without a result", WEXITSTATUS(status));
         }
         return qiq_string_from(reason, strlen(reason));
     }
-    char *result = qiq_string_from(received.data, received.length);
+    received.data[received.length] = '\0';
+    if (received.data[0] == 'v') {
+        qiq_workers[slot].result = received.data;
+        return qiq_string_from("", 0);
+    }
+    char *result = qiq_string_from(received.data + 1, received.length - 1);
     qiq_buffer_free(&received);
+    return result;
+}
+
+// What the worker sent, with a NUL after it, for the caller to free; its slot
+// is then free.
+char *qiq_worker_take(int64_t handle) {
+    if (handle < 1 || (size_t)handle > qiq_worker_count || qiq_workers[handle - 1].result == NULL) {
+        qiq_throw(QIQ_PROCESS_EXCEPTION, "the worker process has no result");
+    }
+    char *result = qiq_workers[handle - 1].result;
+    qiq_workers[handle - 1].result = NULL;
     return result;
 }
 

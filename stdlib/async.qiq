@@ -447,29 +447,31 @@ function receive_any<T>(Channel<T>[] channels): (int, T) {
 // Runs `body` in a worker process, on another processor core, and returns
 // the Task, whose await() gives its result. The worker starts as a copy of
 // the program at this moment: `body` sees the values it captures as they
-// are now, and what it changes stays in the worker. Its result is sent back
-// as JSON, so it can be any type json_encode writes (numbers, strings,
-// arrays, maps, tuples, objects with public properties); an exception it
+// are now, and what it changes stays in the worker. Its result is copied
+// back by JSON's rules, so it can be any type json_encode writes (numbers,
+// strings, arrays, maps, tuples, objects with public properties), but large
+// arrays go much faster, and INF and NAN are kept; an exception it
 // throws becomes a WorkerException here. Cancelling the task stops the
 // worker. Tasks run concurrently on one core; parallel ones each have one.
 function parallel<T>(function(): T body): Task<T> {
     int worker = __process_fork();
     if (worker == 0) {
         // The worker process: run, send the result, and end.
-        string payload = "";
+        string failure = "";
         try {
-            payload = "v" + json_encode(body());
+            // Ends the process, unless it throws.
+            __wire_send(body());
         } catch (Exception error) {
-            payload = "e" + error::class + ": " + error->getMessage();
+            failure = "e" + error::class + ": " + error->getMessage();
         }
-        __process_finish(payload);
+        __process_finish(failure);
     }
     return spawn(function(): T {
-        string payload = __process_result(worker);
-        if (str_starts_with(payload, "e")) {
-            throw new WorkerException(substr(payload, 1));
+        string failure = __process_result(worker);
+        if (failure != "") {
+            throw new WorkerException(failure);
         }
-        T result = json_decode(substr(payload, 1));
+        T result = __wire_receive(worker);
         return result;
     });
 }

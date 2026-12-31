@@ -1,0 +1,42 @@
+int same
+double same
+negative zero same
+bool same
+byte same
+string same
+empty string same
+ints same
+doubles same
+bools same
+bytes same
+strings same
+chars same
+no ints same
+no strings same
+arrays same
+arrays of strings same
+nullable ints same
+nullable strings same
+null array same
+map same
+map with int keys same
+map with double keys same
+map with bool keys same
+tuple same
+object same
+objects same
+struct same
+structs same
+enum same
+enums same
+enum with values same
+1 3 4.5 ["a", "", "é\n\"\\"]
+9 false
+0
+inf true
+true [inf, -inf, 1]
+{inf => 1, -inf => 2, 0.5 => 3}
+INF and NAN can't be encoded as JSON
+true true
+true true
+[RuntimeException: ]

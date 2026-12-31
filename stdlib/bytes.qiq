@@ -1,0 +1,39 @@
+// Work on bytes, a whole run at a time: copying them, and reading and
+// writing the numbers that files and network protocols store in them.
+// Implemented in C (stdlib/runtime/bytes.c), so each is many times faster
+// than a loop over the bytes.
+//
+//   import bytes_to_ints, ints_to_bytes from "std/bytes";
+//
+//   int[] sizes = bytes_to_ints(header, 8, 2, width: 4);
+//
+// Numbers are little-endian (the lowest byte first) unless `bigEndian` is
+// true. Positions outside the array throw OutOfRangeException, before
+// anything is changed.
+
+// Copies `length` bytes of `from`, starting at `start`, over those of `to`
+// from `at` on. The two may be the same array, and the places may overlap:
+// `to` gets what the bytes were before.
+extern function copy_bytes(byte[] from, int start, byte[] to, int at, int length): void;
+
+// Fills `length` bytes from `at` on by repeating the `distance` bytes just
+// before them, as the matches of LZ77 (deflate, LZ4, Snappy, ...) do.
+extern function repeat_bytes(byte[] bytes, int at, int distance, int length): void;
+
+// The `count` integers stored one after another from `at` on, each in
+// `width` bytes: 1, 2, 4, or 8. Those narrower than 8 are signed (-128 to
+// 127 for one byte) unless `signed` is false (0 to 255).
+extern function bytes_to_ints(byte[] bytes, int at, int count, int width = 8, bool signed = true,
+    bool bigEndian = false): int[];
+
+// The `count` IEEE 754 numbers stored one after another from `at` on, each
+// in `width` bytes: 8, or 4 for floats.
+extern function bytes_to_doubles(byte[] bytes, int at, int count, int width = 8, bool bigEndian = false): double[];
+
+// `values` one after another, each in `width` bytes: 1, 2, 4, or 8. Throws
+// InvalidArgumentException for one that doesn't fit, signed or unsigned.
+extern function ints_to_bytes(int[] values, int width = 8, bool bigEndian = false): byte[];
+
+// `values` one after another as IEEE 754 numbers, each in `width` bytes: 8,
+// or 4, which rounds them to floats.
+extern function doubles_to_bytes(double[] values, int width = 8, bool bigEndian = false): byte[];

@@ -1,0 +1,42 @@
+wrong copies: 0
+OutOfRangeException: copy_bytes: 3 bytes from 3 are outside an array of length 5
+OutOfRangeException: copy_bytes: 2 bytes from 4 are outside an array of length 5
+OutOfRangeException: copy_bytes: 1 bytes from -1 are outside an array of length 5
+InvalidArgumentException: copy_bytes: the length must not be negative, found -1
+OutOfRangeException: copy_bytes: 1 bytes from 9223372036854775807 are outside an array of length 5
+OutOfRangeException: repeat_bytes: there aren't 3 bytes before 2
+InvalidArgumentException: repeat_bytes: the distance must be at least 1, found 0
+OutOfRangeException: repeat_bytes: 2 bytes from 4 are outside an array of length 5
+[1, 2, 3, 4, 5]
+[-8717274513940545025] [614466492771271169] [-71773907085621625]
+[50463231, -2029648636] [50463231, 2265318660]
+[-16711165, 67438215] [4278256131, 67438215]
+[511, 770, 1284, -30970] [511, 770, 1284, 34566]
+[-255, 515, 1029, 1671] [65281, 515, 1029, 1671]
+[-1, 1, 2, 3, 4, 5, 6, -121, 8] [255, 1, 2, 3, 4, 5, 6, 135, 8]
+[] []
+true
+[1, 0, 0, 0, 254, 255, 255, 255] [1, 0, 254, 255, 255, 255] [128, 255]
+true
+[0, 0, 0, 1, 255, 255, 255, 254] [0, 1, 255, 254, 255, 255] [128, 255]
+OutOfRangeException: bytes_to_ints: 2 numbers of 8 bytes from 0 are outside an array of length 9
+OutOfRangeException: bytes_to_ints: 0 numbers of 8 bytes from 10 are outside an array of length 9
+OutOfRangeException: bytes_to_ints: 1 numbers of 1 bytes from -1 are outside an array of length 9
+InvalidArgumentException: bytes_to_ints: the count must not be negative, found -1
+OutOfRangeException: bytes_to_ints: 4611686018427387904 numbers of 4 bytes from 0 are outside an array of length 9
+InvalidArgumentException: bytes_to_ints: the width must be 1, 2, 4, or 8, found 3
+InvalidArgumentException: ints_to_bytes: 256, at index 1, doesn't fit in 1 byte
+InvalidArgumentException: ints_to_bytes: -32769, at index 0, doesn't fit in 2 bytes
+InvalidArgumentException: ints_to_bytes: 4294967296, at index 0, doesn't fit in 4 bytes
+InvalidArgumentException: ints_to_bytes: the width must be 1, 2, 4, or 8, found 5
+true
+[0, 0, 0, 0, 0, 0, 248, 63] [0, 0, 192, 63]
+[1.5, 0.1, -3]
+true true
+true
+[63, 248, 0, 0, 0, 0, 0, 0] [63, 192, 0, 0]
+[1.5, 0.1, -3]
+true true
+OutOfRangeException: bytes_to_doubles: 1 numbers of 8 bytes from 2 are outside an array of length 9
+InvalidArgumentException: bytes_to_doubles: the width must be 4 or 8, found 2
+InvalidArgumentException: doubles_to_bytes: the width must be 4 or 8, found 1

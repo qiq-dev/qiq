@@ -333,6 +333,11 @@ _Noreturn void qiq_rethrow(jmp_buf *previous);
 // For C code that caught an exception it handles itself: drops it.
 void qiq_discard_exception(void);
 
+// A parallel worker's result, for json.c (process.c): sending it, which ends
+// the worker's process, and, in the parent, taking what it sent.
+_Noreturn void qiq_worker_finish(const char *payload, size_t length);
+char *qiq_worker_take(int64_t handle);
+
 // Connections for runtime files other than net.c (see net.c); they throw
 // NetworkException. A timeout of -1 waits as long as it takes.
 int64_t qiq_net_connect(const char *host, int64_t port, int64_t timeout_seconds);

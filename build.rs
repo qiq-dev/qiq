@@ -144,6 +144,7 @@ const RUNTIME_SOURCES: &[&str] = &[
     "math.c",
     "csv.c",
     "compress.c",
+    "bytes.c",
 ];
 /// What qiq builds programs for. `name` is LLVM's name for the architecture,
 /// used for the directories in `out`.

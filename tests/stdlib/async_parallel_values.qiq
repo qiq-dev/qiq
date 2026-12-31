@@ -1,0 +1,150 @@
+// What parallel copies back is what json_encode and json_decode would give,
+// for values of every kind, except that INF and NAN are kept.
+import parallel, WorkerException from "std/async";
+import sqrt, is_nan from "std/math";
+
+class Point {
+    private int hidden = 1;
+    public int x = 0;
+    public ?double y = null;
+    public string[] names = [];
+
+    function __construct() {}
+
+    function fill(): Point {
+        this->hidden = 2;
+        this->x = 3;
+        this->y = 4.5;
+        this->names = ["a", "", "é\n\"\\"];
+        return this;
+    }
+
+    function secret(): int {
+        return this->hidden;
+    }
+}
+
+final class Point3 extends Point {
+    public byte[] extra = [1, 0, 255];
+    public double[] more = [0.5];
+    public double z = 1.25;
+}
+
+struct Pair {
+    public int a;
+    public string b;
+
+    function __construct(int a, string b) {
+        this->a = a;
+        this->b = b;
+    }
+}
+
+enum Level: string {
+    case Low = "low";
+    case High = "high";
+}
+
+enum Shape {
+    case Circle(double radius);
+    case Path(int[] points, string name);
+    case Nothing;
+}
+
+// The value both ways: through a worker, and through JSON.
+function same<T>(string what, T value): void {
+    T sent = parallel(fn() => value)->await();
+    T decoded = json_decode(json_encode(value));
+    println(what, json_encode(sent) == json_encode(decoded) ? "same" : "DIFFERENT " + json_encode(sent));
+}
+
+same("int", -9223372036854775807 - 1);
+same("double", 0.1);
+same("negative zero", -0.0);
+same("bool", true);
+same("byte", to_byte(200));
+same("string", "text \" \n é 😀");
+same("empty string", "");
+same("ints", [1, -1, 9223372036854775807]);
+same("doubles", [1.5, 1.0e300, 5.0e-324, 1.0 / 3.0, -0.0]);
+same("bools", [true, false, true]);
+same("bytes", [to_byte(0), to_byte(1), to_byte(255)]);
+same("strings", ["", "a", "é\n", "😀", "nul-free"]);
+char[] letters = ['a', 'é', '😀'];
+same("chars", letters);
+int[] none = [];
+same("no ints", none);
+string[] noText = [];
+same("no strings", noText);
+same("arrays", [[1, 2], [], [3]]);
+same("arrays of strings", [["a"], ["b", ""]]);
+?int[] some = [1, null, 3];
+same("nullable ints", some);
+?string[] texts = ["a", null, ""];
+same("nullable strings", texts);
+?(int[]) missing = null;
+same("null array", missing);
+same("map", {"a" => [1, 2], "b" => none});
+same("map with int keys", {3 => "c", 1 => "a"});
+same("map with double keys", {1.5 => 2.5, -0.25 => 1.0});
+same("map with bool keys", {true => [to_byte(7)], false => [to_byte(8)]});
+same("tuple", (1, 2.5, "x", [1.5, 2.5], {"k" => ["v"]}));
+same("object", new Point()->fill());
+same("objects", [new Point(), new Point()->fill()]);
+Pair pair = new Pair(1, "two");
+same("struct", pair);
+same("structs", [pair, pair]);
+same("enum", Level::High);
+same("enums", [Level::Low, Level::High]);
+same("enum with values", [Shape::Circle(1.5), Shape::Path([1, 2, 3], "p"), Shape::Nothing]);
+
+// A property that isn't public isn't sent; the default is what comes back.
+Point back = parallel(fn() => new Point()->fill())->await();
+println(back->secret(), back->x, back->y, back->names);
+// Nor is what a subclass adds, where the type is the class.
+Point sub = parallel(function(): Point {
+    Point3 point = new Point3();
+    point->x = 9;
+    return point;
+})->await();
+println(sub->x, sub instanceof Point3);
+// The same object twice is two objects.
+Point[] twice = parallel(function(): Point[] {
+    Point point = new Point();
+    return [point, point];
+})->await();
+twice[0]->x = 5;
+println(twice[1]->x);
+
+// INF and NAN.
+double nan = sqrt(-1.0);
+double inf = 1.0e308 * 10.0;
+println(parallel(fn() => inf)->await(), is_nan(parallel(fn() => nan)->await()));
+double[] odd = parallel(fn() => [nan, inf, -inf, 1.0])->await();
+println(is_nan(odd[0]), odd[1:]);
+println(parallel(fn() => {inf => 1, -inf => 2, 0.5 => 3})->await());
+try {
+    println(json_encode({inf => 1}));
+} catch (JsonException e) {
+    println(e->getMessage());
+}
+
+// Large ones, more than a pipe holds.
+int[] many = [];
+string[] lines = [];
+for (int index = 0; index < 300000; index++) {
+    many[] = index * index;
+    lines[] = "line " + to_string(index % 1000);
+}
+println(parallel(fn() => many)->await() == many, parallel(fn() => lines)->await() == lines);
+(int[], string[]) both = parallel(fn() => (many, lines))->await();
+println(both[0] == many, both[1] == lines);
+
+// Exceptions, with nothing after the class's name, and errors in the result.
+try {
+    parallel(function(): int {
+        throw new RuntimeException("");
+    })->await();
+} catch (WorkerException e) {
+    println("[" + e->getMessage() + "]");
+}

@@ -1,0 +1,106 @@
+// std/bytes: copying runs of bytes, and converting between bytes and
+// numbers.
+import copy_bytes, repeat_bytes, bytes_to_ints, bytes_to_doubles, ints_to_bytes, doubles_to_bytes from "std/bytes";
+import is_nan, is_infinite, sqrt from "std/math";
+
+function show(function(): void work): void {
+    try {
+        work();
+        println("no error");
+    } catch (Exception e) {
+        println(e::class + ":", e->getMessage());
+    }
+}
+
+function tell(function(): int work): void {
+    show(function(): void {
+        println(work());
+    });
+}
+
+// Copying, checked against a loop at every length up to 80 and several
+// distances, in both directions, between arrays and within one.
+int wrong = 0;
+for (int length = 0; length <= 80; length++) {
+    foreach ([0, 1, 2, 3, 5, 7, 8, 15, 16, 31, 40, 100] as start) {
+        foreach ([0, 1, 4, 9, 16, 33, 100] as at) {
+            byte[] bytes = [];
+            for (int index = 0; index < 200; index++) {
+                bytes[] = to_byte((index * 37 + 11) % 256);
+            }
+            byte[] wanted = bytes[:];
+            for (int index = 0; index < length; index++) {
+                wanted[at + index] = bytes[start + index];
+            }
+            byte[] other = bytes[:];
+            copy_bytes(bytes, start, other, at, length);
+            wrong += other == wanted ? 0 : 1;
+            copy_bytes(bytes, start, bytes, at, length);
+            wrong += bytes == wanted ? 0 : 1;
+        }
+    }
+    foreach ([1, 2, 3, 4, 5, 7, 8, 9, 13, 16, 17, 33, 90] as distance) {
+        byte[] bytes = [];
+        for (int index = 0; index < 200; index++) {
+            bytes[] = to_byte((index * 37 + 11) % 256);
+        }
+        byte[] wanted = bytes[:];
+        for (int index = 100; index < 100 + length; index++) {
+            wanted[index] = wanted[index - distance];
+        }
+        repeat_bytes(bytes, 100, distance, length);
+        wrong += bytes == wanted ? 0 : 1;
+    }
+}
+println("wrong copies:", wrong);
+
+byte[] five = [1, 2, 3, 4, 5];
+copy_bytes(five, 5, five, 0, 0);
+show(fn() => copy_bytes(five, 3, five, 0, 3));
+show(fn() => copy_bytes(five, 0, five, 4, 2));
+show(fn() => copy_bytes(five, -1, five, 0, 1));
+show(fn() => copy_bytes(five, 0, five, 0, -1));
+show(fn() => copy_bytes(five, 9223372036854775807, five, 0, 1));
+show(fn() => repeat_bytes(five, 2, 3, 1));
+show(fn() => repeat_bytes(five, 2, 0, 1));
+show(fn() => repeat_bytes(five, 4, 1, 2));
+println(five);
+
+// Integers.
+byte[] data = [255, 1, 2, 3, 4, 5, 6, 135, 8];
+println(bytes_to_ints(data, 0, 1), bytes_to_ints(data, 1, 1), bytes_to_ints(data, 0, 1, bigEndian: true));
+println(bytes_to_ints(data, 0, 2, width: 4), bytes_to_ints(data, 0, 2, width: 4, signed: false));
+println(bytes_to_ints(data, 0, 2, 4, bigEndian: true), bytes_to_ints(data, 0, 2, 4, false, true));
+println(bytes_to_ints(data, 0, 4, width: 2), bytes_to_ints(data, 0, 4, width: 2, signed: false));
+println(bytes_to_ints(data, 0, 4, 2, bigEndian: true), bytes_to_ints(data, 0, 4, 2, false, true));
+println(bytes_to_ints(data, 0, 9, width: 1), bytes_to_ints(data, 0, 9, width: 1, signed: false));
+println(bytes_to_ints(data, 9, 0), bytes_to_ints([], 0, 0, 2));
+int[] extremes = [-9223372036854775807 - 1, -1, 0, 1, 9223372036854775807];
+foreach ([false, true] as big) {
+    println(bytes_to_ints(ints_to_bytes(extremes, bigEndian: big), 0, 5, bigEndian: big) == extremes);
+    println(ints_to_bytes([1, -2], 4, big), ints_to_bytes([1, -2, 65535], 2, big), ints_to_bytes([-128, 255], 1, big));
+}
+tell(fn() => len(bytes_to_ints(data, 0, 2)));
+tell(fn() => len(bytes_to_ints(data, 10, 0)));
+tell(fn() => len(bytes_to_ints(data, -1, 1, 1)));
+tell(fn() => len(bytes_to_ints(data, 0, -1)));
+tell(fn() => len(bytes_to_ints(data, 0, 4611686018427387904, 4)));
+tell(fn() => len(bytes_to_ints(data, 0, 1, 3)));
+tell(fn() => len(ints_to_bytes([0, 256], 1)));
+tell(fn() => len(ints_to_bytes([-32769], 2)));
+tell(fn() => len(ints_to_bytes([4294967296], 4)));
+tell(fn() => len(ints_to_bytes([], 5)));
+
+// Doubles, and floats, which are rounded.
+double nan = sqrt(-1.0);
+double[] numbers = [0.0, -0.0, 1.5, -2.25, 1.0e300, 5.0e-324, 1.0 / 3.0];
+foreach ([false, true] as big) {
+    println(bytes_to_doubles(doubles_to_bytes(numbers, bigEndian: big), 0, 7, bigEndian: big) == numbers);
+    println(doubles_to_bytes([1.5], 8, big), doubles_to_bytes([1.5], 4, big));
+    println(bytes_to_doubles(doubles_to_bytes([1.5, 0.1, -3.0], 4, big), 0, 3, 4, big));
+    double[] odd = bytes_to_doubles(doubles_to_bytes([nan, 1.0e300], 4, big), 0, 2, 4, big);
+    println(is_nan(odd[0]), is_infinite(odd[1]));
+}
+tell(fn() => len(bytes_to_doubles(data, 2, 1)));
+tell(fn() => len(bytes_to_doubles(data, 0, 1, 2)));
+tell(fn() => len(doubles_to_bytes([1.0], 1)));

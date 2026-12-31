@@ -3925,7 +3925,7 @@ ASYNC = {
             "name": "parallel", "purpose": "Run a function in another process, on another core",
             "params": [param("body", "function(): T", "The function to run; its result is copied back.")],
             "returns": "Task<T>",
-            "description": "Runs <code>body</code> in a worker process, on another processor core, and returns the <a href=\"class.task.html\">Task</a>, whose <code>await()</code> gives its result. The worker starts as a copy of the program at this moment, so <code>body</code> sees the values it captures as they are now, and what it changes stays in the worker. The result is copied back as JSON: any type <a href=\"function.json-encode.html\">json_encode</a> writes (objects bring their public properties). See <a href=\"tasks.html#parallel\">Using several processor cores</a>.",
+            "description": "Runs <code>body</code> in a worker process, on another processor core, and returns the <a href=\"class.task.html\">Task</a>, whose <code>await()</code> gives its result. The worker starts as a copy of the program at this moment, so <code>body</code> sees the values it captures as they are now, and what it changes stays in the worker. The result is copied back by JSON's rules: any type <a href=\"function.json-encode.html\">json_encode</a> writes (objects bring their public properties), and also <code>INF</code> and <code>NAN</code>. Arrays of numbers, bools, and strings are copied as they are in memory, so even millions of values take milliseconds. See <a href=\"tasks.html#parallel\">Using several processor cores</a>.",
             "return_description": "The task.",
             "errors": ["<code>WorkerException</code> (from <code>std/async</code>), thrown by <code>await</code>, if <code>body</code> throws (its message starts with the original exception's class) or the worker's process ends without a result. <code>ProcessException</code> if the process can't be started. A result type JSON can't carry, such as a function, is a compile error."],
             "examples": [{"title": "Two halves at once", "code": 'function sumTo(int n): int {\n    int total = 0;\n    foreach (range(1, n) as i) {\n        total += i;\n    }\n    return total;\n}\n\nTask<int> a = parallel(fn() => sumTo(1000));\nTask<int> b = parallel(fn() => sumTo(2000));\nprintln(a->await(), b->await());',
@@ -4335,7 +4335,99 @@ MODULE_PAGES = {
     ),
 }
 
-CATEGORIES = [GENERAL, STRINGS, REGEX, MATH, ARRAYS, MAPS, FILES, CSV, DATES, JSON, HTTP, HTTP_SERVER, WEBSOCKET, COMPRESS, CRYPTO, PROGRAM, ASYNC, CONVERSIONS, OUTPUT]
+_AT = "The position of the first byte."
+_BIG = param("bigEndian", "bool", "Whether each number's highest byte comes first, as in most network protocols, PNG images, and Java's files. Otherwise the lowest does.", "false")
+_BYTES_RANGE = "<code>OutOfRangeException</code> if any of the bytes would be outside the array: nothing has been changed then."
+_INT_WIDTH = "The bytes each number takes: 1, 2, 4, or 8."
+_DOUBLE_WIDTH = "The bytes each number takes: 8, or 4 for floats."
+
+BYTES = {
+    "slug": "bytes",
+    "title": "Bytes",
+    "intro": (
+        "Working on <code>byte[]</code> a whole run at a time, from <code>std/bytes</code>: copying bytes, and reading and writing the "
+        "numbers that binary files and network protocols store in them. They do what a loop over the bytes would, many times faster."
+    ),
+    "details": """<h2>Example</h2>
+<pre class="code">import bytes_to_ints from "std/bytes";
+import file_get_bytes from "std/file";
+
+// A PNG image's width and height: 4 bytes each, highest byte first.
+byte[] image = file_get_bytes("logo.png");
+int[] size = bytes_to_ints(image, 16, 2, width: 4, bigEndian: true);
+println(size[0], "x", size[1]);</pre>
+<p>To convert between text and bytes, use <a href="function.string-to-bytes.html">string_to_bytes</a> and <a href="function.bytes-to-string.html">bytes_to_string</a>, and to take part of an array, a slice: <code>bytes[4:8]</code>.</p>""",
+    "functions": [
+        {
+            "name": "copy_bytes",
+            "purpose": "Copy bytes from one array, or part of it, into another",
+            "params": [param("from", "byte[]", "The array to copy from."), param("start", "int", "The position in <code>from</code> of the first byte to copy."), param("to", "byte[]", "The array to copy into, which is changed. It can be the same one."), param("at", "int", "The position in <code>to</code> that the first byte goes to."), param("length", "int", "How many bytes to copy.")],
+            "returns": "void",
+            "description": "Copies <code>length</code> bytes of <code>from</code> over those of <code>to</code>, which keeps its length. The two may be the same array, and the places may overlap: <code>to</code> gets what the bytes were before.",
+            "return_description": "Nothing.",
+            "errors": [_BYTES_RANGE, "<code>InvalidArgumentException</code> if <code>length</code> is negative."],
+            "examples": [{"title": "Within one array", "code": 'byte[] bytes = [1, 2, 3, 4, 5];\ncopy_bytes(bytes, 0, bytes, 1, 4);\nprintln(bytes);', "output": "[1, 1, 2, 3, 4]"}],
+            "see_also": ["repeat_bytes", "array_splice"],
+        },
+        {
+            "name": "repeat_bytes",
+            "purpose": "Repeat the bytes before a position",
+            "params": [param("bytes", "byte[]", "The array, which is changed."), param("at", "int", "The position of the first byte to fill."), param("distance", "int", "How many bytes, just before <code>at</code>, to repeat."), param("length", "int", "How many bytes to fill.")],
+            "returns": "void",
+            "description": "Fills <code>length</code> bytes from <code>at</code> on by repeating the <code>distance</code> bytes just before them, as many times as it takes. That's how compressed formats of the LZ77 family, such as LZ4 and Snappy, store text that comes again.",
+            "return_description": "Nothing.",
+            "errors": [_BYTES_RANGE, "<code>InvalidArgumentException</code> if <code>length</code> is negative or <code>distance</code> is less than 1."],
+            "examples": [{"title": "Basic use", "code": 'byte[] bytes = [7, 8, 0, 0, 0, 0, 0];\nrepeat_bytes(bytes, 2, 2, 5);\nprintln(bytes);', "output": "[7, 8, 7, 8, 7, 8, 7]"}],
+            "see_also": ["copy_bytes", "array_repeat"],
+        },
+        {
+            "name": "bytes_to_ints",
+            "purpose": "Read integers from bytes",
+            "params": [param("bytes", "byte[]", "The bytes."), param("at", "int", _AT), param("count", "int", "How many numbers to read."), param("width", "int", _INT_WIDTH, "8"), param("signed", "bool", "Whether numbers narrower than 8 bytes can be negative. With <code>false</code>, one byte is 0 to 255 rather than -128 to 127.", "true"), _BIG],
+            "returns": "int[]",
+            "description": "Returns the <code>count</code> integers stored one after another in <code>bytes</code>, from <code>at</code> on.",
+            "return_description": "The numbers.",
+            "errors": [_BYTES_RANGE.split(":")[0] + ".", "<code>InvalidArgumentException</code> if <code>count</code> is negative or <code>width</code> isn't 1, 2, 4, or 8."],
+            "examples": [{"title": "Both byte orders", "code": 'byte[] bytes = [1, 0, 0, 2];\nprintln(bytes_to_ints(bytes, 0, 2, width: 2));\nprintln(bytes_to_ints(bytes, 0, 2, width: 2, bigEndian: true));', "output": "[1, 512]\n[256, 2]"}],
+            "see_also": ["ints_to_bytes", "bytes_to_doubles"],
+        },
+        {
+            "name": "bytes_to_doubles",
+            "purpose": "Read doubles or floats from bytes",
+            "params": [param("bytes", "byte[]", "The bytes."), param("at", "int", _AT), param("count", "int", "How many numbers to read."), param("width", "int", _DOUBLE_WIDTH, "8"), _BIG],
+            "returns": "double[]",
+            "description": "Returns the <code>count</code> IEEE 754 numbers stored one after another in <code>bytes</code>, from <code>at</code> on.",
+            "return_description": "The numbers, which can include <code>INF</code> and <code>NAN</code>.",
+            "errors": [_BYTES_RANGE.split(":")[0] + ".", "<code>InvalidArgumentException</code> if <code>count</code> is negative or <code>width</code> isn't 4 or 8."],
+            "examples": [{"title": "A float", "code": 'println(bytes_to_doubles([0, 0, 192, 63], 0, 1, width: 4));', "output": "[1.5]"}],
+            "see_also": ["doubles_to_bytes", "bytes_to_ints"],
+        },
+        {
+            "name": "ints_to_bytes",
+            "purpose": "Write integers as bytes",
+            "params": [param("values", "int[]", "The numbers."), param("width", "int", _INT_WIDTH, "8"), _BIG],
+            "returns": "byte[]",
+            "description": "Returns <code>values</code> as bytes, one number after another.",
+            "return_description": "The bytes, <code>width</code> for each number.",
+            "errors": ["<code>InvalidArgumentException</code> if a number doesn't fit in <code>width</code> bytes, whether signed or unsigned (one byte takes -128 to 255), or <code>width</code> isn't 1, 2, 4, or 8."],
+            "examples": [{"title": "Both byte orders", "code": 'println(ints_to_bytes([1, 512], width: 2));\nprintln(ints_to_bytes([1, 512], width: 2, bigEndian: true));', "output": "[1, 0, 0, 2]\n[0, 1, 2, 0]"}],
+            "see_also": ["bytes_to_ints", "doubles_to_bytes"],
+        },
+        {
+            "name": "doubles_to_bytes",
+            "purpose": "Write doubles or floats as bytes",
+            "params": [param("values", "double[]", "The numbers."), param("width", "int", _DOUBLE_WIDTH, "8"), _BIG],
+            "returns": "byte[]",
+            "description": "Returns <code>values</code> as IEEE 754 numbers, one after another. With a <code>width</code> of 4 they're rounded to floats, and ones too large for a float become infinite.",
+            "return_description": "The bytes, <code>width</code> for each number.",
+            "errors": ["<code>InvalidArgumentException</code> if <code>width</code> isn't 4 or 8."],
+            "examples": [{"title": "A round trip", "code": 'byte[] bytes = doubles_to_bytes([0.5, 1.25]);\nprintln(len(bytes), bytes_to_doubles(bytes, 0, 2));', "output": "16 [0.5, 1.25]"}],
+            "see_also": ["bytes_to_doubles", "ints_to_bytes"],
+        },
+    ],
+}
+
+CATEGORIES = [GENERAL, STRINGS, REGEX, MATH, ARRAYS, MAPS, FILES, CSV, DATES, JSON, HTTP, HTTP_SERVER, WEBSOCKET, BYTES, COMPRESS, CRYPTO, PROGRAM, ASYNC, CONVERSIONS, OUTPUT]
 
 FILE_CLASS = """<h1>The File class</h1>
 <p>A <code>File</code> reads or writes a file a piece at a time: a line, or a chunk of bytes. Use it for files too large to load at once, for files you build up gradually, and for standard input and output. To read or write a whole file in one call, the <a href="ref.files.html">file functions</a> are simpler.</p>

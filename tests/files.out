@@ -16,6 +16,7 @@ lin is 29
 LICENSE
 arrays.qiq
 async.qiq
+bytes.qiq
 collections.qiq
 compress.qiq
 crypto.qiq

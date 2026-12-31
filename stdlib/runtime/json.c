@@ -316,6 +316,8 @@ typedef struct {
     int depth;
     const char *error;
     char detail[200];  // an error that names something, which error points to
+    // For std/async's parallel, not JSON text: see "Between processes".
+    bool wire;
 } QiqEncoder;
 
 static void qiq_encode_value(QiqEncoder *encoder, const char *descriptor, uint64_t payload);
@@ -548,6 +550,64 @@ static bool qiq_encode_field(void *context, const char *name, size_t name_length
     return encoder->error == NULL;
 }
 
+// ---------------------------------------------------------------------------
+// Between processes. What a worker process sends its parent is the JSON that
+// json_encode would write, so that it means the same, except that it's in
+// memory only and has these, which are much quicker to write and read:
+//   QIQ_WIRE_ARRAY, a byte for the type of the elements (their descriptor),
+//     their number, and how many bytes follow (both int64): an array of ints,
+//     doubles, bools, or bytes, as they are in memory; or of strings or
+//     chars, as each one's length (uint32) and then all of their text.
+//   QIQ_WIRE_DOUBLE and its 8 bytes, so any double, also INF and NAN.
+// Neither byte can start a value in JSON.
+#define QIQ_WIRE_ARRAY '\x01'
+#define QIQ_WIRE_DOUBLE '\x02'
+#define QIQ_WIRE_ARRAY_HEADER 18
+
+// False for an array that has to be written as JSON.
+static bool qiq_encode_wire_array(QiqEncoder *encoder, const char *element, void *array) {
+    if (*element == 'V') element++;
+    char kind = *element;
+    if (strchr("idbysc", kind) == NULL) return false;
+    int64_t count = QIQ_ARRAY_LENGTH(array);
+    const void *data = QIQ_ARRAY_DATA(array);
+    size_t size = (size_t)count * (kind == 'b' || kind == 'y' ? 1 : 8);
+    bool text = kind == 's' || kind == 'c';
+    if (text) {
+        size = (size_t)count * 4;
+        for (int64_t index = 0; index < count; index++) {
+            const char *value = ((const char *const *)data)[index];
+            size_t length = value == NULL ? UINT32_MAX : strlen(value);
+            if (length >= UINT32_MAX) return false;
+            size += length;
+        }
+    }
+    QiqBuffer *out = &encoder->out;
+    if (out->length + QIQ_WIRE_ARRAY_HEADER + size + 1 > out->capacity) qiq_buffer_grow(out, QIQ_WIRE_ARRAY_HEADER + size);
+    char *to = out->data + out->length;
+    int64_t bytes = (int64_t)size;
+    to[0] = QIQ_WIRE_ARRAY;
+    to[1] = kind;
+    memcpy(to + 2, &count, 8);
+    memcpy(to + 10, &bytes, 8);
+    to += QIQ_WIRE_ARRAY_HEADER;
+    if (text) {
+        char *next = to + count * 4;
+        for (int64_t index = 0; index < count; index++) {
+            const char *value = ((const char *const *)data)[index];
+            size_t length = strlen(value);
+            uint32_t stored = (uint32_t)length;
+            memcpy(to + index * 4, &stored, 4);
+            memcpy(next, value, length);
+            next += length;
+        }
+    } else {
+        memcpy(to, data, size);
+    }
+    out->length += QIQ_WIRE_ARRAY_HEADER + size;
+    return true;
+}
+
 static void qiq_encode_value(QiqEncoder *encoder, const char *descriptor, uint64_t payload) {
     if (encoder->error != NULL) return;
     if (*descriptor == 'V') descriptor++;
@@ -567,6 +627,12 @@ static void qiq_encode_value(QiqEncoder *encoder, const char *descriptor, uint64
     case 'd': {
         double value;
         memcpy(&value, &payload, sizeof value);
+        if (encoder->wire) {
+            number[0] = QIQ_WIRE_DOUBLE;
+            memcpy(number + 1, &payload, sizeof payload);
+            qiq_buffer_add(&encoder->out, number, 1 + sizeof payload);
+            return;
+        }
         if (!isfinite(value)) {
             encoder->error = "INF and NAN can't be encoded as JSON";
             return;
@@ -620,6 +686,7 @@ static void qiq_encode_value(QiqEncoder *encoder, const char *descriptor, uint64
             qiq_buffer_text(&encoder->out, "[]");
             return;
         }
+        if (encoder->wire && encoder->depth < QIQ_JSON_MAX_DEPTH && qiq_encode_wire_array(encoder, descriptor + 1, array)) return;
         if (!qiq_encode_open(encoder)) return;
         qiq_buffer_add(&encoder->out, "[", 1);
         for (int64_t index = 0; index < length && encoder->error == NULL; index++) {
@@ -669,6 +736,14 @@ static void qiq_encode_value(QiqEncoder *encoder, const char *descriptor, uint64
             case 'd': {
                 double value;
                 memcpy(&value, &key, sizeof value);
+                if (!isfinite(value)) {
+                    if (!encoder->wire) {
+                        encoder->error = "INF and NAN can't be encoded as JSON";
+                        break;
+                    }
+                    qiq_buffer_text(&encoder->out, isnan(value) ? "\"nan\"" : value > 0 ? "\"inf\"" : "\"-inf\"");
+                    break;
+                }
                 number[0] = '"';
                 qiq_format_double(number + 1, sizeof number - 2, value);
                 strcat(number, "\"");
@@ -733,7 +808,7 @@ static void qiq_encode_value(QiqEncoder *encoder, const char *descriptor, uint64
 
 QIQ_GUARDED(char *, qiq_json_encode, NULL, (const char *descriptor, uint64_t payload, bool pretty),
             (descriptor, payload, pretty)) {
-    QiqEncoder encoder = {{0}, pretty, 0, NULL};
+    QiqEncoder encoder = {.pretty = pretty};
     qiq_encode_value(&encoder, descriptor, payload);
     if (encoder.error != NULL) {
         free(encoder.out.data);
@@ -742,6 +817,19 @@ QIQ_GUARDED(char *, qiq_json_encode, NULL, (const char *descriptor, uint64_t pay
     char *text = qiq_string_from(encoder.out.data, encoder.out.length);
     free(encoder.out.data);
     return text;
+}
+
+// In a worker process: sends the value to the parent, and ends the process.
+QIQ_GUARDED_VOID(qiq_wire_send, (const char *descriptor, uint64_t payload), (descriptor, payload)) {
+    QiqEncoder encoder = {.wire = true};
+    // Process.c's sign of a result, not an exception.
+    qiq_buffer_text(&encoder.out, "v");
+    qiq_encode_value(&encoder, descriptor, payload);
+    if (encoder.error != NULL) {
+        free(encoder.out.data);
+        qiq_throw(QIQ_JSON_EXCEPTION, encoder.error);
+    }
+    qiq_worker_finish(encoder.out.data, encoder.out.length);
 }
 
 // ---------------------------------------------------------------------------
@@ -765,6 +853,7 @@ typedef struct {
     int depth;
     bool failed;
     bool syntax;   // the error is a syntax error
+    bool wire;     // from a worker process: see "Between processes"
     char error[512];
     // Where the parse is, as the keys and indexes leading to it; written out
     // as text ("$.orders[3].id") only for an error.
@@ -778,6 +867,7 @@ static void qiq_decoder_start(QiqDecoder *decoder, const char *text, QiqPathPart
     decoder->depth = 0;
     decoder->failed = false;
     decoder->syntax = false;
+    decoder->wire = false;
     decoder->error[0] = '\0';
     decoder->path = path;
     decoder->path_length = 0;
@@ -1089,6 +1179,16 @@ static bool qiq_decode_value(QiqDecoder *decoder, const char *descriptor, uint64
 static bool qiq_skip_value(QiqDecoder *decoder) {
     qiq_skip_space(decoder);
     char first = *decoder->cursor;
+    if (decoder->wire && first == QIQ_WIRE_DOUBLE) {
+        decoder->cursor += 9;
+        return true;
+    }
+    if (decoder->wire && first == QIQ_WIRE_ARRAY) {
+        int64_t bytes;
+        memcpy(&bytes, decoder->cursor + 10, 8);
+        decoder->cursor += QIQ_WIRE_ARRAY_HEADER + bytes;
+        return true;
+    }
     if (first == '"') {
         QiqBuffer text = {0};
         bool ok = qiq_parse_string(decoder, &text);
@@ -1149,6 +1249,38 @@ static bool qiq_skip_value(QiqDecoder *decoder) {
         qiq_syntax_error(decoder, close == ']' ? "',' or ']'" : "',' or '}'");
         return false;
     }
+}
+
+// What qiq_encode_wire_array wrote.
+static bool qiq_decode_wire_array(QiqDecoder *decoder, const char *descriptor, uint64_t *out) {
+    const char *element = descriptor[0] == 'a' ? descriptor + 1 : "?";
+    if (*element == 'V') element++;
+    const char *from = decoder->cursor;
+    if (*element != from[1]) {
+        qiq_type_error(decoder, descriptor, "another type of array");
+        return false;
+    }
+    int64_t count;
+    int64_t bytes;
+    memcpy(&count, from + 2, 8);
+    memcpy(&bytes, from + 10, 8);
+    from += QIQ_WIRE_ARRAY_HEADER;
+    decoder->cursor = from + bytes;
+    void *array = qiq_array_create(count, qiq_element_size(element), qiq_element_flags(element));
+    if (*element == 's' || *element == 'c') {
+        char **items = QIQ_ARRAY_DATA(array);
+        const char *text = from + count * 4;
+        for (int64_t index = 0; index < count; index++) {
+            uint32_t length;
+            memcpy(&length, from + index * 4, 4);
+            items[index] = qiq_string_from(text, length);
+            text += length;
+        }
+    } else {
+        memcpy(QIQ_ARRAY_DATA(array), from, (size_t)bytes);
+    }
+    *out = (uint64_t)(uintptr_t)array;
+    return true;
 }
 
 static bool qiq_decode_array(QiqDecoder *decoder, const char *descriptor, uint64_t *out) {
@@ -1244,7 +1376,7 @@ static bool qiq_decode_key(QiqDecoder *decoder, char kind, const char *text, uin
     case 'd': {
         char *end;
         double value = strtod(text, &end);
-        if (*text == '\0' || *end != '\0' || !isfinite(value)) break;
+        if (*text == '\0' || *end != '\0' || (!isfinite(value) && !decoder->wire)) break;
         memcpy(out, &value, sizeof value);
         return true;
     }
@@ -1621,6 +1753,16 @@ static bool qiq_decode_value(QiqDecoder *decoder, const char *descriptor, uint64
         *out = (uint64_t)(uintptr_t)box;
         return true;
     }
+    if (decoder->wire && first == QIQ_WIRE_DOUBLE) {
+        if (kind != 'd') {
+            qiq_type_error(decoder, descriptor, "a number");
+            return false;
+        }
+        memcpy(out, decoder->cursor + 1, sizeof *out);
+        decoder->cursor += 9;
+        return true;
+    }
+    if (decoder->wire && first == QIQ_WIRE_ARRAY) return qiq_decode_wire_array(decoder, descriptor, out);
     if (first == '\0') {
         qiq_syntax_error(decoder, "a JSON value");
         return false;
@@ -1769,6 +1911,21 @@ QIQ_GUARDED(uint64_t, qiq_json_decode, 0, (const char *text, const char *descrip
         }
         if (check.failed && check.syntax) memcpy(decoder.error, check.error, sizeof decoder.error);
     }
+    if (!ok) qiq_throw(QIQ_JSON_EXCEPTION, decoder.error);
+    return value;
+}
+
+// The value that a worker process sent with qiq_wire_send, once
+// __process_result has waited for it.
+QIQ_GUARDED(uint64_t, qiq_wire_receive, 0, (int64_t handle, const char *descriptor), (handle, descriptor)) {
+    char *received = qiq_worker_take(handle);
+    QiqPathPart path[QIQ_JSON_PATH_PARTS];
+    QiqDecoder decoder;
+    qiq_decoder_start(&decoder, received + 1, path);
+    decoder.wire = true;
+    uint64_t value = 0;
+    bool ok = qiq_decode_value(&decoder, descriptor, &value);
+    free(received);
     if (!ok) qiq_throw(QIQ_JSON_EXCEPTION, decoder.error);
     return value;
 }

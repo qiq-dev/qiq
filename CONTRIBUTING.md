@@ -32,6 +32,7 @@ stdlib/
   http.qiq          the HTTP client, Response, and URL encoding (written in qiq)
   server.qiq        the HTTP server and router (written in qiq)
   websocket.qiq     WebSockets: the client, and websocket_accept for the server (written in qiq)
+  bytes.qiq         copying bytes, and converting between bytes and numbers (runtime/bytes.c)
   compress.qiq      gzip, zlib, raw deflate, and the GzipReader class, with zlib (runtime/compress.c)
   runtime/          the C runtime linked into every program
     qiq_runtime.h   shared declarations, and the exception kinds the runtime raises
@@ -45,7 +46,7 @@ stdlib/
     print.c         printing arrays, maps, objects, and several values
     conversions.c   to_int, to_double, to_byte, and to_string
     time.c          the date and time functions
-    json.c          json_encode and json_decode
+    json.c          json_encode and json_decode, and the results of std/async's parallel
     program.c       argv, exit, and getenv
     net.c           sockets, TLS, and the server's listening and worker processes
 ```
@@ -68,7 +69,7 @@ If you change the C runtime, you still need to run `cargo build`.
 Some notes on specific parts of the runtime:
 
 - **Maps** (`map.c`) use the same layout as Python's dict. Entries are kept in an array in insertion order, with an open-addressing index of positions into that array. Removed entries stay in place, marked dead, until the array is rebuilt when it fills up.
-- **JSON** (`json.c`) parses in one pass straight into typed values. It's driven by a type descriptor and by a table of each class's public properties, which the compiler generates. It was checked against PHP's `json_encode` and `json_decode` on thousands of random values and corrupted documents.
+- **JSON** (`json.c`) parses in one pass straight into typed values. It's driven by a type descriptor and by a table of each class's public properties, which the compiler generates. `parallel` sends a worker's result through the same code, so it follows the same rules, with arrays of scalars and strings as raw bytes in between ("Between processes" in the file). It was checked against PHP's `json_encode` and `json_decode` on thousands of random values and corrupted documents.
 - **Sockets** (`net.c`) are non-blocking, and every operation waits at most the timeout, using `poll`. TLS 1.2 and 1.3 come from Mbed TLS 3.6, which `build.rs` builds from `vendor/` into a static library that is linked only into programs that use sockets. Certificates are verified against the system's CA certificates, found the way Go finds them. `SSL_CERT_FILE` and `SSL_CERT_DIR` override that.
 - **Cryptography** (`crypto.c`) uses Mbed TLS for hashing, AES-256-GCM, ECDSA, and RSA. Sealed boxes are HPKE (RFC 9180) with X-Wing, the hybrid of X25519 (from Mbed TLS) and ML-KEM-768. ML-KEM comes from mlkem-native: `build.rs` compiles `stdlib/runtime/mlkem/qiq_mlkem.c`, which includes all of mlkem-native as one unit with only its deterministic API, into `libmlkem.a`, which is linked only into programs that seal or open boxes. `tests/stdlib/crypto_keys.qiq` and `crypto_seal.qiq` check the results against fixtures made by other implementations, so a change that breaks compatibility fails them.
 

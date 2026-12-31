@@ -6183,7 +6183,7 @@ struct Emitter {
 /// Built-in conversion functions (see Emitter::emit_conversion).
 /// Functions built into the compiler rather than declared in the standard
 /// library, because each accepts several types.
-const CONVERSION_FUNCTIONS: [&str; 36] = [
+const CONVERSION_FUNCTIONS: [&str; 38] = [
     // An f-string's expression (see lex_fstring).
     "__interpolate",
     "to_int",
@@ -6194,6 +6194,10 @@ const CONVERSION_FUNCTIONS: [&str; 36] = [
     "sprintf",
     "json_encode",
     "json_decode",
+    // How std/async's parallel passes a result between processes, by JSON's
+    // rules (json.c).
+    "__wire_send",
+    "__wire_receive",
     "map_key_exists",
     "map_keys",
     "map_values",
@@ -6705,7 +6709,7 @@ impl Emitter {
             ir.push_str(&self.emit_dispatch_table(*owner, method_name, Some(supplied)));
         }
         ir.push_str(
-            "\ndeclare i32 @printf(ptr, ...)\ndeclare i32 @strcmp(ptr, ptr)\ndeclare ptr @calloc(i64, i64)\ndeclare ptr @qiq_map_new(i32, i32)\ndeclare void @qiq_retain(ptr)\ndeclare void @qiq_release(ptr)\ndeclare ptr @qiq_object_new(i64, i64)\ndeclare void @qiq_map_set(ptr, i64, i64)\ndeclare i64 @qiq_map_get(ptr, i64)\ndeclare ptr @qiq_map_struct_place(ptr, i64)\ndeclare ptr @qiq_struct_box_unshared(ptr)\ndeclare i64 @qiq_map_iteration_end(ptr)\ndeclare i64 @qiq_map_version(ptr)\ndeclare zeroext i1 @qiq_map_entry_live(ptr, i64, i64)\ndeclare zeroext i1 @qiq_map_find(ptr, i64, ptr)\ndeclare zeroext i1 @qiq_map_has(ptr, i64)\ndeclare void @qiq_map_remove(ptr, i64)\ndeclare ptr @qiq_map_keys(ptr, i64, i32)\ndeclare ptr @qiq_map_values(ptr, i64, i32)\ndeclare zeroext i1 @qiq_map_contains_value(ptr, i64, ptr)\ndeclare zeroext i1 @qiq_values_equal(ptr, ptr, ptr)\ndeclare zeroext i1 @qiq_nullable_equals(ptr, ptr, i64)\ndeclare i64 @qiq_map_key_at(ptr, i64)\ndeclare i64 @qiq_map_value_at(ptr, i64)\ndeclare ptr @qiq_map_merge(ptr, ptr)\ndeclare ptr @qiq_array_sort(ptr, i64, i32, i32, i1 zeroext)\ndeclare ptr @qiq_array_usort_inline(ptr, i64, i32, ptr, ptr)\ndeclare i64 @qiq_array_index_of(ptr, i64, ptr, i64)\ndeclare ptr @qiq_array_slice(ptr, i64, i32, i64, i64, i1 zeroext)\ndeclare ptr @qiq_array_reverse(ptr, i64, i32)\ndeclare ptr @qiq_array_unique(ptr, i64, i32, ptr)\ndeclare i32 @qiq_struct_compare(ptr, ptr, ptr)\ndeclare i64 @qiq_array_sum_int(ptr)\ndeclare double @qiq_array_sum_double(ptr)\ndeclare i64 @qiq_array_sum_nullable_int(ptr)\ndeclare double @qiq_array_sum_nullable_double(ptr)\ndeclare ptr @qiq_map_filter_keys(ptr, ptr, i1 zeroext)\ndeclare ptr @qiq_map_filter_entries(ptr, ptr, ptr, i1 zeroext)\ndeclare ptr @qiq_map_flip(ptr, i32, i32)\ndeclare i64 @qiq_string_len(ptr)\ndeclare ptr @qiq_sprintf(ptr, ptr, ptr, i64)\ndeclare void @qiq_bind_values(ptr, ptr, i64)\ndeclare ptr @qiq_json_encode(ptr, i64, i1 zeroext)\ndeclare i64 @qiq_json_decode(ptr, ptr)\ndeclare i64 @qiq_csv_decode(ptr, ptr, ptr)\ndeclare ptr @qiq_csv_encode(ptr, ptr, ptr, ptr)\ndeclare i32 @qiq_string_equality(ptr, ptr)\ndeclare i32 @qiq_string_compare(ptr, ptr)\ndeclare ptr @qiq_string_char_at(ptr, i64)\ndeclare ptr @qiq_string_index(ptr, i64)\ndeclare ptr @qiq_string_index_or_null(ptr, i64)\ndeclare ptr @qiq_string_slice(ptr, i64, i64)\ndeclare ptr @qiq_array_slice_range(ptr, i64, i32, i64, i64)\ndeclare ptr @qiq_string_concat(ptr, ptr)\ndeclare ptr @qiq_string_join_parts(ptr, ptr, i64)\ndeclare i64 @qiq_int_divide(i64, i64)\ndeclare i64 @qiq_int_modulo(i64, i64)\ndeclare i64 @qiq_int_power(i64, i64)\ndeclare i64 @qiq_int_power_unchecked(i64, i64)\ndeclare i64 @qiq_int_shift_left(i64, i64)\ndeclare i64 @qiq_int_shift_right(i64, i64)\ndeclare double @llvm.pow.f64(double, double)\ndeclare double @llvm.fabs.f64(double)\ndeclare void @llvm.assume(i1)\ndeclare i64 @qiq_math_min_int(ptr)\ndeclare i64 @qiq_math_max_int(ptr)\ndeclare double @qiq_math_min_double(ptr)\ndeclare double @qiq_math_max_double(ptr)\ndeclare i64 @qiq_math_clamp_int(i64, i64, i64)\ndeclare double @qiq_math_clamp_double(double, double, double)\ndeclare void @qiq_uncaught(ptr, ptr, ptr, i64, ptr)\ndeclare void @qiq_fibers_finish()\ndeclare zeroext i1 @qiq_memory_debugging()\ndeclare void @qiq_memory_released()\ndeclare ptr @qiq_array_new(i64, i64, i32)\ndeclare void @qiq_set_arguments(i32, ptr)\ndeclare void @qiq_check_callable(ptr)\ndeclare void @qiq_array_push(ptr, i64, i64)\ndeclare ptr @qiq_array_append_slot(ptr, i64)\ndeclare ptr @qiq_array_insert_slot(ptr, i64, i64)\ndeclare void @qiq_array_pop_into(ptr, i64, ptr)\ndeclare void @qiq_array_shift_into(ptr, i64, ptr)\ndeclare i64 @qiq_range_plan(i64, i64, i64, i1 zeroext, ptr)\ndeclare ptr @qiq_range_int(i64, i64, i64, i1 zeroext)\ndeclare ptr @qiq_range_count(i64)\ndeclare ptr @qiq_range_double(double, double, double, i1 zeroext)\ndeclare ptr @qiq_range_char(ptr, ptr, i64, i1 zeroext)\ndeclare i64 @qiq_array_pop(ptr, i64)\ndeclare i64 @qiq_array_shift(ptr, i64)\ndeclare void @qiq_array_insert(ptr, i64, i64, i64)\ndeclare ptr @qiq_array_splice(ptr, i64, i64, i64, i1 zeroext, ptr)\ndeclare ptr @qiq_array_with_tail(i64, ptr, i64, i32)\ndeclare i64 @qiq_array_length(ptr)\ndeclare i64 @qiq_len_string(ptr)\ndeclare i64 @qiq_len_array(ptr)\ndeclare i64 @qiq_len_map(ptr)\ndeclare void @qiq_array_check_index(ptr, i64)\ndeclare void @qiq_print_value(ptr, i64)\ndeclare ptr @qiq_describe_value(ptr, i64)\ndeclare void @qiq_print_space()\ndeclare void @qiq_print_newline()\ndeclare i64 @qiq_double_to_int(double)\ndeclare zeroext i8 @qiq_int_to_byte(i64)\ndeclare i64 @qiq_string_to_int(ptr)\ndeclare double @qiq_string_to_double(ptr)\ndeclare ptr @qiq_int_to_string(i64)\ndeclare ptr @qiq_double_to_string(double)\n",
+            "\ndeclare i32 @printf(ptr, ...)\ndeclare i32 @strcmp(ptr, ptr)\ndeclare ptr @calloc(i64, i64)\ndeclare ptr @qiq_map_new(i32, i32)\ndeclare void @qiq_retain(ptr)\ndeclare void @qiq_release(ptr)\ndeclare ptr @qiq_object_new(i64, i64)\ndeclare void @qiq_map_set(ptr, i64, i64)\ndeclare i64 @qiq_map_get(ptr, i64)\ndeclare ptr @qiq_map_struct_place(ptr, i64)\ndeclare ptr @qiq_struct_box_unshared(ptr)\ndeclare i64 @qiq_map_iteration_end(ptr)\ndeclare i64 @qiq_map_version(ptr)\ndeclare zeroext i1 @qiq_map_entry_live(ptr, i64, i64)\ndeclare zeroext i1 @qiq_map_find(ptr, i64, ptr)\ndeclare zeroext i1 @qiq_map_has(ptr, i64)\ndeclare void @qiq_map_remove(ptr, i64)\ndeclare ptr @qiq_map_keys(ptr, i64, i32)\ndeclare ptr @qiq_map_values(ptr, i64, i32)\ndeclare zeroext i1 @qiq_map_contains_value(ptr, i64, ptr)\ndeclare zeroext i1 @qiq_values_equal(ptr, ptr, ptr)\ndeclare zeroext i1 @qiq_nullable_equals(ptr, ptr, i64)\ndeclare i64 @qiq_map_key_at(ptr, i64)\ndeclare i64 @qiq_map_value_at(ptr, i64)\ndeclare ptr @qiq_map_merge(ptr, ptr)\ndeclare ptr @qiq_array_sort(ptr, i64, i32, i32, i1 zeroext)\ndeclare ptr @qiq_array_usort_inline(ptr, i64, i32, ptr, ptr)\ndeclare i64 @qiq_array_index_of(ptr, i64, ptr, i64)\ndeclare ptr @qiq_array_slice(ptr, i64, i32, i64, i64, i1 zeroext)\ndeclare ptr @qiq_array_reverse(ptr, i64, i32)\ndeclare ptr @qiq_array_unique(ptr, i64, i32, ptr)\ndeclare i32 @qiq_struct_compare(ptr, ptr, ptr)\ndeclare i64 @qiq_array_sum_int(ptr)\ndeclare double @qiq_array_sum_double(ptr)\ndeclare i64 @qiq_array_sum_nullable_int(ptr)\ndeclare double @qiq_array_sum_nullable_double(ptr)\ndeclare ptr @qiq_map_filter_keys(ptr, ptr, i1 zeroext)\ndeclare ptr @qiq_map_filter_entries(ptr, ptr, ptr, i1 zeroext)\ndeclare ptr @qiq_map_flip(ptr, i32, i32)\ndeclare i64 @qiq_string_len(ptr)\ndeclare ptr @qiq_sprintf(ptr, ptr, ptr, i64)\ndeclare void @qiq_bind_values(ptr, ptr, i64)\ndeclare ptr @qiq_json_encode(ptr, i64, i1 zeroext)\ndeclare i64 @qiq_json_decode(ptr, ptr)\ndeclare void @qiq_wire_send(ptr, i64)\ndeclare i64 @qiq_wire_receive(i64, ptr)\ndeclare i64 @qiq_csv_decode(ptr, ptr, ptr)\ndeclare ptr @qiq_csv_encode(ptr, ptr, ptr, ptr)\ndeclare i32 @qiq_string_equality(ptr, ptr)\ndeclare i32 @qiq_string_compare(ptr, ptr)\ndeclare ptr @qiq_string_char_at(ptr, i64)\ndeclare ptr @qiq_string_index(ptr, i64)\ndeclare ptr @qiq_string_index_or_null(ptr, i64)\ndeclare ptr @qiq_string_slice(ptr, i64, i64)\ndeclare ptr @qiq_array_slice_range(ptr, i64, i32, i64, i64)\ndeclare ptr @qiq_string_concat(ptr, ptr)\ndeclare ptr @qiq_string_join_parts(ptr, ptr, i64)\ndeclare i64 @qiq_int_divide(i64, i64)\ndeclare i64 @qiq_int_modulo(i64, i64)\ndeclare i64 @qiq_int_power(i64, i64)\ndeclare i64 @qiq_int_power_unchecked(i64, i64)\ndeclare i64 @qiq_int_shift_left(i64, i64)\ndeclare i64 @qiq_int_shift_right(i64, i64)\ndeclare double @llvm.pow.f64(double, double)\ndeclare double @llvm.fabs.f64(double)\ndeclare void @llvm.assume(i1)\ndeclare i64 @qiq_math_min_int(ptr)\ndeclare i64 @qiq_math_max_int(ptr)\ndeclare double @qiq_math_min_double(ptr)\ndeclare double @qiq_math_max_double(ptr)\ndeclare i64 @qiq_math_clamp_int(i64, i64, i64)\ndeclare double @qiq_math_clamp_double(double, double, double)\ndeclare void @qiq_uncaught(ptr, ptr, ptr, i64, ptr)\ndeclare void @qiq_fibers_finish()\ndeclare zeroext i1 @qiq_memory_debugging()\ndeclare void @qiq_memory_released()\ndeclare ptr @qiq_array_new(i64, i64, i32)\ndeclare void @qiq_set_arguments(i32, ptr)\ndeclare void @qiq_check_callable(ptr)\ndeclare void @qiq_array_push(ptr, i64, i64)\ndeclare ptr @qiq_array_append_slot(ptr, i64)\ndeclare ptr @qiq_array_insert_slot(ptr, i64, i64)\ndeclare void @qiq_array_pop_into(ptr, i64, ptr)\ndeclare void @qiq_array_shift_into(ptr, i64, ptr)\ndeclare i64 @qiq_range_plan(i64, i64, i64, i1 zeroext, ptr)\ndeclare ptr @qiq_range_int(i64, i64, i64, i1 zeroext)\ndeclare ptr @qiq_range_count(i64)\ndeclare ptr @qiq_range_double(double, double, double, i1 zeroext)\ndeclare ptr @qiq_range_char(ptr, ptr, i64, i1 zeroext)\ndeclare i64 @qiq_array_pop(ptr, i64)\ndeclare i64 @qiq_array_shift(ptr, i64)\ndeclare void @qiq_array_insert(ptr, i64, i64, i64)\ndeclare ptr @qiq_array_splice(ptr, i64, i64, i64, i1 zeroext, ptr)\ndeclare ptr @qiq_array_with_tail(i64, ptr, i64, i32)\ndeclare i64 @qiq_array_length(ptr)\ndeclare i64 @qiq_len_string(ptr)\ndeclare i64 @qiq_len_array(ptr)\ndeclare i64 @qiq_len_map(ptr)\ndeclare void @qiq_array_check_index(ptr, i64)\ndeclare void @qiq_print_value(ptr, i64)\ndeclare ptr @qiq_describe_value(ptr, i64)\ndeclare void @qiq_print_space()\ndeclare void @qiq_print_newline()\ndeclare i64 @qiq_double_to_int(double)\ndeclare zeroext i8 @qiq_int_to_byte(i64)\ndeclare i64 @qiq_string_to_int(ptr)\ndeclare double @qiq_string_to_double(ptr)\ndeclare ptr @qiq_int_to_string(i64)\ndeclare ptr @qiq_double_to_string(double)\n",
         );
         ir.push_str(&extern_declarations);
         ir.push('\n');
@@ -13470,6 +13474,9 @@ impl Emitter {
         if name == "json_encode" {
             return self.emit_json_encode(arguments, variables, body);
         }
+        if name == "__wire_send" {
+            return self.emit_wire_send(arguments, variables, body);
+        }
         if name == "range" {
             let (kind, values) = self.emit_range_arguments(arguments, variables, body)?;
             return self.emit_range_array(kind, &values, body);
@@ -16494,6 +16501,26 @@ impl Emitter {
         }))
     }
 
+    /// `__wire_send(value)`, in a worker process: sends the value to the
+    /// parent as json_encode would write it (see "Between processes" in
+    /// json.c), and ends the process.
+    fn emit_wire_send(&mut self, arguments: &[Expr], variables: &HashMap<String, Value>, body: &mut String) -> Result<Value, String> {
+        let [argument] = arguments else {
+            return Err(format!("__wire_send expects 1 argument, found {}", arguments.len()));
+        };
+        let value = self.emit_expression(argument, variables, body)?;
+        if value.value_type == ValueType::Void {
+            return Err("parallel needs a function that returns a value".to_string());
+        }
+        self.check_json_source(value.value_type, &mut Vec::new())?;
+        let descriptor = self.json_descriptor(value.value_type, false);
+        let descriptor = self.string_literal(descriptor.as_bytes());
+        let payload = if value.value_type == ValueType::Null { "0".to_string() } else { self.encode_payload(&value, body)? };
+        body.push_str(&format!("  call void @qiq_wire_send(ptr {descriptor}, i64 {payload})\n"));
+        self.emit_exception_check(body);
+        Ok(Value { value_type: ValueType::Null, operand: "null".to_string(), slot: None })
+    }
+
     /// The class of the objects csv_decode reads or csv_encode writes, from
     /// `value_type` (which must be an array of a class whose public
     /// properties CSV can hold: ints, doubles, bools, and strings).
@@ -16621,6 +16648,20 @@ impl Emitter {
         variables: &HashMap<String, Value>,
         body: &mut String,
     ) -> Result<Value, String> {
+        self.emit_decode(arguments, target, false, variables, body)
+    }
+
+    /// emit_json_decode, or with `wire`, `__wire_receive(worker)`: the value
+    /// a worker process sent with __wire_send.
+    fn emit_decode(
+        &mut self,
+        arguments: &[Expr],
+        target: ValueType,
+        wire: bool,
+        variables: &HashMap<String, Value>,
+        body: &mut String,
+    ) -> Result<Value, String> {
+        let source_type = if wire { ValueType::Int } else { ValueType::String };
         let [text_expression] = arguments else {
             return Err(format!("json_decode expects 1 argument, found {}", arguments.len()));
         };
@@ -16632,7 +16673,7 @@ impl Emitter {
             // checked here, and what it's decoded into in each copy made for
             // real types.
             let text = self.emit_expression(text_expression, variables, body)?;
-            if text.value_type != ValueType::String {
+            if text.value_type != source_type {
                 return Err(format!("json_decode expects a string, found {}", self.type_name(text.value_type)));
             }
             return Ok(Self::stand_in_value(target));
@@ -16644,16 +16685,17 @@ impl Emitter {
             self.use_class(class_id);
         }
         let text = self.emit_expression(text_expression, variables, body)?;
-        if text.value_type != ValueType::String {
+        if text.value_type != source_type {
             return Err(format!("json_decode expects a string, found {}", self.type_name(text.value_type)));
         }
         let descriptor = self.json_descriptor(target, true);
         let descriptor = self.string_literal(descriptor.as_bytes());
         let payload = self.new_register();
-        body.push_str(&format!(
-            "  {payload} = call i64 @qiq_json_decode(ptr {}, ptr {descriptor})\n",
-            text.operand
-        ));
+        body.push_str(&if wire {
+            format!("  {payload} = call i64 @qiq_wire_receive(i64 {}, ptr {descriptor})\n", text.operand)
+        } else {
+            format!("  {payload} = call i64 @qiq_json_decode(ptr {}, ptr {descriptor})\n", text.operand)
+        });
         self.emit_exception_check(body);
         if let ValueType::Struct(id) = target {
             // In a box of its own: copied out, with its references, and the
@@ -17039,7 +17081,7 @@ impl Emitter {
         let original_expected = expected;
         let expected = match expected {
             // json_decode decodes into the type itself, which takes a null.
-            Some(ValueType::OrNull(_)) if matches!(expression, Expr::Call(name, _) if name == "json_decode") => expected,
+            Some(ValueType::OrNull(_)) if matches!(expression, Expr::Call(name, _) if name == "json_decode" || name == "__wire_receive") => expected,
             Some(ValueType::OrNull(_)) if !matches!(expression, Expr::Null | Expr::Ternary(..) | Expr::Match { .. } | Expr::Coalesce(..) | Expr::Nullsafe(..)) => {
                 expected.map(|value_type| self.without_null(value_type))
             }
@@ -17146,6 +17188,10 @@ impl Emitter {
             // json_decode decodes into the type its result is used as.
             Expr::Call(name, arguments) if name == "json_decode" && expected.is_some_and(|expected| !matches!(expected, ValueType::Void | ValueType::Null)) => {
                 self.emit_json_decode(arguments, expected.expect("checked above"), variables, body)
+            }
+            // So does parallel's __wire_receive, from the worker's handle.
+            Expr::Call(name, arguments) if name == "__wire_receive" && expected.is_some_and(|expected| !matches!(expected, ValueType::Void | ValueType::Null)) => {
+                self.emit_decode(arguments, expected.expect("checked above"), true, variables, body)
             }
             // So does std/csv's csv_decode.
             Expr::Call(name, arguments)
@@ -23078,6 +23124,7 @@ const STDLIB_MODULES: &[(&str, Option<&str>, &str)] = &[
     ("collections.qiq", Some("std/collections"), include_str!("../stdlib/collections.qiq")),
     ("async.qiq", Some("std/async"), include_str!("../stdlib/async.qiq")),
     ("compress.qiq", Some("std/compress"), include_str!("../stdlib/compress.qiq")),
+    ("bytes.qiq", Some("std/bytes"), include_str!("../stdlib/bytes.qiq")),
     ("websocket.qiq", Some("std/net/websocket"), include_str!("../stdlib/websocket.qiq")),
 ];
 
@@ -23435,6 +23482,7 @@ mod tests {
             ("std/collections", "EmptyCollectionException"),
             ("std/async", "ChannelClosedException"),
             ("std/compress", "gzencode"),
+            ("std/bytes", "copy_bytes"),
             ("std/net/websocket", "WebSocketMessage"),
         ];
         for (_, path, _) in super::STDLIB_MODULES {
