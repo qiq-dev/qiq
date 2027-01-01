@@ -6,6 +6,7 @@
 // errors (all three extend IOException).
 
 import Iterator from "iterators";
+import bytes_to_string from "string";
 
 // The whole file as a string. Throws InvalidUtf8Exception when the contents
 // aren't valid UTF-8 text.
@@ -134,6 +135,11 @@ extern function glob(string pattern): string[];
 // the standard library; programs use the File class below.
 
 extern function __file_open(string path, string mode): int;
+extern function __embedded_check(int set): void;
+extern function __embedded_names(int set): string[];
+extern function __embedded_find(int set, string path): int;
+extern function __embedded_size(int set, int index): int;
+extern function __embedded_bytes(int set, int index): byte[];
 extern function __file_read_line(int handle): ?string;
 extern function __file_read(int handle, int length): byte[];
 extern function __file_write(int handle, string text): void;
@@ -143,6 +149,63 @@ extern function __file_position(int handle): int;
 extern function __file_seek(int handle, int position): void;
 extern function __file_flush(int handle): void;
 extern function __file_close(int handle): void;
+
+// The files in a directory, and in those inside it, put into the program
+// when it's compiled, so it doesn't need them where it runs:
+//
+//   EmbeddedFiles files = embed_files("public");
+//   string css = files->text("css/site.css") ?? "";
+//
+// Unlike for other functions, the path is relative to the source file that
+// calls it. It must be a string written in the code, without "..". Names
+// that start with a dot, such as .env, are left out.
+// (The compiler reads the files, and passes their number instead of a path.)
+function embed_files(string directory): EmbeddedFiles {
+    return EmbeddedFiles::__open(to_int(directory));
+}
+
+// Files inside the program, from embed_files. Their paths are relative to
+// the directory: "css/site.css".
+final class EmbeddedFiles {
+    private int set;
+
+    private function __construct(int set) {
+        this->set = set;
+    }
+
+    static function __open(int set): EmbeddedFiles {
+        __embedded_check(set);
+        return new EmbeddedFiles(set);
+    }
+
+    // Every file's path, sorted.
+    function paths(): string[] {
+        return __embedded_names(this->set);
+    }
+
+    function has(string path): bool {
+        return __embedded_find(this->set, path) >= 0;
+    }
+
+    // A file's length in bytes, or null if there's no such file.
+    function size(string path): ?int {
+        int index = __embedded_find(this->set, path);
+        return index < 0 ? null : __embedded_size(this->set, index);
+    }
+
+    // A file's contents, or null if there's no such file.
+    function bytes(string path): ?(byte[]) {
+        int index = __embedded_find(this->set, path);
+        return index < 0 ? null : __embedded_bytes(this->set, index);
+    }
+
+    // A file's contents as text, or null if there's no such file. Throws
+    // InvalidUtf8Exception if it isn't UTF-8.
+    function text(string path): ?string {
+        int index = __embedded_find(this->set, path);
+        return index < 0 ? null : bytes_to_string(__embedded_bytes(this->set, index));
+    }
+}
 
 // A file opened for reading or writing a piece at a time, so large files
 // don't have to fit in memory. Writes are buffered; close() (or the program

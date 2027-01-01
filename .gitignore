@@ -13,6 +13,8 @@
 !/tests/**/*.out
 !/tests/**/*.err
 !/tests/*.rs
+# What tests/stdlib/embed_files.qiq puts in its program.
+!/tests/stdlib/embedded/**
 !/tests/sanitize.py
 !/tests/async_dns/run.sh
 !/tests/async_dns/slow_dns.py

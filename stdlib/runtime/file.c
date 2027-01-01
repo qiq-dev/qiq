@@ -1017,3 +1017,60 @@ QIQ_GUARDED(void *, qiq_stdlib_glob, NULL, (const char *pattern), (pattern)) {
     globfree(&found);
     return result;
 }
+
+// ---------------------------------------------------------------------------
+// Files in the program itself (embed_files), defined by the compiler: each
+// set is a directory's files, sorted by name.
+
+typedef struct {
+    const char *name;
+    int64_t length;
+    const unsigned char *data;
+} QiqEmbeddedFile;
+
+typedef struct {
+    int64_t count;
+    const QiqEmbeddedFile *files;
+} QiqEmbeddedSet;
+
+extern const QiqEmbeddedSet qiq_embedded[];
+extern const int64_t qiq_embedded_count;
+
+QIQ_GUARDED_VOID(qiq_stdlib___embedded_check, (int64_t set), (set)) {
+    if (set < 0 || set >= qiq_embedded_count) qiq_throw(QIQ_INVALID_ARGUMENT_EXCEPTION, "embed_files: there are no such files");
+}
+
+void *qiq_stdlib___embedded_names(int64_t set) {
+    void *names = qiq_array_create(qiq_embedded[set].count, sizeof(char *), 1);
+    char **data = QIQ_ARRAY_DATA(names);
+    for (int64_t index = 0; index < qiq_embedded[set].count; index++) {
+        const char *name = qiq_embedded[set].files[index].name;
+        data[index] = qiq_string_from(name, strlen(name));
+    }
+    return names;
+}
+
+// The position of the file called `path`, or -1.
+int64_t qiq_stdlib___embedded_find(int64_t set, const char *path) {
+    int64_t low = 0;
+    int64_t high = qiq_embedded[set].count - 1;
+    while (low <= high) {
+        int64_t middle = low + (high - low) / 2;
+        int order = strcmp(qiq_embedded[set].files[middle].name, path);
+        if (order == 0) return middle;
+        if (order < 0) low = middle + 1;
+        else high = middle - 1;
+    }
+    return -1;
+}
+
+int64_t qiq_stdlib___embedded_size(int64_t set, int64_t index) {
+    return qiq_embedded[set].files[index].length;
+}
+
+void *qiq_stdlib___embedded_bytes(int64_t set, int64_t index) {
+    const QiqEmbeddedFile *file = &qiq_embedded[set].files[index];
+    void *bytes = qiq_array_create(file->length, 1, 0);
+    if (file->length > 0) memcpy(QIQ_ARRAY_DATA(bytes), file->data, (size_t)file->length);
+    return bytes;
+}

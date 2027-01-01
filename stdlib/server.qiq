@@ -17,7 +17,7 @@
 // whose names start with "__" are internal to the standard library.
 
 import Exception, LogicException, InvalidArgumentException, NetworkException, InvalidUtf8Exception from "exceptions";
-import File, is_dir, is_file, file_get_bytes, file_put_bytes, scandir from "file";
+import EmbeddedFiles, File, is_dir, is_file, file_get_bytes, file_put_bytes, scandir from "file";
 import gmdate, date, time, microtime, usleep from "date";
 import exit from "program";
 import launch, Channel from "async";
@@ -906,6 +906,36 @@ function http_file_server(string directory): function(Request, ResponseWriter): 
             return;
         }
         w->error(404);
+    };
+}
+
+// Serves files inside the program, from std/file's embed_files, as
+// http_file_server serves a directory's. A directory without an index.html
+// gets 404 rather than a listing.
+function http_embedded_server(EmbeddedFiles files): function(Request, ResponseWriter): void {
+    return function(Request r, ResponseWriter w): void {
+        if (r->method != "GET" && r->method != "HEAD") {
+            w->setHeader("Allow", "GET, HEAD");
+            w->error(405);
+            return;
+        }
+        string path = str_starts_with(r->path, "/") ? substr(r->path, 1) : r->path;
+        if (path == "" || str_ends_with(path, "/")) {
+            path = path + "index.html";
+        } else if (files->has(path + "/index.html")) {
+            // Relative, so it works behind http_strip_prefix.
+            string[] names = explode(path, "/");
+            string target = rawurlencode(names[len(names) - 1]) + "/";
+            w->redirect(r->rawQuery == "" ? target : target + "?" + r->rawQuery, 301);
+            return;
+        }
+        ?(byte[]) data = files->bytes(path);
+        if (data == null) {
+            w->error(404);
+            return;
+        }
+        w->setHeader("Content-Type", http_content_type(path));
+        w->__replaceBody(data);
     };
 }
 

@@ -1,0 +1,42 @@
+["css/site.css","data.bin","docs/index.html","empty.txt","hello.txt"]
+css/site.css 8 true
+data.bin 5 true
+docs/index.html 14 true
+empty.txt 0 true
+hello.txt 16 true
+hi "there" \ é
+[0,1,255,10,127]
+""
+ false true true true
+css false true true true
+/hello.txt false true true true
+HELLO.txt false true true true
+.hidden false true true true
+zzz false true true true
+css/../hello.txt false true true true
+not text
+body {}
+["site.css"]
+index.html index.html true
+GET /css/site.css 200 text/css; charset=utf-8 - 8
+GET /hello.txt 200 text/plain; charset=utf-8 - 16
+GET /data.bin 200 application/octet-stream - 5
+GET /empty.txt 200 text/plain; charset=utf-8 - 0
+GET /docs/ 200 text/html; charset=utf-8 - 14
+GET /docs 301 text/html; charset=utf-8 docs/ 39
+GET / 404 text/plain; charset=utf-8 - 14
+GET /css 404 text/plain; charset=utf-8 - 14
+GET /css/ 404 text/plain; charset=utf-8 - 14
+GET /nope 404 text/plain; charset=utf-8 - 14
+GET /.hidden 404 text/plain; charset=utf-8 - 14
+GET /../embed_files.qiq 404 text/plain; charset=utf-8 - 14
+GET /docs/../hello.txt 404 text/plain; charset=utf-8 - 14
+GET //hello.txt 404 text/plain; charset=utf-8 - 14
+GET /hello.txt/ 404 text/plain; charset=utf-8 - 14
+GET /%68ello.txt 200 text/plain; charset=utf-8 - 16
+GET /docs 301 text/html; charset=utf-8 docs/?a=1 43
+HEAD /hello.txt 200 text/plain; charset=utf-8 - 16
+POST /hello.txt 405 text/plain; charset=utf-8 - 23
+GET /static/css/site.css 200 text/css; charset=utf-8 - 8
+GET /static/docs 301 text/html; charset=utf-8 docs/ 39
+GET /css/site.css 200 text/css; charset=utf-8 - 8

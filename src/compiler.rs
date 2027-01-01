@@ -6125,6 +6125,9 @@ struct Emitter {
     function_types: Vec<FunctionType>,
     classes: Vec<ClassDef>,
     string_globals: Vec<String>,
+    /// The directories that embed_files puts in the program, and their files:
+    /// path and contents, sorted by path.
+    embedded: Vec<(PathBuf, Vec<(String, Vec<u8>)>)>,
     next_register: usize,
     next_string: usize,
     next_label: usize,
@@ -6381,6 +6384,7 @@ impl Emitter {
             function_types,
             classes,
             string_globals: Vec::new(),
+            embedded: Vec::new(),
             next_register: 0,
             element_places: HashSet::new(),
             boxed_struct: None,
@@ -6682,6 +6686,7 @@ impl Emitter {
             ir.push_str(global);
             ir.push('\n');
         }
+        ir.push_str(&self.emit_embedded());
         ir.push_str(&self.emit_class_names());
         ir.push_str(&enum_globals);
         ir.push_str(&static_globals);
@@ -15866,10 +15871,89 @@ impl Emitter {
         Ok(self.own(Value { value_type: Self::call_result_type(signature.return_type), operand: result, slot: None }))
     }
 
+    /// The number, as text, that embed_files passes on instead of the path in
+    /// `arguments`: the directory's place in `embedded`, its files read.
+    fn embed_directory(&mut self, arguments: &[Expr]) -> Result<Expr, String> {
+        let written = match arguments {
+            [Expr::Text(written)] => written,
+            [Expr::NamedArgument(name, value)] if name == "directory" => match &**value {
+                Expr::Text(written) => written,
+                _ => return Err(EMBED_LITERAL.to_string()),
+            },
+            _ => return Err(EMBED_LITERAL.to_string()),
+        };
+        let source = self.module_paths.get(self.current_module).cloned().unwrap_or_default();
+        if source.is_empty() {
+            return Err("embed_files needs the program to be in a file, as the path is relative to it".to_string());
+        }
+        // Only what's next to the source file, or below it, so a module from
+        // somewhere else can't put other files of yours in a program.
+        let inside = |part: std::path::Component| matches!(part, std::path::Component::Normal(_) | std::path::Component::CurDir);
+        if written.is_empty() || !Path::new(written).components().all(inside) {
+            return Err(format!("embed_files needs a directory next to the source file or below it, without \"..\", found '{written}'"));
+        }
+        let directory = normalize_path(&Path::new(&source).parent().unwrap_or(Path::new("")).join(written));
+        let position = match self.embedded.iter().position(|(known, _)| *known == directory) {
+            Some(position) => position,
+            None => {
+                let files = read_embedded(&directory)?;
+                self.embedded.push((directory, files));
+                self.embedded.len() - 1
+            }
+        };
+        Ok(Expr::Text(position.to_string()))
+    }
+
+    /// The tables std/file reads embed_files' files from (see file.c).
+    fn emit_embedded(&self) -> String {
+        let mut ir = String::new();
+        let mut sets = Vec::new();
+        for (set, (_, files)) in self.embedded.iter().enumerate() {
+            let mut entries = Vec::new();
+            for (index, (name, contents)) in files.iter().enumerate() {
+                ir.push_str(&format!(
+                    "@.embedded.name{set}.{index} = private unnamed_addr constant [{} x i8] c\"{}\\00\", align 1\n@.embedded.data{set}.{index} = private unnamed_addr constant [{} x i8] c\"",
+                    name.len() + 1,
+                    llvm_escape(name.as_bytes()),
+                    contents.len()
+                ));
+                // llvm_escape, without a string for each byte.
+                const HEX: &[u8; 16] = b"0123456789ABCDEF";
+                ir.reserve(contents.len() * 3);
+                for byte in contents {
+                    if (0x20..=0x7e).contains(byte) && *byte != b'"' && *byte != b'\\' {
+                        ir.push(*byte as char);
+                    } else {
+                        ir.push('\\');
+                        ir.push(HEX[(byte >> 4) as usize] as char);
+                        ir.push(HEX[(byte & 15) as usize] as char);
+                    }
+                }
+                ir.push_str("\", align 1\n");
+                entries.push(format!("{{ ptr, i64, ptr }} {{ ptr @.embedded.name{set}.{index}, i64 {}, ptr @.embedded.data{set}.{index} }}", contents.len()));
+            }
+            ir.push_str(&format!(
+                "@.embedded.files{set} = private unnamed_addr constant [{} x {{ ptr, i64, ptr }}] [{}], align 8\n",
+                entries.len(),
+                entries.join(", ")
+            ));
+            sets.push(format!("{{ i64, ptr }} {{ i64 {}, ptr @.embedded.files{set} }}", entries.len()));
+        }
+        ir.push_str(&format!(
+            "@qiq_embedded = unnamed_addr constant [{0} x {{ i64, ptr }}] [{1}], align 8\n@qiq_embedded_count = unnamed_addr constant i64 {0}, align 8\n",
+            sets.len(),
+            sets.join(", ")
+        ));
+        ir
+    }
+
     /// A named function used as a value: a closure object whose function is
     /// an adapter that calls it.
     fn emit_function_reference(&mut self, name: &str, body: &mut String) -> Result<Value, String> {
         let symbol = self.module_functions[self.current_module][name].clone();
+        if symbol == EMBED_FILES {
+            return Err("embed_files can't be used as a value: the compiler reads the directory that a call names".to_string());
+        }
         if !self.called_functions.contains(&symbol) {
             self.called_functions.push(symbol.clone());
         }
@@ -20131,6 +20215,13 @@ impl Emitter {
                 // on ints and doubles: compiled here for the types given.
                 // (number_format is an extern, named for its C function; only
                 // the standard library can declare externs.)
+                let embedded;
+                let arguments = if symbol == EMBED_FILES {
+                    embedded = [self.embed_directory(arguments)?];
+                    &embedded[..]
+                } else {
+                    &arguments[..]
+                };
                 if symbol == "qiq_stdlib_csv_decode" {
                     return Err(format!(
                         "csv_decode needs to know the class to read into: use it where the type is known, such as `Product[] products = {name}(text);`"
@@ -20833,6 +20924,56 @@ impl Emitter {
         self.next_register += 1;
         register
     }
+}
+
+/// std/file's embed_files, which the compiler reads files for.
+const EMBED_FILES: &str = "qiq.stdlib.file.embed_files";
+const EMBED_LITERAL: &str = "embed_files needs a path written in the code, such as embed_files(\"public\"), as the files are read when the program is compiled";
+
+/// The most that embed_files puts in a program from one directory.
+const EMBED_LIMIT: u64 = 256 << 20;
+
+/// The files in `directory` and those inside it, for embed_files: path
+/// (relative to it, with "/") and contents, sorted by path, as file.c
+/// searches them. Names that start with a dot are left out, as they're
+/// seldom meant to be published: .git, .env, .DS_Store.
+fn read_embedded(directory: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let failed = |path: &Path, error: std::io::Error| format!("embed_files could not read {}: {error}", path.display());
+    if !directory.is_dir() {
+        return Err(format!("embed_files: there's no directory {}; the path is relative to the source file", directory.display()));
+    }
+    let mut files = Vec::new();
+    let mut total = 0;
+    let mut pending = vec![(directory.to_path_buf(), String::new())];
+    while let Some((current, prefix)) = pending.pop() {
+        for entry in std::fs::read_dir(&current).map_err(|error| failed(&current, error))? {
+            let entry = entry.map_err(|error| failed(&current, error))?;
+            let path = entry.path();
+            let name = entry.file_name();
+            let name = name.to_str().ok_or_else(|| format!("embed_files: the name of {} isn't UTF-8", path.display()))?;
+            if name.starts_with('.') {
+                continue;
+            }
+            let kind = entry.file_type().map_err(|error| failed(&path, error))?;
+            if kind.is_dir() {
+                pending.push((path, format!("{prefix}{name}/")));
+            } else if kind.is_file() {
+                total += entry.metadata().map_err(|error| failed(&path, error))?.len();
+                if total > EMBED_LIMIT {
+                    return Err(format!("embed_files: {} has more than {} MB of files", directory.display(), EMBED_LIMIT >> 20));
+                }
+                files.push((format!("{prefix}{name}"), std::fs::read(&path).map_err(|error| failed(&path, error))?));
+            } else {
+                // A link could lead out of the directory.
+                return Err(format!("embed_files: {} is a link or a special file, which can't be put in the program", path.display()));
+            }
+        }
+    }
+    if files.is_empty() {
+        return Err(format!("embed_files: {} has no files", directory.display()));
+    }
+    files.sort();
+    Ok(files)
 }
 
 fn llvm_escape(bytes: &[u8]) -> String {
@@ -24146,6 +24287,42 @@ mod tests {
         // map_flip's result has the keys and values swapped.
         assert!(compile_source("map[int, string] codes = map_flip({\"OK\" => 200});").is_ok());
         assert!(error("map[string, int] wrong = map_flip({\"OK\" => 200});").contains("map[int, string]"));
+    }
+
+    #[test]
+    fn embed_files_reads_a_directory_next_to_the_source() {
+        let root = std::env::temp_dir().join(format!("qiq-embed-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("public/css")).unwrap();
+        std::fs::create_dir_all(root.join("empty")).unwrap();
+        std::fs::write(root.join("public/css/a.css"), "b{}").unwrap();
+        std::fs::write(root.join("public/b.txt"), [0u8, 255, b'"']).unwrap();
+        std::fs::write(root.join("public/.env"), "secret").unwrap();
+        std::fs::write(root.join("secret.txt"), "secret").unwrap();
+        let entry = root.join("main.qiq");
+        let compile = |body: &str| {
+            let source = format!("import embed_files from \"std/file\";\n{body}");
+            super::compile_file_with_source(entry.to_str().unwrap(), &source)
+        };
+        let error = |body: &str| compile(body).unwrap_err();
+        // The same directory twice is in the program once.
+        let ir = compile("println(len(embed_files(\"public\")->paths()), embed_files(\"./public/\")->has(\"x\"));").unwrap();
+        assert!(ir.contains("@qiq_embedded_count = unnamed_addr constant i64 1,"), "{ir}");
+        assert!(ir.contains("constant [3 x i8] c\"\\00\\FF\\22\"") && ir.contains("c\"b{}\"") && !ir.contains("secret"), "{ir}");
+        assert!(compile("println(1);").unwrap().contains("@qiq_embedded_count = unnamed_addr constant i64 0,"));
+        let written = "embed_files needs a path written in the code";
+        assert!(error("string d = \"public\"; embed_files(d);").contains(written));
+        assert!(error("embed_files();").contains(written) && error("embed_files(\"public\", \"x\");").contains(written));
+        for outside in ["..", "public/../..", "/etc", ""] {
+            assert!(error(&format!("embed_files(\"{outside}\");")).contains("needs a directory next to the source file"), "{outside}");
+        }
+        assert!(error("embed_files(\"nope\");").contains("there's no directory"));
+        assert!(error("embed_files(\"public/b.txt\");").contains("there's no directory"));
+        assert!(error("embed_files(\"empty\");").contains("has no files"));
+        assert!(error("f = embed_files;").contains("can't be used as a value"));
+        assert!(compile_source("import embed_files from \"std/file\"; embed_files(\"src\");").unwrap_err().contains("needs the program to be in a file"));
+        std::os::unix::fs::symlink(root.join("secret.txt"), root.join("public/link")).unwrap();
+        assert!(error("embed_files(\"public\");").contains("link is a link"));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

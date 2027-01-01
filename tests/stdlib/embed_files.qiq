@@ -1,0 +1,51 @@
+// embed_files: a directory's files inside the program, and http_embedded_server.
+import EmbeddedFiles, chdir, embed_files from "std/file";
+import Request, ResponseWriter, http_embedded_server, http_gzip, http_strip_prefix from "std/net/http/server";
+
+EmbeddedFiles files = embed_files("embedded");
+// Nothing is read from the disk.
+chdir("/");
+println(json_encode(files->paths()));
+foreach (files->paths() as path) {
+    println(path, files->size(path) ?? -1, files->has(path));
+}
+print(files->text("hello.txt") ?? "?");
+println(json_encode(files->bytes("data.bin") ?? []));
+println(json_encode(files->text("empty.txt")));
+foreach (["", "css", "/hello.txt", "HELLO.txt", ".hidden", "zzz", "css/../hello.txt"] as path) {
+    println(path, files->has(path), files->size(path) == null, files->bytes(path) == null, files->text(path) == null);
+}
+try {
+    files->text("data.bin");
+} catch (InvalidUtf8Exception e) {
+    println("not text");
+}
+// What a caller does to the bytes doesn't change the file.
+byte[] copy = files->bytes("css/site.css") ?? [];
+copy[0] = to_byte(88);
+print(files->text("css/site.css") ?? "?");
+// A directory inside it, and in generic code and a closure.
+println(json_encode(embed_files("./embedded/css")->paths()));
+function first<T>(T value): string {
+    return embed_files(directory: "embedded/docs")->paths()[0];
+}
+println(first(1), first("x"), (fn() => embed_files("embedded")->has("empty.txt"))());
+
+function get(function(Request, ResponseWriter): void handler, string path, string query = "",
+    string method = "GET"): void {
+    ResponseWriter w = new ResponseWriter();
+    handler(new Request(method, path, query, "HTTP/1.1", {"accept-encoding" => "gzip"}, [], ""), w);
+    println(method, path, w->status(), w->header("Content-Type") ?? "-", w->header("Location") ?? "-", len(w->bytes()));
+}
+function(Request, ResponseWriter): void serve = http_embedded_server(files);
+foreach (["/css/site.css", "/hello.txt", "/data.bin", "/empty.txt", "/docs/", "/docs", "/", "/css", "/css/",
+    "/nope", "/.hidden",
+    "/../embed_files.qiq", "/docs/../hello.txt", "//hello.txt", "/hello.txt/", "/%68ello.txt"] as path) {
+    get(serve, path);
+}
+get(serve, "/docs", "a=1");
+get(serve, "/hello.txt", method: "HEAD");
+get(serve, "/hello.txt", method: "POST");
+get(http_strip_prefix("/static", serve), "/static/css/site.css");
+get(http_strip_prefix("/static", serve), "/static/docs");
+get(http_gzip(serve, minLength: 1), "/css/site.css");
