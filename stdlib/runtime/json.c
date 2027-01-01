@@ -27,8 +27,8 @@ extern const char *const qiq_class_json[];
 // Per class, the function that sets its property defaults in a new object,
 // or NULL when it has none; defined by the compiler.
 // Stores the defaults of the properties whose slots `seen` doesn't mark, and
-// marks them; with `require_all`, constructor parameters' defaults too.
-extern void (*const qiq_class_defaults[])(void *object, uint8_t *seen, bool require_all);
+// marks them.
+extern void (*const qiq_class_defaults[])(void *object, uint8_t *seen);
 // DateTime's formatter (time.c), or NULL when the program has no DateTimes;
 // defined by the compiler.
 extern char *(*const qiq_json_datetime_format)(const char *format, int64_t micros, const char *zone);
@@ -1593,7 +1593,7 @@ static bool qiq_decode_object(QiqDecoder *decoder, const char *descriptor, uint6
             break;
         }
     }
-    if (ok && seen != NULL && qiq_class_defaults[class_id] != NULL) qiq_class_defaults[class_id](container, seen, decoder->require_all);
+    if (ok && seen != NULL && qiq_class_defaults[class_id] != NULL) qiq_class_defaults[class_id](container, seen);
     // A property that can't be null, missing, with no default to keep. (A
     // struct property's default, filled in above, marks its slot as seen.) With
     // requireAll, any that can't be null: an int doesn't become 0.

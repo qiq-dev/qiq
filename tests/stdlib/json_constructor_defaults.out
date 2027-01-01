@@ -1,0 +1,9 @@
+{"calls":0,"host":"localhost","port":80,"tls":true,"weight":0.5,"tags":[],"retries":null,"level":"high"} 7
+{"calls":0,"host":"","port":0,"tls":false,"weight":0,"tags":[],"retries":null,"level":"low"}
+1 0 5 {"a":1,"b":20,"c":3}
+localhost 80 false 4
+v 3
+$: missing "name", which has no default, and a string can't be null
+0 n
+a 12 12
+{"calls":99,"host":"sent","port":1,"tls":true,"weight":0.5,"tags":[],"retries":null,"level":"high"} 7

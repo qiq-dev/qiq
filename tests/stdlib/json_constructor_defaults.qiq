@@ -1,0 +1,90 @@
+// A property set from a constructor parameter has that parameter's default,
+// for json_decode, csv_decode, and parallel, which don't call the
+// constructor.
+import parallel from "std/async";
+import csv_decode from "std/csv";
+
+enum Level: string {
+    case Low = "low";
+    case High = "high";
+}
+
+class Server {
+    public int calls = 0;
+
+    function __construct(public string host = "localhost", public int port = 80, public bool tls = true,
+        public double weight = 0.5, public string[] tags = [], public ?int retries = null,
+        public Level level = Level::High, private int secret = 7) {
+        this->calls = 99;
+    }
+
+    function secret(): int {
+        return this->secret;
+    }
+}
+
+Server plain = json_decode("{}");
+println(json_encode(plain), plain->secret());
+Server given = json_decode("{\"host\": \"\", \"port\": 0, \"tls\": false, \"weight\": 0, \"level\": \"low\"}");
+println(json_encode(given));
+
+// A parameter that's assigned first thing by hand is the same, but not one
+// the constructor changes. A property's own default comes first.
+class ByHand {
+    public int a;
+    public int b;
+    public int c = 5;
+
+    function __construct(int a = 1, int b = 2, int c = 3) {
+        this->a = a;
+        this->c = c;
+        this->b = b * 10;
+    }
+}
+
+ByHand hand = json_decode("{}");
+println(hand->a, hand->b, hand->c, json_encode(new ByHand()));
+
+// Inherited, and a subclass's own constructor.
+class Special extends Server {
+    function __construct(public int extra = 4) {
+        parent::__construct("special");
+    }
+}
+
+Special special = json_decode("{\"tls\": false}");
+println(special->host, special->port, special->tls, special->extra);
+
+class Box<T> {
+    function __construct(public T value, public int size = 3) {}
+}
+
+Box<string> box = json_decode("{\"value\": \"v\"}");
+println(box->value, box->size);
+
+// Without a default, as before.
+class Strict {
+    function __construct(public int id, public string name) {}
+}
+
+try {
+    Strict s = json_decode("{}");
+} catch (JsonException e) {
+    println(e->getMessage());
+}
+Strict s = json_decode("{\"name\": \"n\"}");
+println(s->id, s->name);
+
+class Row {
+    function __construct(public string name, private int count = 12) {}
+
+    function count(): int {
+        return this->count;
+    }
+}
+
+Row[] rows = csv_decode("name\na\nb\n");
+println(rows[0]->name, rows[0]->count(), rows[1]->count());
+
+Server back = parallel(function(): Server { return new Server("sent", 1, secret: 8); })->await();
+println(json_encode(back), back->secret());

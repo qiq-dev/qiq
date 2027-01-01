@@ -12586,12 +12586,16 @@ impl Emitter {
 
     /// The default of the constructor parameter that a property is set from
     /// first thing (`function __construct(public int port = 80)`), which
-    /// json_decode's requireAll uses for a property the JSON doesn't give.
+    /// json_decode uses for a property the JSON doesn't give. None if the
+    /// property has a default of its own, which comes first.
     fn constructor_default(&self, class_id: u32, name: &str) -> Option<Expr> {
         // The class that declares the property: this one or a parent.
         let mut owner = &self.classes[class_id as usize];
         while !owner.properties.iter().any(|property| property.name == name) {
             owner = &self.classes[owner.parent_class? as usize];
+        }
+        if owner.properties.iter().any(|property| property.name == name && property.default.is_some() && !property.starts_empty) {
+            return None;
         }
         let constructor = owner.methods.iter().find(|method| method.name == "__construct")?;
         constructor
@@ -12655,12 +12659,12 @@ impl Emitter {
     /// which `new` calls before the constructor runs, stores the default of
     /// each property that has one (inherited ones too), except those the
     /// constructor sets first (see constructor_sets_first); and
-    /// `@qiq_fill_defaults.<class>(ptr %object, ptr %seen, i1 %require_all)`, which
+    /// `@qiq_fill_defaults.<class>(ptr %object, ptr %seen)`, which
     /// json_decode calls once it has read an object, stores the defaults of
     /// the properties whose slot `seen` doesn't mark (with a nonzero byte),
     /// those the JSON didn't give, and marks them, except an array or map
-    /// that only starts empty. With json_decode's requireAll, a constructor
-    /// parameter's default counts too (see constructor_default). Each object gets its own arrays and maps.
+    /// that only starts empty. A constructor parameter's default counts too
+    /// (see constructor_default). Each object gets its own arrays and maps.
     fn emit_defaults_functions(&mut self, class_id: u32) -> Result<String, String> {
         let set_first = self.constructor_sets_first(class_id);
         let symbol = self.classes[class_id as usize].symbol.clone();
@@ -12673,10 +12677,10 @@ impl Emitter {
         for (property, slot) in self.class_fields(class_id) {
             if let Some(default) = self.constructor_default(class_id, &property.name) {
                 let (line, column) = property.default_at;
-                let (set, store, skip) = (format!("constructor.set{slot}"), format!("constructor.store{slot}"), format!("constructor.skip{slot}"));
+                let (store, skip) = (format!("constructor.store{slot}"), format!("constructor.skip{slot}"));
                 let (seen_address, seen, unset) = (self.new_register(), self.new_register(), self.new_register());
                 fill_body.push_str(&format!(
-                    "  br i1 %require_all, label %{set}, label %{skip}\n{set}:\n  {seen_address} = getelementptr inbounds i8, ptr %seen, i64 {slot}\n  {seen} = load i8, ptr {seen_address}, align 1\n  {unset} = icmp eq i8 {seen}, 0\n  br i1 {unset}, label %{store}, label %{skip}\n{store}:\n"
+                    "  {seen_address} = getelementptr inbounds i8, ptr %seen, i64 {slot}\n  {seen} = load i8, ptr {seen_address}, align 1\n  {unset} = icmp eq i8 {seen}, 0\n  br i1 {unset}, label %{store}, label %{skip}\n{store}:\n"
                 ));
                 let value = self
                     .emit_default(&default, property.value_type, &HashMap::new(), &mut fill_body)
@@ -12765,7 +12769,7 @@ impl Emitter {
         }
         self.current_method = saved_method;
         let allocas = std::mem::replace(&mut self.entry_allocas, saved_allocas);
-        let mut ir = format!("define void @qiq_fill_defaults.{symbol}(ptr %object, ptr %seen, i1 zeroext %require_all) {{\nentry:\n{allocas}{fill_body}  ret void\nunwind:\n  ret void\n}}\n");
+        let mut ir = format!("define void @qiq_fill_defaults.{symbol}(ptr %object, ptr %seen) {{\nentry:\n{allocas}{fill_body}  ret void\nunwind:\n  ret void\n}}\n");
         if any_new {
             ir.push_str(&format!("define void @qiq_defaults.{symbol}(ptr %object) {{\nentry:\n{new_body}  ret void\nunwind:\n  ret void\n}}\n"));
         }
@@ -25414,7 +25418,7 @@ mod tests {
         .unwrap();
         let main = main_ir(&ir);
         assert!(!ir.contains("define void @qiq_defaults.O(") && !main.contains("@qiq_defaults.O"), "{ir}");
-        assert!(ir.contains("define void @qiq_fill_defaults.O(ptr %object, ptr %seen, i1 zeroext %require_all)"), "{ir}");
+        assert!(ir.contains("define void @qiq_fill_defaults.O(ptr %object, ptr %seen)"), "{ir}");
         assert!(main.contains("call void @qiq_defaults.P(ptr") && main.contains("call void @qiq_defaults.Q(ptr"), "{ir}");
     }
 
