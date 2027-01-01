@@ -50,3 +50,4 @@ multipart/form-data; boundary="XX ok
 multipart/mixed; boundary=XX null
 a b
 0
+an error yes false

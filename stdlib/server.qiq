@@ -355,6 +355,20 @@ final class ResponseWriter {
         array_splice(this->body, len(this->body), 0, data);
     }
 
+    // Empties the body, leaving the status, headers, and cookies: to write
+    // something else, such as an error page, in its place. What flush()
+    // sent can't be taken back.
+    function clear(): void {
+        this->file = null;
+        this->body = [];
+    }
+
+    // Whether the response has begun to be sent (flush), or a WebSocket has
+    // taken the connection over, so it's too late to reply with an error.
+    function sent(): bool {
+        return this->streaming || this->takenOver;
+    }
+
     // Replies with a redirect to `url` (302 Found unless `code` says otherwise).
     function redirect(string url, int code = 302): void {
         this->setStatus(code);

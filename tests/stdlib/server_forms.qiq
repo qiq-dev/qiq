@@ -95,3 +95,11 @@ foreach (["multipart/form-data", "multipart/form-data; boundary=", "multipart/fo
 }
 println(request({"content-type" => "application/x-www-form-urlencoded"}, "title=a+b")->form("title"));
 println(len(request({})->files("x")));
+
+// Replacing what a handler wrote.
+ResponseWriter page = new ResponseWriter();
+page->setHeader("X-Kept", "yes");
+page->write("half a page");
+page->clear();
+page->write("an error");
+println(bytes_to_string(page->bytes()), page->header("X-Kept"), page->sent());
