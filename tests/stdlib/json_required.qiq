@@ -1,0 +1,117 @@
+// json_decode's requireAll: a property the JSON doesn't give is an error,
+// unless it has a default or can be null.
+
+enum Shape {
+    case Circle(double radius);
+    case Named(string name, int sides);
+}
+
+struct Point {
+    public int x;
+    public int y;
+}
+
+class Item {
+    function __construct(public string sku, public int quantity, public bool gift = false) {}
+}
+
+class Order {
+    public int id;
+    public double total;
+    public bool paid;
+    public string[] tags;
+    public map[string, int] counts;
+    public ?string note;
+    public ?int rating;
+    public ?Item extra;
+    public int port = 80;
+    public int zero = 0;
+    public string[] labels = [];
+    private int hidden = 3;
+}
+
+function order(string text): void {
+    try {
+        Order o = json_decode(text, requireAll: true);
+        println("ok", o->id, o->total, o->paid, o->tags, o->counts, o->note, o->rating, o->extra?->sku, o->port,
+            o->zero, o->labels);
+    } catch (JsonException e) {
+        println(e->getMessage());
+    }
+}
+
+// Each property without a default, in turn; those that can be null needn't be given.
+order("{}");
+order("{\"id\": 0}");
+order("{\"id\": 0, \"total\": 0}");
+order("{\"id\": 0, \"total\": 0, \"paid\": false}");
+order("{\"id\": 0, \"total\": 0, \"paid\": false, \"tags\": []}");
+order("{\"id\": 0, \"total\": 0, \"paid\": false, \"tags\": [], \"counts\": {}}");
+order("{\"id\": 1, \"total\": 2.5, \"paid\": true, \"tags\": [\"a\"], \"counts\": {\"n\": 1}, \"port\": 1, \"note\": null}");
+
+// Nested, in arrays, in maps, and in an enum's cases.
+order("{\"id\": 1, \"total\": 1, \"paid\": true, \"tags\": [], \"counts\": {}, \"extra\": {\"sku\": \"a\"}}");
+
+function check<T>(string text): string {
+    try {
+        T value = json_decode(text, requireAll: true);
+        return json_encode(value);
+    } catch (JsonException e) {
+        return e->getMessage();
+    }
+}
+
+println(check<Item[]>("[{\"sku\": \"a\", \"quantity\": 1}, {\"sku\": \"b\"}]"));
+println(check<Item[]>("[{\"sku\": \"a\", \"quantity\": 1}, {\"sku\": \"b\", \"quantity\": 0}]"));
+println(check<map[string, Item]>("{\"first\": {\"quantity\": 1}}"));
+println(check<Shape>("{\"type\": \"Circle\"}"));
+println(check<Shape>("{\"type\": \"Named\", \"name\": \"box\"}"));
+println(check<Shape>("{\"type\": \"Named\", \"name\": \"box\", \"sides\": 4}"));
+println(check<Point>("{\"x\": 0, \"y\": 0}"));
+println(check<Point>("{\"x\": 0}"));
+
+// Without it, as before.
+Item loose = json_decode("{\"sku\": \"a\"}");
+Item off = json_decode("{\"sku\": \"b\"}", requireAll: false);
+println(loose->quantity, off->quantity);
+bool strict = true;
+try {
+    Item positional = json_decode("{\"sku\": \"c\"}", strict);
+    println(positional->quantity);
+} catch (JsonException e) {
+    println(e->getMessage());
+}
+
+// A constructor's defaults count, for properties set from its parameters.
+class Base {
+    function __construct(public string host = "localhost", public Point at = new Point(), private int secret = 7) {}
+
+    function secret(): int {
+        return this->secret;
+    }
+}
+
+class Server extends Base {
+    public int port;
+
+    function __construct(int port, public string[] tags = [], public ?string note = null) {
+        parent::__construct();
+        this->port = port;
+    }
+}
+
+println(check<Server>("{}"));
+println(check<Server>("{\"port\": 1}"));
+println(check<Server>("{\"port\": 1, \"host\": \"h\", \"at\": {\"x\": 1, \"y\": 2}, \"tags\": [\"t\"], \"note\": null}"));
+Server server = json_decode("{\"port\": 1}", requireAll: true);
+array_push(server->tags, "changed");
+Server other = json_decode("{\"port\": 1}", requireAll: true);
+println(server->tags, other->tags, other->secret());
+
+// Many of them, for the memory checks.
+int total = 0;
+foreach (range(20000) as i) {
+    Server s = json_decode("{\"port\": 2}", requireAll: true);
+    total += s->port + len(s->tags) + len(s->host);
+}
+println(total);

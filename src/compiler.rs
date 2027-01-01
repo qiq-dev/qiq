@@ -1499,6 +1499,9 @@ struct Property {
     /// created, before the constructor runs; and where it's written.
     default: Option<Expr>,
     default_at: (usize, usize),
+    /// The default is the [] or {} that an array or map property without one
+    /// starts as (see initialize_fields).
+    starts_empty: bool,
     /// `readonly`: set only by its class's constructor.
     readonly: bool,
     /// `late`: has no value until something sets it, after the constructor
@@ -2989,6 +2992,7 @@ impl Parser {
                         visibility: parameter.visibility,
                         default: None,
                         default_at: (parameter.line, parameter.column),
+                        starts_empty: false,
                         readonly: parameter.readonly,
                         late: false,
                     });
@@ -3084,6 +3088,7 @@ impl Parser {
                     visibility: explicit_visibility.unwrap_or(Visibility::Private),
                     default,
                     default_at,
+                    starts_empty: false,
                     readonly: is_readonly,
                     late: is_late,
                 });
@@ -3200,6 +3205,7 @@ impl Parser {
                     visibility: Visibility::Public,
                     default: None,
                     default_at: (case.line, case.column),
+                    starts_empty: false,
                     readonly: true,
                     late: false,
                 })
@@ -3365,6 +3371,7 @@ impl Parser {
             visibility: Visibility::Public,
             default: None,
             default_at: (0, 0),
+            starts_empty: false,
             readonly: true,
             late: false,
         };
@@ -6406,7 +6413,7 @@ impl Emitter {
             let value_type = scalar.value_type();
             let class_id = self.add_synthetic_class(
                 &format!("?{}", self.type_name(value_type)),
-                vec![Property { name: "value".to_string(), value_type, visibility: Visibility::Private, default: None, default_at: (0, 0), readonly: true, late: false }],
+                vec![Property { name: "value".to_string(), value_type, visibility: Visibility::Private, default: None, default_at: (0, 0), starts_empty: false, readonly: true, late: false }],
             );
             self.box_classes.push(class_id);
         }
@@ -6634,7 +6641,7 @@ impl Emitter {
             }
         }
         for class_id in 0..self.classes.len() as u32 {
-            if !self.classes[class_id as usize].is_interface && self.has_property_defaults(class_id) {
+            if !self.classes[class_id as usize].is_interface && self.has_fill_defaults(class_id) {
                 let module = self.classes[class_id as usize].module;
                 let ir = self.emit_defaults_functions(class_id).map_err(|error| self.in_module(module, error))?;
                 functions_ir.push_str(&ir);
@@ -6709,7 +6716,7 @@ impl Emitter {
             ir.push_str(&self.emit_dispatch_table(*owner, method_name, Some(supplied)));
         }
         ir.push_str(
-            "\ndeclare i32 @printf(ptr, ...)\ndeclare i32 @strcmp(ptr, ptr)\ndeclare ptr @calloc(i64, i64)\ndeclare ptr @qiq_map_new(i32, i32)\ndeclare void @qiq_retain(ptr)\ndeclare void @qiq_release(ptr)\ndeclare ptr @qiq_object_new(i64, i64)\ndeclare void @qiq_map_set(ptr, i64, i64)\ndeclare i64 @qiq_map_get(ptr, i64)\ndeclare ptr @qiq_map_struct_place(ptr, i64)\ndeclare ptr @qiq_struct_box_unshared(ptr)\ndeclare i64 @qiq_map_iteration_end(ptr)\ndeclare i64 @qiq_map_version(ptr)\ndeclare zeroext i1 @qiq_map_entry_live(ptr, i64, i64)\ndeclare zeroext i1 @qiq_map_find(ptr, i64, ptr)\ndeclare zeroext i1 @qiq_map_has(ptr, i64)\ndeclare void @qiq_map_remove(ptr, i64)\ndeclare ptr @qiq_map_keys(ptr, i64, i32)\ndeclare ptr @qiq_map_values(ptr, i64, i32)\ndeclare zeroext i1 @qiq_map_contains_value(ptr, i64, ptr)\ndeclare zeroext i1 @qiq_values_equal(ptr, ptr, ptr)\ndeclare zeroext i1 @qiq_nullable_equals(ptr, ptr, i64)\ndeclare i64 @qiq_map_key_at(ptr, i64)\ndeclare i64 @qiq_map_value_at(ptr, i64)\ndeclare ptr @qiq_map_merge(ptr, ptr)\ndeclare ptr @qiq_array_sort(ptr, i64, i32, i32, i1 zeroext)\ndeclare ptr @qiq_array_usort_inline(ptr, i64, i32, ptr, ptr)\ndeclare i64 @qiq_array_index_of(ptr, i64, ptr, i64)\ndeclare ptr @qiq_array_slice(ptr, i64, i32, i64, i64, i1 zeroext)\ndeclare ptr @qiq_array_reverse(ptr, i64, i32)\ndeclare ptr @qiq_array_unique(ptr, i64, i32, ptr)\ndeclare i32 @qiq_struct_compare(ptr, ptr, ptr)\ndeclare i64 @qiq_array_sum_int(ptr)\ndeclare double @qiq_array_sum_double(ptr)\ndeclare i64 @qiq_array_sum_nullable_int(ptr)\ndeclare double @qiq_array_sum_nullable_double(ptr)\ndeclare ptr @qiq_map_filter_keys(ptr, ptr, i1 zeroext)\ndeclare ptr @qiq_map_filter_entries(ptr, ptr, ptr, i1 zeroext)\ndeclare ptr @qiq_map_flip(ptr, i32, i32)\ndeclare i64 @qiq_string_len(ptr)\ndeclare ptr @qiq_sprintf(ptr, ptr, ptr, i64)\ndeclare void @qiq_bind_values(ptr, ptr, i64)\ndeclare ptr @qiq_json_encode(ptr, i64, i1 zeroext)\ndeclare i64 @qiq_json_decode(ptr, ptr)\ndeclare void @qiq_wire_send(ptr, i64)\ndeclare i64 @qiq_wire_receive(i64, ptr)\ndeclare i64 @qiq_csv_decode(ptr, ptr, ptr)\ndeclare ptr @qiq_csv_encode(ptr, ptr, ptr, ptr)\ndeclare i32 @qiq_string_equality(ptr, ptr)\ndeclare i32 @qiq_string_compare(ptr, ptr)\ndeclare ptr @qiq_string_char_at(ptr, i64)\ndeclare ptr @qiq_string_index(ptr, i64)\ndeclare ptr @qiq_string_index_or_null(ptr, i64)\ndeclare ptr @qiq_string_slice(ptr, i64, i64)\ndeclare ptr @qiq_array_slice_range(ptr, i64, i32, i64, i64)\ndeclare ptr @qiq_string_concat(ptr, ptr)\ndeclare ptr @qiq_string_join_parts(ptr, ptr, i64)\ndeclare i64 @qiq_int_divide(i64, i64)\ndeclare i64 @qiq_int_modulo(i64, i64)\ndeclare i64 @qiq_int_power(i64, i64)\ndeclare i64 @qiq_int_power_unchecked(i64, i64)\ndeclare i64 @qiq_int_shift_left(i64, i64)\ndeclare i64 @qiq_int_shift_right(i64, i64)\ndeclare double @llvm.pow.f64(double, double)\ndeclare double @llvm.fabs.f64(double)\ndeclare void @llvm.assume(i1)\ndeclare i64 @qiq_math_min_int(ptr)\ndeclare i64 @qiq_math_max_int(ptr)\ndeclare double @qiq_math_min_double(ptr)\ndeclare double @qiq_math_max_double(ptr)\ndeclare i64 @qiq_math_clamp_int(i64, i64, i64)\ndeclare double @qiq_math_clamp_double(double, double, double)\ndeclare void @qiq_uncaught(ptr, ptr, ptr, i64, ptr)\ndeclare void @qiq_fibers_finish()\ndeclare zeroext i1 @qiq_memory_debugging()\ndeclare void @qiq_memory_released()\ndeclare ptr @qiq_array_new(i64, i64, i32)\ndeclare void @qiq_set_arguments(i32, ptr)\ndeclare void @qiq_check_callable(ptr)\ndeclare void @qiq_array_push(ptr, i64, i64)\ndeclare ptr @qiq_array_append_slot(ptr, i64)\ndeclare ptr @qiq_array_insert_slot(ptr, i64, i64)\ndeclare void @qiq_array_pop_into(ptr, i64, ptr)\ndeclare void @qiq_array_shift_into(ptr, i64, ptr)\ndeclare i64 @qiq_range_plan(i64, i64, i64, i1 zeroext, ptr)\ndeclare ptr @qiq_range_int(i64, i64, i64, i1 zeroext)\ndeclare ptr @qiq_range_count(i64)\ndeclare ptr @qiq_range_double(double, double, double, i1 zeroext)\ndeclare ptr @qiq_range_char(ptr, ptr, i64, i1 zeroext)\ndeclare i64 @qiq_array_pop(ptr, i64)\ndeclare i64 @qiq_array_shift(ptr, i64)\ndeclare void @qiq_array_insert(ptr, i64, i64, i64)\ndeclare ptr @qiq_array_splice(ptr, i64, i64, i64, i1 zeroext, ptr)\ndeclare ptr @qiq_array_with_tail(i64, ptr, i64, i32)\ndeclare i64 @qiq_array_length(ptr)\ndeclare i64 @qiq_len_string(ptr)\ndeclare i64 @qiq_len_array(ptr)\ndeclare i64 @qiq_len_map(ptr)\ndeclare void @qiq_array_check_index(ptr, i64)\ndeclare void @qiq_print_value(ptr, i64)\ndeclare ptr @qiq_describe_value(ptr, i64)\ndeclare void @qiq_print_space()\ndeclare void @qiq_print_newline()\ndeclare i64 @qiq_double_to_int(double)\ndeclare zeroext i8 @qiq_int_to_byte(i64)\ndeclare i64 @qiq_string_to_int(ptr)\ndeclare double @qiq_string_to_double(ptr)\ndeclare ptr @qiq_int_to_string(i64)\ndeclare ptr @qiq_double_to_string(double)\n",
+            "\ndeclare i32 @printf(ptr, ...)\ndeclare i32 @strcmp(ptr, ptr)\ndeclare ptr @calloc(i64, i64)\ndeclare ptr @qiq_map_new(i32, i32)\ndeclare void @qiq_retain(ptr)\ndeclare void @qiq_release(ptr)\ndeclare ptr @qiq_object_new(i64, i64)\ndeclare void @qiq_map_set(ptr, i64, i64)\ndeclare i64 @qiq_map_get(ptr, i64)\ndeclare ptr @qiq_map_struct_place(ptr, i64)\ndeclare ptr @qiq_struct_box_unshared(ptr)\ndeclare i64 @qiq_map_iteration_end(ptr)\ndeclare i64 @qiq_map_version(ptr)\ndeclare zeroext i1 @qiq_map_entry_live(ptr, i64, i64)\ndeclare zeroext i1 @qiq_map_find(ptr, i64, ptr)\ndeclare zeroext i1 @qiq_map_has(ptr, i64)\ndeclare void @qiq_map_remove(ptr, i64)\ndeclare ptr @qiq_map_keys(ptr, i64, i32)\ndeclare ptr @qiq_map_values(ptr, i64, i32)\ndeclare zeroext i1 @qiq_map_contains_value(ptr, i64, ptr)\ndeclare zeroext i1 @qiq_values_equal(ptr, ptr, ptr)\ndeclare zeroext i1 @qiq_nullable_equals(ptr, ptr, i64)\ndeclare i64 @qiq_map_key_at(ptr, i64)\ndeclare i64 @qiq_map_value_at(ptr, i64)\ndeclare ptr @qiq_map_merge(ptr, ptr)\ndeclare ptr @qiq_array_sort(ptr, i64, i32, i32, i1 zeroext)\ndeclare ptr @qiq_array_usort_inline(ptr, i64, i32, ptr, ptr)\ndeclare i64 @qiq_array_index_of(ptr, i64, ptr, i64)\ndeclare ptr @qiq_array_slice(ptr, i64, i32, i64, i64, i1 zeroext)\ndeclare ptr @qiq_array_reverse(ptr, i64, i32)\ndeclare ptr @qiq_array_unique(ptr, i64, i32, ptr)\ndeclare i32 @qiq_struct_compare(ptr, ptr, ptr)\ndeclare i64 @qiq_array_sum_int(ptr)\ndeclare double @qiq_array_sum_double(ptr)\ndeclare i64 @qiq_array_sum_nullable_int(ptr)\ndeclare double @qiq_array_sum_nullable_double(ptr)\ndeclare ptr @qiq_map_filter_keys(ptr, ptr, i1 zeroext)\ndeclare ptr @qiq_map_filter_entries(ptr, ptr, ptr, i1 zeroext)\ndeclare ptr @qiq_map_flip(ptr, i32, i32)\ndeclare i64 @qiq_string_len(ptr)\ndeclare ptr @qiq_sprintf(ptr, ptr, ptr, i64)\ndeclare void @qiq_bind_values(ptr, ptr, i64)\ndeclare ptr @qiq_json_encode(ptr, i64, i1 zeroext)\ndeclare i64 @qiq_json_decode(ptr, ptr, i1 zeroext)\ndeclare void @qiq_wire_send(ptr, i64)\ndeclare i64 @qiq_wire_receive(i64, ptr)\ndeclare i64 @qiq_csv_decode(ptr, ptr, ptr)\ndeclare ptr @qiq_csv_encode(ptr, ptr, ptr, ptr)\ndeclare i32 @qiq_string_equality(ptr, ptr)\ndeclare i32 @qiq_string_compare(ptr, ptr)\ndeclare ptr @qiq_string_char_at(ptr, i64)\ndeclare ptr @qiq_string_index(ptr, i64)\ndeclare ptr @qiq_string_index_or_null(ptr, i64)\ndeclare ptr @qiq_string_slice(ptr, i64, i64)\ndeclare ptr @qiq_array_slice_range(ptr, i64, i32, i64, i64)\ndeclare ptr @qiq_string_concat(ptr, ptr)\ndeclare ptr @qiq_string_join_parts(ptr, ptr, i64)\ndeclare i64 @qiq_int_divide(i64, i64)\ndeclare i64 @qiq_int_modulo(i64, i64)\ndeclare i64 @qiq_int_power(i64, i64)\ndeclare i64 @qiq_int_power_unchecked(i64, i64)\ndeclare i64 @qiq_int_shift_left(i64, i64)\ndeclare i64 @qiq_int_shift_right(i64, i64)\ndeclare double @llvm.pow.f64(double, double)\ndeclare double @llvm.fabs.f64(double)\ndeclare void @llvm.assume(i1)\ndeclare i64 @qiq_math_min_int(ptr)\ndeclare i64 @qiq_math_max_int(ptr)\ndeclare double @qiq_math_min_double(ptr)\ndeclare double @qiq_math_max_double(ptr)\ndeclare i64 @qiq_math_clamp_int(i64, i64, i64)\ndeclare double @qiq_math_clamp_double(double, double, double)\ndeclare void @qiq_uncaught(ptr, ptr, ptr, i64, ptr)\ndeclare void @qiq_fibers_finish()\ndeclare zeroext i1 @qiq_memory_debugging()\ndeclare void @qiq_memory_released()\ndeclare ptr @qiq_array_new(i64, i64, i32)\ndeclare void @qiq_set_arguments(i32, ptr)\ndeclare void @qiq_check_callable(ptr)\ndeclare void @qiq_array_push(ptr, i64, i64)\ndeclare ptr @qiq_array_append_slot(ptr, i64)\ndeclare ptr @qiq_array_insert_slot(ptr, i64, i64)\ndeclare void @qiq_array_pop_into(ptr, i64, ptr)\ndeclare void @qiq_array_shift_into(ptr, i64, ptr)\ndeclare i64 @qiq_range_plan(i64, i64, i64, i1 zeroext, ptr)\ndeclare ptr @qiq_range_int(i64, i64, i64, i1 zeroext)\ndeclare ptr @qiq_range_count(i64)\ndeclare ptr @qiq_range_double(double, double, double, i1 zeroext)\ndeclare ptr @qiq_range_char(ptr, ptr, i64, i1 zeroext)\ndeclare i64 @qiq_array_pop(ptr, i64)\ndeclare i64 @qiq_array_shift(ptr, i64)\ndeclare void @qiq_array_insert(ptr, i64, i64, i64)\ndeclare ptr @qiq_array_splice(ptr, i64, i64, i64, i1 zeroext, ptr)\ndeclare ptr @qiq_array_with_tail(i64, ptr, i64, i32)\ndeclare i64 @qiq_array_length(ptr)\ndeclare i64 @qiq_len_string(ptr)\ndeclare i64 @qiq_len_array(ptr)\ndeclare i64 @qiq_len_map(ptr)\ndeclare void @qiq_array_check_index(ptr, i64)\ndeclare void @qiq_print_value(ptr, i64)\ndeclare ptr @qiq_describe_value(ptr, i64)\ndeclare void @qiq_print_space()\ndeclare void @qiq_print_newline()\ndeclare i64 @qiq_double_to_int(double)\ndeclare zeroext i8 @qiq_int_to_byte(i64)\ndeclare i64 @qiq_string_to_int(ptr)\ndeclare double @qiq_string_to_double(ptr)\ndeclare ptr @qiq_int_to_string(i64)\ndeclare ptr @qiq_double_to_string(double)\n",
         );
         ir.push_str(&extern_declarations);
         ir.push('\n');
@@ -11665,7 +11672,7 @@ impl Emitter {
         }
         let class_id = self.add_synthetic_class(
             "{cell}",
-            vec![Property { name: "value".to_string(), value_type, visibility: Visibility::Private, default: None, default_at: (0, 0), readonly: false, late: false }],
+            vec![Property { name: "value".to_string(), value_type, visibility: Visibility::Private, default: None, default_at: (0, 0), starts_empty: false, readonly: false, late: false }],
         );
         self.cell_classes.push((value_type, class_id));
         class_id
@@ -12390,6 +12397,7 @@ impl Emitter {
             for property in &mut class.properties {
                 if property.default.is_none() {
                     property.default = empty(property.value_type);
+                    property.starts_empty = property.default.is_some();
                 }
             }
             for property in &mut class.static_properties {
@@ -12576,6 +12584,36 @@ impl Emitter {
         self.class_fields(class_id).iter().any(|(property, _)| property.default.is_some())
     }
 
+    /// The default of the constructor parameter that a property is set from
+    /// first thing (`function __construct(public int port = 80)`), which
+    /// json_decode's requireAll uses for a property the JSON doesn't give.
+    fn constructor_default(&self, class_id: u32, name: &str) -> Option<Expr> {
+        // The class that declares the property: this one or a parent.
+        let mut owner = &self.classes[class_id as usize];
+        while !owner.properties.iter().any(|property| property.name == name) {
+            owner = &self.classes[owner.parent_class? as usize];
+        }
+        let constructor = owner.methods.iter().find(|method| method.name == "__construct")?;
+        constructor
+            .body
+            .iter()
+            .map_while(|statement| match &statement.kind {
+                StatementKind::AssignMember(Expr::Variable(object), member, Expr::Variable(value)) if object == "this" => Some((member, value)),
+                _ => None,
+            })
+            .find(|(member, _)| *member == name)
+            .and_then(|(_, value)| constructor.parameters.iter().find(|parameter| parameter.name == *value))
+            .and_then(|parameter| parameter.default.clone())
+    }
+
+    /// Whether json_decode has defaults to set in objects of `class_id`: the
+    /// properties' own, or their constructor parameters'.
+    fn has_fill_defaults(&self, class_id: u32) -> bool {
+        self.class_fields(class_id)
+            .iter()
+            .any(|(property, _)| property.default.is_some() || self.constructor_default(class_id, &property.name).is_some())
+    }
+
     /// Whether `new` has property defaults to set, in qiq_defaults.<class>:
     /// those its constructor doesn't set first (see constructor_sets_first).
     fn has_new_defaults(&self, class_id: u32) -> bool {
@@ -12617,10 +12655,12 @@ impl Emitter {
     /// which `new` calls before the constructor runs, stores the default of
     /// each property that has one (inherited ones too), except those the
     /// constructor sets first (see constructor_sets_first); and
-    /// `@qiq_fill_defaults.<class>(ptr %object, ptr %seen)`, which
+    /// `@qiq_fill_defaults.<class>(ptr %object, ptr %seen, i1 %require_all)`, which
     /// json_decode calls once it has read an object, stores the defaults of
     /// the properties whose slot `seen` doesn't mark (with a nonzero byte),
-    /// those the JSON didn't give. Each object gets its own arrays and maps.
+    /// those the JSON didn't give, and marks them, except an array or map
+    /// that only starts empty. With json_decode's requireAll, a constructor
+    /// parameter's default counts too (see constructor_default). Each object gets its own arrays and maps.
     fn emit_defaults_functions(&mut self, class_id: u32) -> Result<String, String> {
         let set_first = self.constructor_sets_first(class_id);
         let symbol = self.classes[class_id as usize].symbol.clone();
@@ -12628,7 +12668,33 @@ impl Emitter {
         let mut new_body = String::new();
         let mut fill_body = String::new();
         let mut any_new = false;
+        // For a struct a constructor's default makes.
+        let saved_allocas = std::mem::take(&mut self.entry_allocas);
         for (property, slot) in self.class_fields(class_id) {
+            if let Some(default) = self.constructor_default(class_id, &property.name) {
+                let (line, column) = property.default_at;
+                let (set, store, skip) = (format!("constructor.set{slot}"), format!("constructor.store{slot}"), format!("constructor.skip{slot}"));
+                let (seen_address, seen, unset) = (self.new_register(), self.new_register(), self.new_register());
+                fill_body.push_str(&format!(
+                    "  br i1 %require_all, label %{set}, label %{skip}\n{set}:\n  {seen_address} = getelementptr inbounds i8, ptr %seen, i64 {slot}\n  {seen} = load i8, ptr {seen_address}, align 1\n  {unset} = icmp eq i8 {seen}, 0\n  br i1 {unset}, label %{store}, label %{skip}\n{store}:\n"
+                ));
+                let value = self
+                    .emit_default(&default, property.value_type, &HashMap::new(), &mut fill_body)
+                    .map_err(|error| at(line, column, error))?;
+                let is_struct = matches!(property.value_type, ValueType::Struct(_));
+                if is_struct || is_reference(property.value_type) {
+                    self.take(&value, &mut fill_body);
+                }
+                let (stored, llvm) = if is_struct {
+                    (value.operand.clone(), property.value_type.llvm())
+                } else {
+                    (self.encode_payload(&value, &mut fill_body)?, "i64".into())
+                };
+                let address = self.new_register();
+                fill_body.push_str(&format!(
+                    "  {address} = getelementptr inbounds i64, ptr %object, i64 {slot}\n  store {llvm} {stored}, ptr {address}, align 8\n  store i8 1, ptr {seen_address}, align 1\n  br label %{skip}\n{skip}:\n"
+                ));
+            }
             let Some(default) = &property.default else { continue };
             for fill in [false, true] {
                 if !fill && set_first.contains(&slot) {
@@ -12685,6 +12751,10 @@ impl Emitter {
                     "  {address} = getelementptr inbounds i64, ptr %object, i64 {slot}\n  store i64 {encoded}, ptr {address}, align 8\n"
                 ));
                 if fill {
+                    // Marked, for json_decode's requireAll.
+                    if !property.starts_empty {
+                        body.push_str(&format!("  store i8 1, ptr {seen_address}, align 1\n"));
+                    }
                     body.push_str(&format!("  br label %{skip}\n{skip}:\n"));
                     fill_body.push_str(&body);
                 } else {
@@ -12694,7 +12764,8 @@ impl Emitter {
             }
         }
         self.current_method = saved_method;
-        let mut ir = format!("define void @qiq_fill_defaults.{symbol}(ptr %object, ptr %seen) {{\nentry:\n{fill_body}  ret void\nunwind:\n  ret void\n}}\n");
+        let allocas = std::mem::replace(&mut self.entry_allocas, saved_allocas);
+        let mut ir = format!("define void @qiq_fill_defaults.{symbol}(ptr %object, ptr %seen, i1 zeroext %require_all) {{\nentry:\n{allocas}{fill_body}  ret void\nunwind:\n  ret void\n}}\n");
         if any_new {
             ir.push_str(&format!("define void @qiq_defaults.{symbol}(ptr %object) {{\nentry:\n{new_body}  ret void\nunwind:\n  ret void\n}}\n"));
         }
@@ -15565,14 +15636,14 @@ impl Emitter {
         };
 
         // The closure object's class: the function pointer, then the captures.
-        let mut properties = vec![Property { name: "function".to_string(), value_type: ValueType::Int, visibility: Visibility::Private, default: None, default_at: (0, 0), readonly: false, late: false }];
+        let mut properties = vec![Property { name: "function".to_string(), value_type: ValueType::Int, visibility: Visibility::Private, default: None, default_at: (0, 0), starts_empty: false, readonly: false, late: false }];
         for (capture, _) in &captures {
             let field_type = if capture.name == "this" || capture.by_value {
                 capture.value_type
             } else {
                 ValueType::Class(self.cell_class(capture.value_type))
             };
-            properties.push(Property { name: capture.name.clone(), value_type: field_type, visibility: Visibility::Private, default: None, default_at: (0, 0), readonly: false, late: false });
+            properties.push(Property { name: capture.name.clone(), value_type: field_type, visibility: Visibility::Private, default: None, default_at: (0, 0), starts_empty: false, readonly: false, late: false });
         }
         let field_count = OBJECT_HEADER_FIELDS + properties.iter().map(|property| field_slots(property.value_type)).sum::<usize>();
         let class_id = self.add_synthetic_class("Closure", properties);
@@ -15784,7 +15855,7 @@ impl Emitter {
                 ));
                 let class_id = self.add_synthetic_class(
                     "Closure",
-                    vec![Property { name: "function".to_string(), value_type: ValueType::Int, visibility: Visibility::Private, default: None, default_at: (0, 0), readonly: false, late: false }],
+                    vec![Property { name: "function".to_string(), value_type: ValueType::Int, visibility: Visibility::Private, default: None, default_at: (0, 0), starts_empty: false, readonly: false, late: false }],
                 );
                 self.function_references.push((symbol.clone(), class_id));
                 class_id
@@ -16639,7 +16710,7 @@ impl Emitter {
         Ok(self.own(Value { value_type: ValueType::String, operand: register, slot: None }))
     }
 
-    /// `json_decode(text)` into `target`, checked against the type by the
+    /// `json_decode(text, requireAll = false)` into `target`, checked against the type by the
     /// runtime (json.c) as it parses.
     fn emit_json_decode(
         &mut self,
@@ -16662,11 +16733,15 @@ impl Emitter {
         body: &mut String,
     ) -> Result<Value, String> {
         let source_type = if wire { ValueType::Int } else { ValueType::String };
-        let [text_expression] = arguments else {
-            return Err(format!("json_decode expects 1 argument, found {}", arguments.len()));
+        let (text_expression, require_expression) = match arguments {
+            [text] => (text, None),
+            [text, Expr::NamedArgument(name, value)] if name == "requireAll" && !wire => (text, Some(&**value)),
+            [_, Expr::NamedArgument(name, _)] => return Err(format!("json_decode has no parameter named '{name}'")),
+            [text, require] if !wire => (text, Some(require)),
+            _ => return Err(format!("json_decode expects 1 or 2 arguments, found {}", arguments.len())),
         };
         if matches!(text_expression, Expr::NamedArgument(..)) {
-            return Err("json_decode takes no named arguments".to_string());
+            return Err("json_decode's first argument, the text, can't be named".to_string());
         }
         if self.mentions_stand_in(target) {
             // Generic code (`T value = json_decode(text)`): the text is
@@ -16676,6 +16751,7 @@ impl Emitter {
             if text.value_type != source_type {
                 return Err(format!("json_decode expects a string, found {}", self.type_name(text.value_type)));
             }
+            self.emit_require_all(require_expression, variables, body)?;
             return Ok(Self::stand_in_value(target));
         }
         let mut reached = Vec::new();
@@ -16688,13 +16764,14 @@ impl Emitter {
         if text.value_type != source_type {
             return Err(format!("json_decode expects a string, found {}", self.type_name(text.value_type)));
         }
+        let require_all = self.emit_require_all(require_expression, variables, body)?;
         let descriptor = self.json_descriptor(target, true);
         let descriptor = self.string_literal(descriptor.as_bytes());
         let payload = self.new_register();
         body.push_str(&if wire {
             format!("  {payload} = call i64 @qiq_wire_receive(i64 {}, ptr {descriptor})\n", text.operand)
         } else {
-            format!("  {payload} = call i64 @qiq_json_decode(ptr {}, ptr {descriptor})\n", text.operand)
+            format!("  {payload} = call i64 @qiq_json_decode(ptr {}, ptr {descriptor}, i1 zeroext {require_all})\n", text.operand)
         });
         self.emit_exception_check(body);
         if let ValueType::Struct(id) = target {
@@ -16708,6 +16785,16 @@ impl Emitter {
         }
         let value = self.decode_payload(target, &payload, body)?;
         Ok(self.own(value))
+    }
+
+    /// json_decode's second argument, requireAll: false when it isn't given.
+    fn emit_require_all(&mut self, argument: Option<&Expr>, variables: &HashMap<String, Value>, body: &mut String) -> Result<String, String> {
+        let Some(argument) = argument else { return Ok("false".to_string()) };
+        let value = self.emit_expression(argument, variables, body)?;
+        if value.value_type != ValueType::Bool {
+            return Err(format!("json_decode's second argument (requireAll) must be a bool, found {}", self.type_name(value.value_type)));
+        }
+        Ok(value.operand)
     }
 
     /// Whether json_decode can build values of this type: every class it
@@ -18298,7 +18385,7 @@ impl Emitter {
         let defaults: Vec<String> = (0..self.classes.len())
             .map(|class_id| {
                 let class = &self.classes[class_id];
-                if !class.is_interface && used.contains(&(class_id as u32)) && self.has_property_defaults(class_id as u32) {
+                if !class.is_interface && used.contains(&(class_id as u32)) && self.has_fill_defaults(class_id as u32) {
                     format!("ptr @qiq_fill_defaults.{}", class.symbol)
                 } else {
                     "ptr null".to_string()
@@ -25327,7 +25414,7 @@ mod tests {
         .unwrap();
         let main = main_ir(&ir);
         assert!(!ir.contains("define void @qiq_defaults.O(") && !main.contains("@qiq_defaults.O"), "{ir}");
-        assert!(ir.contains("define void @qiq_fill_defaults.O(ptr %object, ptr %seen)"), "{ir}");
+        assert!(ir.contains("define void @qiq_fill_defaults.O(ptr %object, ptr %seen, i1 zeroext %require_all)"), "{ir}");
         assert!(main.contains("call void @qiq_defaults.P(ptr") && main.contains("call void @qiq_defaults.Q(ptr"), "{ir}");
     }
 
@@ -25366,6 +25453,9 @@ mod tests {
             ("abstract class A {} class B { public A[] items; } B b = json_decode(\"{}\");", "json_decode can't create A, which is abstract"),
             ("x = json_decode(\"1\");", "json_decode needs to know the type to decode into"),
             ("int n = json_decode(5);", "json_decode expects a string, found int"),
+            ("int n = json_decode(\"5\", 1);", "json_decode's second argument (requireAll) must be a bool, found int"),
+            ("int n = json_decode(\"5\", strict: true);", "json_decode has no parameter named 'strict'"),
+            ("int n = json_decode(\"5\", true, true);", "json_decode expects 1 or 2 arguments, found 3"),
             ("string s = json_encode(1, 2);", "json_encode's second argument (pretty) must be a bool"),
             ("function json_encode(int n): string { return \"\"; }", "cannot redeclare built-in function 'json_encode'"),
         ] {

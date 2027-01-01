@@ -1,0 +1,23 @@
+$: missing "id"
+$: missing "total"
+$: missing "paid"
+$: missing "tags"
+$: missing "counts"
+ok 0 0 false [] {} null null null 80 0 []
+ok 1 2.5 true ["a"] {"n" => 1} null null null 1 0 []
+$.extra: missing "quantity"
+$[1]: missing "quantity"
+[{"sku":"a","quantity":1,"gift":false},{"sku":"b","quantity":0,"gift":false}]
+$.first: missing "sku"
+$: missing "radius"
+$: missing "sides"
+{"type":"Named","name":"box","sides":4}
+{"x":0,"y":0}
+$: missing "y"
+0 0
+$: missing "quantity"
+$: missing "port"
+{"host":"localhost","at":{"x":0,"y":0},"port":1,"tags":[],"note":null}
+{"host":"h","at":{"x":1,"y":2},"port":1,"tags":["t"],"note":null}
+["changed"] [] 7
+220000

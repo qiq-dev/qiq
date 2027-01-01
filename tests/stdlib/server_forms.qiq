@@ -1,0 +1,97 @@
+// Cookies, and forms with files, on the HTTP server's Request and
+// ResponseWriter, called directly (no sockets).
+import file_get_contents, unlink from "std/file";
+import Request, ResponseWriter, UploadedFile from "std/net/http/server";
+
+function request(map[string, string] headers, string body = "", string query = ""): Request {
+    return new Request("POST", "/", query, "HTTP/1.1", headers, string_to_bytes(body), "127.0.0.1:5000");
+}
+
+// Cookies sent: several, each on a line of its own, replaced by name, domain, and path.
+ResponseWriter w = new ResponseWriter();
+w->setCookie("a", "1");
+w->setCookie("b", "two words; \"quoted\", 100% é\\", maxAge: 3600, secure: true, sameSite: "Strict");
+w->setCookie("a", "2");
+w->setCookie("a", "3", path: "/admin", domain: "example.com", httpOnly: false);
+w->setCookie("c", "x", secure: true, sameSite: "None");
+w->deleteCookie("old");
+foreach (w->cookies() as line) {
+    println(line);
+}
+println(w->header("Set-Cookie"));
+
+function refused(function(ResponseWriter): void set): void {
+    try {
+        set(new ResponseWriter());
+        println("accepted");
+    } catch (InvalidArgumentException e) {
+        println(json_encode(e->getMessage()));
+    }
+}
+
+refused(fn(ResponseWriter w) => w->setCookie("", "x"));
+refused(fn(ResponseWriter w) => w->setCookie("a b", "x"));
+refused(fn(ResponseWriter w) => w->setCookie("a\r\nX: y", "x"));
+refused(fn(ResponseWriter w) => w->setCookie("a", "x", path: "admin"));
+refused(fn(ResponseWriter w) => w->setCookie("a", "x", path: "/; Domain=evil.example"));
+refused(fn(ResponseWriter w) => w->setCookie("a", "x", domain: "a\r\nX: y"));
+refused(fn(ResponseWriter w) => w->setCookie("a", "x", sameSite: "lax"));
+refused(fn(ResponseWriter w) => w->setCookie("a", "x", sameSite: "None"));
+refused(fn(ResponseWriter w) => w->setCookie("a", str_repeat("x", 4095)));
+refused(fn(ResponseWriter w) => w->setCookie("a", str_repeat("x", 4094)));
+refused(fn(ResponseWriter w) => w->setCookie("a", "x\r\nX: y"));
+
+// Cookies received.
+Request r = request({
+    "cookie" => "a=1; b=two%20words%3B%20%22quoted%22%2C%20100%25%20%C3%A9%5C; a=later;c = \"q\" ; bad; =x; d=a=b; e=; f=%ff; g=1+1"
+});
+foreach (["a", "b", "c", "bad", "", "d", "e", "f", "g", "A"] as name) {
+    println(name, "=", r->cookie(name));
+}
+println(request({})->cookie("a"));
+
+// A form with files.
+function show(Request r, string[] names): void {
+    foreach (names as name) {
+        println(name + ":", json_encode(r->form(name)), "|",
+            implode(array_map(r->files(name), fn(UploadedFile f) => f"[{f->name}] [{f->type}] {f->size()}"), ", "));
+    }
+}
+
+string crlf = "\r\n";
+string body = "preamble" + crlf + "--XX" + crlf
+    + "Content-Disposition: form-data; name=\"title\"" + crlf + crlf + "Hello" + crlf + "--XY there" + crlf
+    + "--XX  " + crlf
+    + "content-disposition: FORM-DATA; filename=\"C:\\docs\\a \\\"b\\\"; é.txt\"; name=\"doc\"" + crlf
+    + "Content-Type: text/plain" + crlf + crlf + "first" + crlf
+    + "--XX" + crlf + "Content-Disposition: form-data; name=\"doc\"; filename=\"../../etc/passwd\"" + crlf + crlf + crlf
+    + "--XX" + crlf + "Content-Disposition: form-data; name=\"empty\"; filename=\"\"" + crlf
+    + "Content-Type: application/octet-stream" + crlf + crlf + crlf
+    + "--XX" + crlf + "Content-Disposition: form-data; name=plain; x=y" + crlf + crlf + "1" + crlf
+    + "--XX" + crlf + "Content-Disposition: form-data; name=\"plain\"" + crlf + crlf + "2" + crlf
+    + "--XX" + crlf + "Content-Disposition: form-data; name=\"dots\"; filename=\"a/..\"" + crlf + crlf + "." + crlf
+    + "--XX" + crlf + "Content-Disposition: attachment; name=\"no\"" + crlf + crlf + "no" + crlf
+    + "--XX--" + crlf + "epilogue";
+string[] names = ["title", "doc", "empty", "plain", "dots", "no", "page"];
+Request form = request({"content-type" => "multipart/form-data; charset=utf-8; boundary=\"XX\""}, body,
+    "page=3&title=query");
+show(form, names);
+println(form->file("empty") == null, form->file("doc")?->text());
+string path = "/tmp/qiq_test_upload.txt";
+form->file("doc")?->save(path);
+println(file_get_contents(path));
+unlink(path);
+
+// Bodies that aren't well formed give what came before the mistake.
+string type = "multipart/form-data; boundary=XX";
+string part = "--XX" + crlf + "Content-Disposition: form-data; name=\"title\"" + crlf + crlf + "ok" + crlf;
+foreach ([part, part + "--XX", part + "--XX" + crlf, part + "--XX" + crlf + "no blank line" + crlf + "--XX--",
+    part + "--XXX" + crlf, "", "--XX", "--XX--", crlf + part + "--XX--"] as text) {
+    println(json_encode(text), request({"content-type" => type}, text)->form("title"));
+}
+foreach (["multipart/form-data", "multipart/form-data; boundary=", "multipart/form-data; boundary=\"XX",
+    "multipart/mixed; boundary=XX"] as other) {
+    println(other, request({"content-type" => other}, part + "--XX--")->form("title"));
+}
+println(request({"content-type" => "application/x-www-form-urlencoded"}, "title=a+b")->form("title"));
+println(len(request({})->files("x")));

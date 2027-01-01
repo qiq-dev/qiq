@@ -752,6 +752,9 @@ function websocket_accept(Request r, ResponseWriter w, ?(string[]) protocols = n
             head = head + name + ": " + value + "\r\n";
         }
     }
+    foreach (w->cookies() as cookie) {
+        head = head + "Set-Cookie: " + cookie + "\r\n";
+    }
     // Not null: __concurrent() was checked above.
     ? __ServerWebSockets sockets = w->__sockets();
     if (sockets == null) {

@@ -33,7 +33,7 @@ extern const char *const qiq_class_json[];
 extern const char *qiq_class_names[];
 void *qiq_map_new(uint32_t key_type, int32_t value_references);
 void qiq_map_set(void *map, uint64_t key, uint64_t value);
-uint64_t qiq_json_decode(const char *text, const char *descriptor);
+uint64_t qiq_json_decode(const char *text, const char *descriptor, bool require_all);
 
 // ---------------------------------------------------------------------------
 // Growing buffers.
@@ -654,7 +654,7 @@ QIQ_GUARDED(uint64_t, qiq_csv_decode, 0, (const char *text, const char *delimite
     // Out of qiq_csv_json, which the next call starts with empty.
     QiqCsvText json = qiq_csv_json;
     qiq_csv_json = (QiqCsvText){0};
-    uint64_t objects = qiq_json_decode(json.data, descriptor);
+    uint64_t objects = qiq_json_decode(json.data, descriptor, false);
     free(json.data);
     return objects;
 }

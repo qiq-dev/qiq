@@ -1,0 +1,52 @@
+a=2; Path=/; HttpOnly; SameSite=Lax
+b=two%20words%3B%20%22quoted%22%2C%20100%25%20%C3%A9%5C; Path=/; Max-Age=3600; Secure; HttpOnly; SameSite=Strict
+a=3; Path=/admin; Domain=example.com; SameSite=Lax
+c=x; Path=/; Secure; HttpOnly; SameSite=None
+old=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax
+null
+"setCookie: '' isn't a valid cookie name"
+"setCookie: 'a b' isn't a valid cookie name"
+"setCookie: 'a\r\nX: y' isn't a valid cookie name"
+"setCookie: the path must start with \"/\", found \"admin\""
+"setCookie: a path or domain can't contain ';' or control characters"
+"setCookie: a path or domain can't contain ';' or control characters"
+"setCookie: sameSite must be \"Lax\", \"Strict\", or \"None\", found \"lax\""
+"setCookie: a cookie with sameSite \"None\" must be secure"
+"setCookie: cookie 'a' takes 4097 bytes, and browsers ignore those over 4096"
+accepted
+accepted
+a = 1
+b = two words; "quoted", 100% é\
+c = q
+bad = null
+ = null
+d = a=b
+e = 
+f = %ff
+g = 1+1
+A = null
+null
+title: "Hello\r\n--XY there" | 
+doc: null | [a "b"; é.txt] [text/plain] 5, [passwd] [] 0
+empty: null | 
+plain: "1" | 
+dots: null | [] [] 1
+no: null | 
+page: "3" | 
+true first
+first
+"--XX\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nok\r\n" null
+"--XX\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nok\r\n--XX" ok
+"--XX\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nok\r\n--XX\r\n" ok
+"--XX\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nok\r\n--XX\r\nno blank line\r\n--XX--" ok
+"--XX\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nok\r\n--XXX\r\n" ok
+"" null
+"--XX" null
+"--XX--" null
+"\r\n--XX\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nok\r\n--XX--" ok
+multipart/form-data null
+multipart/form-data; boundary= null
+multipart/form-data; boundary="XX ok
+multipart/mixed; boundary=XX null
+a b
+0

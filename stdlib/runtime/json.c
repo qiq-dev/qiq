@@ -26,8 +26,9 @@
 extern const char *const qiq_class_json[];
 // Per class, the function that sets its property defaults in a new object,
 // or NULL when it has none; defined by the compiler.
-// Stores the defaults of the properties whose slots `seen` doesn't mark.
-extern void (*const qiq_class_defaults[])(void *object, const uint8_t *seen);
+// Stores the defaults of the properties whose slots `seen` doesn't mark, and
+// marks them; with `require_all`, constructor parameters' defaults too.
+extern void (*const qiq_class_defaults[])(void *object, uint8_t *seen, bool require_all);
 // DateTime's formatter (time.c), or NULL when the program has no DateTimes;
 // defined by the compiler.
 extern char *(*const qiq_json_datetime_format)(const char *format, int64_t micros, const char *zone);
@@ -854,6 +855,7 @@ typedef struct {
     bool failed;
     bool syntax;   // the error is a syntax error
     bool wire;     // from a worker process: see "Between processes"
+    bool require_all;  // json_decode's requireAll: see qiq_decode_object
     char error[512];
     // Where the parse is, as the keys and indexes leading to it; written out
     // as text ("$.orders[3].id") only for an error.
@@ -868,6 +870,7 @@ static void qiq_decoder_start(QiqDecoder *decoder, const char *text, QiqPathPart
     decoder->failed = false;
     decoder->syntax = false;
     decoder->wire = false;
+    decoder->require_all = false;
     decoder->error[0] = '\0';
     decoder->path = path;
     decoder->path_length = 0;
@@ -1590,18 +1593,23 @@ static bool qiq_decode_object(QiqDecoder *decoder, const char *descriptor, uint6
             break;
         }
     }
-    if (ok && seen != NULL && qiq_class_defaults[class_id] != NULL) qiq_class_defaults[class_id](container, seen);
+    if (ok && seen != NULL && qiq_class_defaults[class_id] != NULL) qiq_class_defaults[class_id](container, seen, decoder->require_all);
     // A property that can't be null, missing, with no default to keep. (A
-    // struct property's default, filled in above, marks its slot as seen.)
+    // struct property's default, filled in above, marks its slot as seen.) With
+    // requireAll, any that can't be null: an int doesn't become 0.
     for (size_t index = 0; ok && !is_map && index < class->count; index++) {
         const QiqJsonField *field = &class->fields[index];
         const char *kind = field->descriptor[0] == 'V' ? field->descriptor + 1 : field->descriptor;
-        bool missing = *kind == 'S' ? !seen[field->slot] : *field->descriptor == 'V' && ((int64_t *)container)[field->slot] == 0;
+        bool nullable = *field->descriptor != 'V' && *kind != 'S' && qiq_is_reference_descriptor(*field->descriptor);
+        bool missing = *kind == 'S' ? !seen[field->slot]
+            : decoder->require_all ? !seen[field->slot] && !nullable
+            : *field->descriptor == 'V' && ((int64_t *)container)[field->slot] == 0;
         if (missing && field->first_of_name) {
             char expected[256];
             char message[400];
             qiq_descriptor_name(field->descriptor, expected, sizeof expected);
-            snprintf(message, sizeof message, "missing \"%.*s\", which has no default, and %s %s can't be null",
+            if (decoder->require_all) snprintf(message, sizeof message, "missing \"%.*s\"", (int)field->name_length, field->name);
+            else snprintf(message, sizeof message, "missing \"%.*s\", which has no default, and %s %s can't be null",
                      (int)field->name_length, field->name, strchr("aeiouAEIO", expected[0]) ? "an" : "a", expected);
             qiq_path_error(decoder, message);
             ok = false;
@@ -1886,11 +1894,14 @@ static bool qiq_decode_value(QiqDecoder *decoder, const char *descriptor, uint64
 }
 
 // Returns the decoded value as a payload; references hold one reference.
-QIQ_GUARDED(uint64_t, qiq_json_decode, 0, (const char *text, const char *descriptor), (text, descriptor)) {
+// `require_all` is json_decode's requireAll: a property the JSON doesn't give
+// is an error, unless it has a default or can be null.
+QIQ_GUARDED(uint64_t, qiq_json_decode, 0, (const char *text, const char *descriptor, bool require_all), (text, descriptor, require_all)) {
     if (text == NULL) qiq_throw(QIQ_RUNTIME_EXCEPTION, "json_decode: the text is null");
     QiqPathPart path[QIQ_JSON_PATH_PARTS];
     QiqDecoder decoder;
     qiq_decoder_start(&decoder, text, path);
+    decoder.require_all = require_all;
     uint64_t value = 0;
     bool ok = qiq_decode_value(&decoder, descriptor, &value);
     if (ok) {

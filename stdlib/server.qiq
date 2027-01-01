@@ -17,7 +17,7 @@
 // whose names start with "__" are internal to the standard library.
 
 import Exception, LogicException, InvalidArgumentException, NetworkException, InvalidUtf8Exception from "exceptions";
-import File, is_dir, is_file, file_get_bytes, scandir from "file";
+import File, is_dir, is_file, file_get_bytes, file_put_bytes, scandir from "file";
 import gmdate, date, time, microtime, usleep from "date";
 import exit from "program";
 import launch, Channel from "async";
@@ -31,6 +31,36 @@ import __socket_write, __socket_write_more, __socket_write_more_bytes, __socket_
     __socket_close, __socket_peer, __socket_set_timeout, __server_listen, __server_listen_unix, __server_close,
     __server_next, __server_keep, __server_close_idle, __server_count_request, __server_stopping, __server_cpu_count,
     __server_start, __server_file_info, __socket_send_file from "net";
+
+// A file sent with a form (multipart/form-data), from Request::file.
+final class UploadedFile {
+    // The file's name on the client's computer, without any folders. The
+    // client can send any name, so don't use it as a path on the server.
+    public string name;
+    // The type the client says it has, such as "image/png", or "".
+    public string type;
+    public byte[] bytes;
+
+    function __construct(string name, string type, byte[] bytes) {
+        this->name = name;
+        this->type = type;
+        this->bytes = bytes;
+    }
+
+    function size(): int {
+        return len(this->bytes);
+    }
+
+    // The contents as text; throws InvalidUtf8Exception if they aren't UTF-8.
+    function text(): string {
+        return bytes_to_string(this->bytes);
+    }
+
+    // Writes the contents to `path`, replacing any file there.
+    function save(string path): void {
+        file_put_bytes(path, this->bytes);
+    }
+}
 
 // An HTTP request received by the server.
 class Request {
@@ -58,8 +88,11 @@ class Request {
     public map[string, string] params;
     private map[string, string] queryFields;
     private map[string, string] formFields;
+    private map[string, string] cookieFields;
+    private map[string, UploadedFile[]] uploads;
     private bool queryParsed;
     private bool formParsed;
+    private bool cookiesParsed;
 
     function __construct(string method, string rawPath, string rawQuery, string protocol, map[string, string] headers,
         byte[] bytes, string remoteAddress) {
@@ -80,7 +113,6 @@ class Request {
         return bytes_to_string(this->bytes);
     }
 
-    // A header's value (the name in any case), or null.
     // The URL the client asked for: the scheme (see trustProxy in
     // http_serve), the Host header, the path, and the query.
     function url(): Url {
@@ -92,8 +124,19 @@ class Request {
         return Url::parse(this->scheme + "://" + host + target);
     }
 
+    // A header's value (the name in any case), or null.
     function header(string name): ?string {
         return this->headers[strtolower(name)] ?? null;
+    }
+
+    // The value of a cookie the client sent, or null. Decodes what
+    // ResponseWriter::setCookie encoded.
+    function cookie(string name): ?string {
+        if (!this->cookiesParsed) {
+            this->cookiesParsed = true;
+            this->cookieFields = __http_parse_cookies(this->header("Cookie") ?? "");
+        }
+        return this->cookieFields[name] ?? null;
     }
 
     // A query string field ("?page=2"), or null.
@@ -105,22 +148,44 @@ class Request {
         return this->queryFields[name] ?? null;
     }
 
-    // A field of a form posted as application/x-www-form-urlencoded, then
-    // of the query string, or null.
+    // A field of a posted form (application/x-www-form-urlencoded, or
+    // multipart/form-data, which forms with files use), then of the query
+    // string, or null.
     function form(string name): ?string {
+        this->parseForm();
+        return this->formFields[name] ?? this->query(name);
+    }
+
+    // The file sent in a form's field, the first if there are several, or
+    // null if there's none, such as when the user didn't choose one.
+    function file(string name): ?UploadedFile {
+        UploadedFile[] found = this->files(name);
+        return len(found) > 0 ? found[0] : null;
+    }
+
+    // Every file sent in a form's field, as with <input type="file" multiple>.
+    function files(string name): UploadedFile[] {
+        this->parseForm();
+        return this->uploads[name] ?? [];
+    }
+
+    private function parseForm(): void {
         if (!this->formParsed) {
             this->formParsed = true;
             this->formFields = {};
-            string type = strtolower(this->header("Content-Type") ?? "");
+            this->uploads = {};
+            string contentType = this->header("Content-Type") ?? "";
+            string type = strtolower(contentType);
             if (str_starts_with(type, "application/x-www-form-urlencoded")) {
                 try {
                     this->formFields = __http_parse_query(this->text());
                 } catch (InvalidUtf8Exception e) {
                     // Not text: no fields.
                 }
+            } else if (str_starts_with(type, "multipart/form-data")) {
+                __http_parse_multipart(this->bytes, contentType, this->formFields, this->uploads);
             }
         }
-        return this->formFields[name] ?? this->query(name);
     }
 
     // The value of a wildcard in the Router pattern that matched, such as
@@ -140,6 +205,9 @@ class Request {
 final class ResponseWriter {
     private int code;
     private map[string, string] fields;
+    // Set-Cookie headers, which can't be joined into one as others can: by
+    // the name, domain, and path that tell cookies apart.
+    private map[string, string] cookieHeaders;
     private byte[] body;
     // A file whose first `fileLength` bytes are the body, or null: set by
     // http_file_server and sent straight from the file (__socket_send_file).
@@ -171,6 +239,7 @@ final class ResponseWriter {
         this->release = function(): void {};
         this->code = 200;
         this->fields = {};
+        this->cookieHeaders = {};
         this->body = [];
         this->file = null;
     }
@@ -208,6 +277,71 @@ final class ResponseWriter {
             }
         }
         return null;
+    }
+
+    // Sends a cookie, which the browser returns with each later request
+    // (Request::cookie). `value` can be any text: what a cookie can't hold is
+    // percent-encoded. It lasts `maxAge` seconds, or without one until the
+    // browser closes. It goes to `path` and the paths below it, and with
+    // `domain` to that domain's subdomains too. `httpOnly` hides it from
+    // JavaScript, and `secure` sends it only over HTTPS: use it for a site
+    // that has HTTPS. `sameSite` is "Lax", "Strict", or "None": whether
+    // other sites' requests send it. Replaces a cookie set earlier with the
+    // same name, path, and domain. Throws InvalidArgumentException for a
+    // cookie that browsers would ignore.
+    function setCookie(string name, string value, ?int maxAge = null, string path = "/", ?string domain = null,
+        bool secure = false, bool httpOnly = true, string sameSite = "Lax"): void {
+        this->__notStreamed("setCookie");
+        if (!__http_cookie_name(name)) {
+            throw new InvalidArgumentException("setCookie: '" + name + "' isn't a valid cookie name");
+        }
+        if (sameSite != "Lax" && sameSite != "Strict" && sameSite != "None") {
+            throw new InvalidArgumentException("setCookie: sameSite must be \"Lax\", \"Strict\", or \"None\", found \""
+                + sameSite + "\"");
+        }
+        if (sameSite == "None" && !secure) {
+            throw new InvalidArgumentException("setCookie: a cookie with sameSite \"None\" must be secure");
+        }
+        if (!str_starts_with(path, "/")) {
+            throw new InvalidArgumentException("setCookie: the path must start with \"/\", found \"" + path + "\"");
+        }
+        foreach ([path, domain ?? ""] as text) {
+            foreach (string_to_bytes(text) as b) {
+                if (b < 32 || b == 127 || b == 59) {
+                    throw new InvalidArgumentException("setCookie: a path or domain can't contain ';' or control characters");
+                }
+            }
+        }
+        string pair = name + "=" + __http_cookie_value(value);
+        if (len(pair) > 4096) {
+            throw new InvalidArgumentException("setCookie: cookie '" + name + "' takes " + to_string(len(pair))
+                + " bytes, and browsers ignore those over 4096");
+        }
+        string header = pair + "; Path=" + path;
+        if (domain != null) {
+            header += "; Domain=" + domain;
+        }
+        if (maxAge != null) {
+            header += "; Max-Age=" + to_string(maxAge);
+        }
+        if (secure) {
+            header += "; Secure";
+        }
+        if (httpOnly) {
+            header += "; HttpOnly";
+        }
+        this->cookieHeaders[name + ";" + strtolower(domain ?? "") + ";" + path] = header + "; SameSite=" + sameSite;
+    }
+
+    // Removes a cookie from the browser. `path` and `domain` must be those
+    // it was set with.
+    function deleteCookie(string name, string path = "/", ?string domain = null): void {
+        this->setCookie(name, "", maxAge: 0, path: path, domain: domain);
+    }
+
+    // The Set-Cookie headers of the cookies set so far, for a test to check.
+    function cookies(): string[] {
+        return map_values(this->cookieHeaders);
     }
 
     // Appends text to the body.
@@ -318,6 +452,7 @@ final class ResponseWriter {
     function __reset(): void {
         this->code = 200;
         this->fields = {};
+        this->cookieHeaders = {};
         this->body = [];
         this->file = null;
     }
@@ -1260,7 +1395,7 @@ function __server_request(int connection, string line, string peer, function(Req
         string value = trim(substr(header, colon + 1), " \t");
         ?string earlier = headers[name] ?? null;
         if (earlier != null) {
-            value = earlier + ", " + value;
+            value = earlier + (name == "cookie" ? "; " : ", ") + value;
         }
         headers[name] = value;
         header = __socket_read_line(connection);
@@ -1460,6 +1595,9 @@ function __server_head(string protocol, ResponseWriter writer, bool keepAlive, i
             head = head + name + ": " + value + "\r\n";
         }
     }
+    foreach (writer->cookies() as cookie) {
+        head = head + "Set-Cookie: " + cookie + "\r\n";
+    }
     if (!bodyless && length >= 0) {
         head = head + "Content-Length: " + to_string(length) + "\r\n";
     } else if (!bodyless && protocol == "HTTP/1.1") {
@@ -1532,6 +1670,230 @@ function __http_parse_query(string query): map[string, string] {
         }
     }
     return fields;
+}
+
+// Whether browsers accept a cookie name: a token (RFC 6265), so no spaces,
+// "=", ";", or other separators.
+function __http_cookie_name(string name): bool {
+    if (name == "") {
+        return false;
+    }
+    foreach (string_to_bytes(name) as b) {
+        if (b <= 32 || b >= 127 || str_contains("()<>@,;:\\\"/[]?={}", bytes_to_string([b]))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// A cookie's value with what it can't hold (control characters, spaces,
+// quotes, commas, semicolons, backslashes, and non-ASCII), and "%",
+// percent-encoded.
+function __http_cookie_value(string value): string {
+    byte[] out = [];
+    byte[] digits = string_to_bytes("0123456789ABCDEF");
+    foreach (string_to_bytes(value) as b) {
+        if (b <= 32 || b >= 127 || b == 34 || b == 37 || b == 44 || b == 59 || b == 92) {
+            array_push(out, 37);
+            array_push(out, digits[to_int(b) / 16]);
+            array_push(out, digits[to_int(b) % 16]);
+        } else {
+            array_push(out, b);
+        }
+    }
+    return bytes_to_string(out);
+}
+
+// The cookies in a Cookie header, "a=1; b=2". The first of a name is the one
+// whose path matches the request most closely, so it's the one kept.
+function __http_parse_cookies(string header): map[string, string] {
+    map[string, string] cookies = {};
+    foreach (explode(header, ";") as pair) {
+        int equals = strpos(pair, "=");
+        if (equals < 0) {
+            continue;
+        }
+        string name = trim(substr(pair, 0, equals));
+        string value = trim(substr(pair, equals + 1));
+        if (name == "" || map_key_exists(cookies, name)) {
+            continue;
+        }
+        if (len(value) >= 2 && str_starts_with(value, "\"") && str_ends_with(value, "\"")) {
+            value = substr(value, 1, len(value) - 2);
+        }
+        try {
+            cookies[name] = rawurldecode(value);
+        } catch (InvalidUtf8Exception e) {
+            // Not one of ours: as it was sent.
+            cookies[name] = value;
+        }
+    }
+    return cookies;
+}
+
+// Where `needle` next appears in `bytes` from `start`, or -1.
+function __http_find(byte[] bytes, byte[] needle, int start): int {
+    int length = len(needle);
+    int last = len(bytes) - length;
+    byte first = needle[0];
+    int at = start;
+    while (at <= last) {
+        if (bytes[at] == first) {
+            int matched = 1;
+            while (matched < length && bytes[at + matched] == needle[matched]) {
+                matched++;
+            }
+            if (matched == length) {
+                return at;
+            }
+        }
+        at++;
+    }
+    return -1;
+}
+
+// The value of a parameter of a header such as
+// `form-data; name="photo"; filename="a.png"`, or null. In quotes, \" and \\
+// stand for " and \; any other backslash is itself, as browsers send them.
+function __http_parameter(string header, string wanted): ?string {
+    byte[] text = string_to_bytes(header);
+    int end = len(text);
+    int at = 0;
+    while (at < end && text[at] != 59) {
+        at++;
+    }
+    while (at < end) {
+        // After a ";": the name, then "=" and the value.
+        at++;
+        int start = at;
+        while (at < end && text[at] != 61 && text[at] != 59) {
+            at++;
+        }
+        string name = strtolower(trim(bytes_to_string(text[start:at])));
+        if (at >= end || text[at] == 59) {
+            continue;
+        }
+        at++;
+        while (at < end && text[at] == 32) {
+            at++;
+        }
+        byte[] value = [];
+        if (at < end && text[at] == 34) {
+            at++;
+            while (at < end && text[at] != 34) {
+                if (text[at] == 92 && at + 1 < end && (text[at + 1] == 34 || text[at + 1] == 92)) {
+                    at++;
+                }
+                array_push(value, text[at]);
+                at++;
+            }
+            while (at < end && text[at] != 59) {
+                at++;
+            }
+        } else {
+            start = at;
+            while (at < end && text[at] != 59) {
+                at++;
+            }
+            value = string_to_bytes(trim(bytes_to_string(text[start:at])));
+        }
+        if (name == wanted) {
+            return bytes_to_string(value);
+        }
+    }
+    return null;
+}
+
+// Reads a multipart/form-data body (RFC 7578) into `fields`, the first of
+// each name, and `uploads`. A body that isn't well formed gives the parts
+// before the mistake, and at most 1000 parts are read.
+function __http_parse_multipart(byte[] body, string contentType, map[string, string] fields,
+    map[string, UploadedFile[]] uploads): void {
+    string boundary = __http_parameter(contentType, "boundary") ?? "";
+    if (boundary == "" || len(boundary) > 200) {
+        return;
+    }
+    byte[] delimiter = string_to_bytes("\r\n--" + boundary);
+    byte[] blank = string_to_bytes("\r\n\r\n");
+    // The first boundary has no line break before it if it starts the body.
+    byte[] opening = delimiter[2:];
+    int at = 0;
+    if (len(body) >= len(opening) && __http_find(body[:len(opening)], opening, 0) == 0) {
+        at = len(opening);
+    } else {
+        at = __http_find(body, delimiter, 0);
+        if (at < 0) {
+            return;
+        }
+        at += len(delimiter);
+    }
+    int count = 0;
+    while (count < 1000) {
+        count++;
+        // "--" after a boundary ends the body; otherwise a line break.
+        while (at < len(body) && (body[at] == 32 || body[at] == 9)) {
+            at++;
+        }
+        if (at + 1 >= len(body) || body[at] != 13 || body[at + 1] != 10) {
+            return;
+        }
+        // The part's headers, from that line break to a blank line.
+        int headersEnd = __http_find(body, blank, at);
+        if (headersEnd < 0 || headersEnd - at > 16384) {
+            return;
+        }
+        int start = headersEnd + 4;
+        int end = __http_find(body, delimiter, start - 2);
+        if (end < 0) {
+            return;
+        }
+        try {
+            string disposition = "";
+            string type = "";
+            foreach (explode(bytes_to_string(body[at:headersEnd]), "\r\n") as line) {
+                string lower = strtolower(line);
+                if (str_starts_with(lower, "content-disposition:")) {
+                    disposition = trim(substr(line, 20));
+                } else if (str_starts_with(lower, "content-type:")) {
+                    type = trim(substr(line, 13));
+                }
+            }
+            ?string name = str_starts_with(strtolower(disposition), "form-data")
+                ? __http_parameter(disposition, "name")
+                : null;
+            ?string filename = __http_parameter(disposition, "filename");
+            byte[] content = end > start ? body[start : end]: [];
+            if (name != null && filename == null) {
+                if (!map_key_exists(fields, name)) {
+                    fields[name] = bytes_to_string(content);
+                }
+            } else if (name != null && filename != null && (filename != "" || len(content) > 0)) {
+                // No name and no contents: a file field left empty.
+                UploadedFile file = new UploadedFile(__http_file_name(filename), type, content);
+                if (map_key_exists(uploads, name)) {
+                    array_push(uploads[name], file);
+                } else {
+                    uploads[name] = [file];
+                }
+            }
+        } catch (InvalidUtf8Exception e) {
+            // Not text where there should be: a part to leave out.
+        }
+        at = end + len(delimiter);
+    }
+}
+
+// The last part of a path from a client, which may be a Windows one.
+function __http_file_name(string path): string {
+    int start = 0;
+    byte[] text = string_to_bytes(path);
+    foreach (text as index => b) {
+        if (b == 47 || b == 92) {
+            start = index + 1;
+        }
+    }
+    string name = bytes_to_string(text[start:]);
+    return name == "." || name == ".." ? "" : name;
 }
 
 // The reason phrase for a status code: "Not Found" for 404.
