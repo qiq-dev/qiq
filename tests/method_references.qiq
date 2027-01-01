@@ -1,0 +1,234 @@
+// A method used as a value: object->method and Class::method, without
+// parentheses.
+
+class Counter {
+    private int count = 0;
+
+    function __construct(public string name, int start = 0) {
+        this->count = start;
+    }
+
+    function add(int n): int {
+        this->count += n;
+        return this->count;
+    }
+
+    function reset(): void {
+        this->count = 0;
+    }
+
+    private function secret(int n): int {
+        return n * 100 + this->count;
+    }
+
+    function secretly(): function(int): int {
+        return this->secret;
+    }
+
+    static function twice(int n): int {
+        return n * 2;
+    }
+
+    static function inner(int n): int {
+        return n + 1;
+    }
+
+    static function pick(): function(int): int {
+        return self::inner;
+    }
+
+    function total(int ...values): int {
+        return array_sum(values);
+    }
+
+    function with(string name): static {
+        this->name = name;
+        return this;
+    }
+}
+
+function call(function(int): int f, int n): int {
+    return f(n);
+}
+
+Counter a = new Counter("a");
+println(call(a->add, 2), call(a->add, 3), call(Counter::twice, 21));
+println(call(a->secretly(), 7), call(Counter::pick(), 7));
+
+// The object is the one the variable held when the function was made.
+Counter b = new Counter("b", 10);
+function(int): int add = b->add;
+b = new Counter("c", 1000);
+println(add(1), b->add(1));
+
+function make(): Counter {
+    println("made");
+    return new Counter("m", 5);
+}
+add = make()->add;
+println(add(1), add(1));
+
+// Parameters with defaults and variadic ones are all given.
+total = a->total;
+println(total([1, 2, 3]));
+
+// Void and `: static` methods.
+function(): void reset = a->reset;
+reset();
+println(a->add(0));
+named = a->with;
+println(named("new")->name, a->name);
+
+// Methods of a subclass, and of a parent.
+class Shape {
+    function area(double scale): double { return 0.0; }
+    static function kind(): string { return "shape"; }
+    static function describe(): string { return "a " + static::kind(); }
+    static function describer(): function(): string { return self::describe; }
+    static function later(): function(): string { return static::kind; }
+    static function written(): function(): string { return fn() => static::kind() + "!"; }
+    function name(): string { return "shape " + static::class; }
+}
+
+class Square extends Shape {
+    function __construct(private double side) {}
+    function area(double scale): double { return this->side * this->side * scale; }
+    static function kind(): string { return "square"; }
+    function name(): string { return "square"; }
+    function parentName(): function(): string { return parent::name; }
+    function ownName(): function(): string { return self::name; }
+}
+
+Shape shape = new Square(3.0);
+function(double): double area = shape->area;
+println(area(2.0));
+square = new Square(1.0);
+println(square->parentName()(), square->ownName()());
+println(Shape::describer()(), Square::describer()(), Square::later()(), Square::written()());
+
+// A property of the same name is what the name means, and an interface's
+// methods work too.
+interface Greeter {
+    function greet(string name): string;
+}
+
+class Polite implements Greeter {
+    public function(string): string style;
+    function __construct() {
+        this->style = fn(name) => "property " + name;
+    }
+    function style(string name): string { return "method " + name; }
+    function greet(string name): string { return "Dear " + name; }
+}
+
+Greeter greeter = new Polite();
+println(implode(array_map(["Ann", "Bob"], greeter->greet), ", "));
+style = new Polite()->style;
+println(style("x"), new Polite()->style("x"));
+
+// A generic class, a generic function, and sorting.
+class Box<T> {
+    private T[] items = [];
+    function put(T item): void { this->items[] = item; }
+    function size(): int { return len(this->items); }
+    static function same(T item): T { return item; }
+}
+
+Box<string> box = new Box();
+put = box->put;
+foreach (["a", "b", "c"] as item) { put(item); }
+size = box->size;
+println(size());
+
+class ByLength {
+    static function compare(string a, string b): int { return len(a) - len(b); }
+    function longer(string a): bool { return len(a) > 2; }
+}
+string[] words = ["ccc", "a", "bb", "dddd"];
+println(implode(usort(words, ByLength::compare), " "));
+println(implode(array_filter(words, new ByLength()->longer), " "));
+
+// A struct is copied, as everywhere.
+struct Point {
+    function __construct(public int x, public int y) {}
+    function sum(): int { return this->x + this->y; }
+    function summer(): function(): int { return this->sum; }
+    static function zero(): int { return 0; }
+}
+Point point = new Point(1, 2);
+sum = point->sum;
+point->x = 100;
+println(sum(), point->sum(), point->summer()(), Point::zero());
+
+// An enum's methods.
+enum Level: int {
+    case Low = 1;
+    case High = 2;
+    function label(): string { return f"level {this->value}"; }
+}
+label = Level::High->label;
+println(label());
+from = Level::from;
+println(from(1)->label());
+
+// this->method in a constructor, and stored in a property.
+class Button {
+    public int clicks = 0;
+    public function(): void onClick;
+    function __construct() {
+        this->onClick = this->click;
+    }
+    function click(): void { this->clicks += 1; }
+}
+button = new Button();
+button->onClick();
+button->onClick();
+println(button->clicks);
+
+// Nullable, in an array, and an exception thrown inside.
+function pickOne(bool some): ?function(int): int {
+    return some ? Counter::twice : null;
+}
+?function(int): int maybe = pickOne(true);
+if (maybe != null) { println(maybe(4)); }
+println(pickOne(false) == null);
+(function(int): int)[] steps = [a->add, Counter::twice, fn(x) => x - 1];
+int n = 3;
+foreach (steps as step) { n = step(n); }
+println(n);
+
+class Failing {
+    function fail(int x): int { throw new Exception(f"failed at {x}"); }
+}
+failing = new Failing()->fail;
+try {
+    failing(3);
+} catch (Exception e) {
+    println(e->getMessage(), e->getLine());
+}
+
+// A typed local holds the function itself: nothing else does.
+class Node {
+    public Node[] children = [];
+    function __construct(public string name) {}
+    function shout(): string { return this->name + "!"; }
+}
+
+function shoutAll(Node[] nodes): string {
+    string out = "";
+    foreach (nodes as node) {
+        function(): string shout = node->shout;
+        int i = 0;
+        while (i < 3) { i++; }
+        function(): string again = shout;
+        out = out + again();
+    }
+    return out;
+}
+println(shoutAll([new Node("a"), new Node("b")]));
+
+Node root = new Node("root");
+root->children = [new Node("first"), new Node("second")];
+function(): string second = root->children[1]->shout;
+root->children = [];
+println(second());

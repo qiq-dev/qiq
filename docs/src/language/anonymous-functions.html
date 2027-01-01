@@ -44,7 +44,7 @@ println(operations["multiply"](6, 7));
 <ul>
 <li>A function value must be called with exactly its parameters: no defaults or named arguments.</li>
 <li>A function value of a <code>?</code> type, such as <code>?function(int): int</code>, can be <code>null</code>: check it with <code>!= null</code> before calling it.</li>
-<li>A named function can be used as a value where its type is expected: <code>applyAll(values, square)</code>. Built-in functions such as <code>len</code> can't; wrap them: <code>fn(string s) =&gt; len(s)</code>.</li>
+<li>A named function can be used as a value where its type is expected: <code>applyAll(values, square)</code>. Built-in functions such as <code>len</code> can't; wrap them: <code>fn(string s) =&gt; len(s)</code>. So can a method: see <a href="#methods">Methods as values</a>.</li>
 </ul>
 
 <h2>Capturing variables</h2>
@@ -145,6 +145,40 @@ Cake
 ```
 
 <p>Typed and untyped parameters can be mixed, as in <code>fn(int n, label) =&gt; ...</code>. Where no function type is expected, such as <code>print(fn(x) =&gt; x)</code>, the types have to be written, and leaving one out is a compile error. A function with a different number of parameters than the type expected is a compile error too.</p>
+
+<h2 id="methods">Methods as values</h2>
+<p>A method named without parentheses is a function value: <code>object-&gt;method</code> for a method of an object, and <code>Class::method</code> for a static one.</p>
+
+```qiq
+class Cart {
+    private double total = 0.0;
+
+    function add(double price): double {
+        this->total += price;
+        return this->total;
+    }
+
+    static function withTax(double price): double {
+        return price * 1.5;
+    }
+}
+
+Cart cart = new Cart();
+double[] prices = array_map([2.0, 4.0], Cart::withTax);
+println(prices, array_map(prices, cart->add));
+```
+```output
+[3, 6] [3, 9]
+```
+
+<ul>
+<li>The function keeps the object that <code>object</code> was when the value was made, even if the variable is assigned another one later. <code>fn(x) =&gt; cart-&gt;add(x)</code> reads the variable at each call instead. A struct is copied, so the function works on the copy.</li>
+<li>The object's own version of the method is called, as in a method call.</li>
+<li>A private or protected method can only be named where it could be called, but the value can be passed anywhere.</li>
+<li>If a class has a property and a method of the same name, <code>object-&gt;name</code> is the property.</li>
+<li>The value takes every parameter, including those with defaults, and an array for a <code>...</code> parameter.</li>
+<li>A generic method, or one that takes any number of values of any type, such as <code>Database-&gt;query</code>, can't be used as a value: wrap it in an anonymous function.</li>
+</ul>
 
 <h2>Calling function values</h2>
 <p>Call a function value like a function: <code>f(x)</code> for a variable, <code>object-&gt;callback(x)</code> for a property holding one (when the class has no method of that name), and <code>expression(x)</code> for anything else, such as <code>makeAdder(2)(3)</code> or <code>(fn(int x) =&gt; x + 1)(41)</code>.</p>

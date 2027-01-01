@@ -1375,6 +1375,7 @@ struct FunctionState {
     boxed: std::collections::BTreeSet<String>,
     in_closure: bool,
     closure_has_this: bool,
+    closure_called: Option<String>,
 }
 
 /// `function(int, string): bool`: the type of a function value.
@@ -1931,6 +1932,10 @@ struct PendingRelation {
     /// After `implements`, or an interface's `extends`; otherwise a class's `extends`.
     interface: bool,
 }
+
+/// The variable that holds the id of the class a static method was called on,
+/// for its anonymous functions to capture (no identifier has this name).
+const CALLED_CLASS: &str = "#called";
 
 /// What the left side of `::` names.
 #[derive(Debug, Clone, Copy)]
@@ -6024,6 +6029,9 @@ struct Emitter {
     /// captured `this`.
     in_closure: bool,
     closure_has_this: bool,
+    /// In an anonymous function inside a static method: the captured id of
+    /// the class that method was called on.
+    closure_called: Option<String>,
     /// The variables whose declarations' values are being emitted, for the
     /// error when one is used before it has a value (see own_declaration).
     declaring: Vec<(String, ValueType)>,
@@ -6357,6 +6365,7 @@ impl Emitter {
             never_functions: HashSet::new(),
             called_never: false,
             closure_has_this: false,
+            closure_called: None,
             closure_functions: String::new(),
             compare_adapters: Vec::new(),
             last_closure: None,
@@ -6847,6 +6856,7 @@ impl Emitter {
         let closure = self.closure_context.take();
         self.in_closure = closure.is_some();
         self.closure_has_this = false;
+        self.closure_called = None;
         self.entry_allocas.clear();
         self.handlers = vec!["unwind".to_string()];
         self.handler_scopes = vec![0];
@@ -6874,6 +6884,9 @@ impl Emitter {
                     parameter_stores.push_str(&format!("  {at} = getelementptr inbounds i64, ptr %env, i64 {field}\n"));
                     field += field_slots(capture.value_type);
                     let value = self.load_field(&at, capture.value_type, &mut parameter_stores)?;
+                    if capture.name == CALLED_CLASS {
+                        self.closure_called = Some(value.operand.clone());
+                    }
                     variables.insert(capture.name.clone(), Value { slot: None, ..value });
                     continue;
                 }
@@ -6902,6 +6915,7 @@ impl Emitter {
         if owner_class.is_some() && function.is_static {
             // The class the call was made on, for static:: (late static binding).
             parameters.push("i64 %called".to_string());
+            variables.insert(CALLED_CLASS.to_string(), Value { value_type: ValueType::Int, operand: "%called".to_string(), slot: None });
         }
         if let Some(class_id) = owner_class.filter(|_| !function.is_static) {
             parameters.push("ptr %this".to_string());
@@ -10011,6 +10025,12 @@ impl Emitter {
         }
         let Some(root) = Self::borrow_root(expression) else { return false };
         let mut types: HashMap<String, ValueType> = variables.iter().map(|(name, value)| (name.clone(), value.value_type)).collect();
+        // `f = object->method` makes a new function, which nothing else holds.
+        if matches!((declared_type, expression), (ValueType::Function(_), Expr::Member(..)))
+            && !matches!(self.static_type(expression, &types), Some(ValueType::Function(_)))
+        {
+            return false;
+        }
         if !self.releases_nothing(expression, &types) {
             return false;
         }
@@ -12179,8 +12199,11 @@ impl Emitter {
         if self.current_class.is_none() {
             return Err("static:: can only be used inside a class method".to_string());
         }
+        if let Some(called) = &self.closure_called {
+            return Ok(called.clone());
+        }
         if self.in_closure && !self.closure_has_this {
-            return Err("self::, parent::, and static:: calls that depend on the called class aren't supported in anonymous functions inside static methods".to_string());
+            return Err("self::, parent::, and static:: calls that depend on the called class aren't supported in this anonymous function".to_string());
         }
         if self.current_method_is_static {
             return Ok("%called".to_string());
@@ -15522,6 +15545,7 @@ impl Emitter {
             boxed: std::mem::take(&mut self.boxed),
             in_closure: self.in_closure,
             closure_has_this: self.closure_has_this,
+            closure_called: self.closure_called.take(),
         }
     }
 
@@ -15541,6 +15565,7 @@ impl Emitter {
         self.boxed = state.boxed;
         self.in_closure = state.in_closure;
         self.closure_has_this = state.closure_has_this;
+        self.closure_called = state.closure_called;
     }
 
     /// An anonymous function: emits its body as a function of its own
@@ -15594,7 +15619,12 @@ impl Emitter {
         let parameter_types: Vec<ValueType> = closure.parameters.iter().map(|parameter| parameter.value_type).collect();
         // Captures: the variables in scope that the body uses.
         let mut captures: Vec<(Capture, Value)> = Vec::new();
-        for name in closure_free_names(closure) {
+        for mut name in closure_free_names(closure) {
+            // self::, parent::, and static:: count as using `this`; in a
+            // static method they need the class it was called on instead.
+            if name == "this" && !variables.contains_key("this") {
+                name = CALLED_CLASS.to_string();
+            }
             let Some(variable) = variables.get(&name) else {
                 continue;
             };
@@ -15740,6 +15770,7 @@ impl Emitter {
         }
         self.in_closure = true;
         self.closure_has_this = captures.iter().any(|(capture, _)| capture.name == "this");
+        self.closure_called = captures.iter().position(|(capture, _)| capture.name == CALLED_CLASS).map(|index| format!("%capture{index}"));
         self.current_method_is_static = false;
         let mut variables = HashMap::new();
         for (index, (capture, _)) in captures.iter().enumerate() {
@@ -15872,6 +15903,104 @@ impl Emitter {
             OBJECT_HEADER_FIELDS + 1
         ));
         Ok(self.own(Value { value_type, operand: object, slot: None }))
+    }
+
+    /// The method that `object->name` or `Class::name`, without a call, means:
+    /// one of `class_id`'s, unless it has a property of that name.
+    fn referenced_method(&self, class_id: u32, name: &str) -> Option<(Function, u32)> {
+        if self.find_property(class_id, name).is_ok() || self.find_static_property(class_id, name).is_some() {
+            return None;
+        }
+        let (.., owner, _) = self.find_method(class_id, name).ok()?;
+        let method = self.classes[owner as usize].methods.iter().find(|method| method.name == name)?;
+        Some((method.clone(), owner))
+    }
+
+    /// The name of the method that `expression` refers to without calling
+    /// it, as far as its object's type is known without emitting code.
+    fn names_method(&self, expression: &Expr, variables: &HashMap<String, Value>) -> Option<String> {
+        let (class_id, name) = match expression {
+            Expr::Member(object, name) => match self.known_type(object, variables)? {
+                ValueType::Class(class_id) | ValueType::Struct(class_id) => (class_id, name),
+                _ => return None,
+            },
+            Expr::StaticProperty(target, name) => {
+                let class_id = Self::static_target_class(*target);
+                if self.case_class(class_id, name).is_some() || self.enum_case(class_id, name).is_some() || self.find_constant(class_id, name).is_some() {
+                    return None;
+                }
+                (class_id, name)
+            }
+            _ => return None,
+        };
+        self.referenced_method(class_id, name).map(|_| name.clone())
+    }
+
+    /// A method used as a value: `object->method`, with the object it's
+    /// called on (`receiver`), or `Class::method`, with the class it's called
+    /// on (`target`). The same as an anonymous function that takes the
+    /// method's parameters and calls it, except that the object is the one
+    /// `object` was when the value was made. Its statement is at line 0, so
+    /// it doesn't show in stack traces.
+    fn emit_method_reference(
+        &mut self,
+        receiver: Result<Value, StaticTarget>,
+        method: &Function,
+        owner: u32,
+        variables: &HashMap<String, Value>,
+        body: &mut String,
+    ) -> Result<Value, String> {
+        let name = &method.name;
+        self.check_visibility(method.visibility, owner, name)?;
+        let written = match (&receiver, method.is_static) {
+            (Ok(_), false) => format!("object->{name}"),
+            _ => format!("{}::{name}", self.classes[owner as usize].name),
+        };
+        if method.is_static && receiver.is_ok() {
+            return Err(format!("method '{written}' is static, so it's used as {written}, without an object"));
+        }
+        if name.starts_with("__") && name != "__toString" && name != "__invoke" {
+            return Err(format!("'{written}' can't be used as a value"));
+        }
+        if !method.type_params.is_empty() || method.binds_values {
+            let why = if method.binds_values { "takes any number of values" } else { "has type parameters" };
+            return Err(format!("method '{name}' {why}, so it can't be used as a value; wrap it in an anonymous function that calls it"));
+        }
+        if matches!(receiver, Err(StaticTarget::Class { forwards: false, .. })) && !method.is_static {
+            return Err(format!("method '{written}' isn't static, so it needs an object: use it as object->{name}"));
+        }
+        let parameters: Vec<Parameter> = method
+            .parameters
+            .iter()
+            .enumerate()
+            .map(|(index, parameter)| Parameter { value_type: parameter.value_type, name: format!("argument{index}"), default: None, variadic: false })
+            .collect();
+        let arguments = method
+            .parameters
+            .iter()
+            .zip(&parameters)
+            .map(|(declared, parameter)| {
+                let argument = Expr::Variable(parameter.name.clone());
+                if declared.variadic { Expr::Spread(Box::new(argument)) } else { argument }
+            })
+            .collect();
+        let mut scope = variables.clone();
+        let call = match receiver {
+            Ok(object) => {
+                let hidden = "#receiver".to_string();
+                scope.insert(hidden.clone(), Value { slot: None, ..object });
+                Expr::MethodCall(Box::new(Expr::Variable(hidden)), name.clone(), arguments)
+            }
+            Err(target) => Expr::StaticCall(target, name.clone(), arguments),
+        };
+        let closure = Closure {
+            parameters,
+            return_type: None,
+            body: vec![Statement { kind: StatementKind::Return(Some(call)), line: 0, column: 0 }],
+            line: 0,
+            column: 0,
+        };
+        self.emit_closure(&closure, None, &scope, body)
     }
 
     /// The map functions: `map_key_exists(map, key)`, `map_keys(map)`,
@@ -17246,6 +17375,15 @@ impl Emitter {
         if matches!(expression, Expr::MethodCall(..) | Expr::StaticCall(..) | Expr::StaticProperty(..)) {
             self.generic_expectation = expected;
         }
+        // `int n = list->size;`: the parentheses were forgotten.
+        if let Some(wanted) = expected {
+            if !matches!(wanted, ValueType::Function(_)) && !self.has_params(wanted) {
+                if let Some(name) = self.names_method(expression, variables) {
+                    self.generic_expectation = None;
+                    return Err(format!("'{name}' is a method, so call it with {name}(): without the parentheses it's a function, and {} is expected here", self.type_name(wanted)));
+                }
+            }
+        }
         match expression {
             // An int literal where a double goes is that double, as in Go
             // and Swift: `double d = 2;`, `timeout: 30`. Only a literal: an
@@ -18534,10 +18672,28 @@ impl Emitter {
     fn constructor_is_safe(&self, class: &ClassDef) -> bool {
         let Some(constructor) = class.methods.iter().find(|method| method.name == "__construct") else { return true };
         let mut parents = Vec::new();
-        if !constructor_keeps_this(&constructor.body, &mut parents) {
+        if !constructor_keeps_this(&constructor.body, &|name| self.holds_this(class, name), &mut parents) {
             return false;
         }
         parents.into_iter().all(|parent| self.parent_constructor_is_safe(parent))
+    }
+
+    /// Whether `this->name`, or `self::name`, in `class` makes a value of an
+    /// instance method, which holds `this`: it or a class or interface it
+    /// extends has a method of that name, and none has a property.
+    fn holds_this(&self, class: &ClassDef, name: &str) -> bool {
+        let mut pending = vec![class];
+        let mut method = None;
+        while let Some(current) = pending.pop() {
+            if current.properties.iter().any(|property| property.name == name) || current.static_properties.iter().any(|property| property.name == name) {
+                return false;
+            }
+            if method.is_none() {
+                method = current.methods.iter().find(|method| method.name == name);
+            }
+            pending.extend(current.interfaces.iter().chain(&current.parent_class).filter_map(|id| self.classes.get(*id as usize)));
+        }
+        method.is_some_and(|method| !method.is_static)
     }
 
     /// Whether the constructor `parent::__construct()` runs, for the parent
@@ -18888,7 +19044,14 @@ impl Emitter {
         variables: &HashMap<String, Value>,
         body: &mut String,
     ) -> Result<Value, String> {
-        self.emit_expression_with_null(expression, variables, body)
+        let result = self.emit_expression_with_null(expression, variables, body);
+        // `list->size + 1`: the parentheses were forgotten.
+        if let (Err(error), Expr::Binary(_, left, right) | Expr::Compare(_, left, right)) = (&result, expression) {
+            if let Some(name) = self.names_method(left, variables).or_else(|| self.names_method(right, variables)) {
+                return Err(format!("{error}; '{name}' is a method, so call it with {name}()"));
+            }
+        }
+        result
     }
 
     /// emit_expression, leaving a `?User` value's type as it is.
@@ -19063,6 +19226,10 @@ impl Emitter {
             Expr::Member(object_expression, property_name) if matches!(self.known_type(object_expression, variables), Some(ValueType::Struct(_))) => {
                 let borrow = std::mem::take(&mut self.borrow_read);
                 let Some(ValueType::Struct(class_id)) = self.known_type(object_expression, variables) else { unreachable!("checked above") };
+                if let Some((method, owner)) = self.referenced_method(class_id, property_name) {
+                    let value = self.emit_expression(object_expression, variables, body)?;
+                    return self.emit_method_reference(Ok(value), &method, owner, variables, body);
+                }
                 if let Some(base) = self.struct_place(object_expression, variables, body)? {
                     let (index, _) = self.visible_struct_field(class_id, property_name)?;
                     let value = self.load_struct_field(&base, class_id, index, body)?;
@@ -19078,6 +19245,9 @@ impl Emitter {
                 // Only a null check runs before the property is read.
                 let object = self.emit_container(object_expression, None, variables, body)?;
                 if let ValueType::Struct(class_id) = object.value_type {
+                    if let Some((method, owner)) = self.referenced_method(class_id, property_name) {
+                        return self.emit_method_reference(Ok(object), &method, owner, variables, body);
+                    }
                     let (index, _) = self.visible_struct_field(class_id, property_name)?;
                     return self.extract_struct_field(&object, class_id, index, body);
                 }
@@ -19089,6 +19259,9 @@ impl Emitter {
                     return Err("a tuple has no properties; read its values with [0], [1], and so on, or take it apart with (a, b) = ...".to_string());
                 }
                 self.emit_null_check(&object, object_expression, &format!("cannot read property '{property_name}' of null"), body);
+                if let Some((method, owner)) = self.referenced_method(class_id, property_name) {
+                    return self.emit_method_reference(Ok(object), &method, owner, variables, body);
+                }
                 let (property_index, property_type, visibility, owner_class) =
                     self.find_property(class_id, property_name)?;
                 self.check_visibility(visibility, owner_class, property_name)?;
@@ -19477,7 +19650,7 @@ impl Emitter {
                         }
                         _ => {}
                     }
-                    if self.current_method_is_static {
+                    if self.current_method_is_static || self.closure_called.is_some() {
                         return Err(format!(
                             "'this' is not available in static method '{}', so it can't call instance method '{owner_name}::{method_name}'",
                             self.current_method.as_deref().unwrap_or("")
@@ -19547,6 +19720,9 @@ impl Emitter {
                     self.check_visibility(constant.visibility, owner, name)?;
                     let (literal, value_type) = self.constant_value(owner, &constant, 0)?;
                     return self.emit_expecting(&literal, Some(value_type), variables, body);
+                }
+                if let Some((method, owner)) = self.referenced_method(Self::static_target_class(*target), name) {
+                    return self.emit_method_reference(Err(*target), &method, owner, variables, body);
                 }
                 let (address, property) = self.emit_static_property_address(*target, name, body)?;
                 let loaded = self.new_register();
@@ -21947,7 +22123,7 @@ impl FieldWrites {
 /// back to the new object, which only objects made before it can reach.
 /// `parent::__construct(...)` runs the parent's constructor on it: `parents`
 /// gets that call's class.
-fn constructor_keeps_this(statements: &[Statement], parents: &mut Vec<u32>) -> bool {
+fn constructor_keeps_this(statements: &[Statement], holds_this: &dyn Fn(&str) -> bool, parents: &mut Vec<u32>) -> bool {
     statements.iter().all(|statement| {
         let (expressions, lists) = statement_parts(statement);
         let expressions = match &statement.kind {
@@ -21955,22 +22131,24 @@ fn constructor_keeps_this(statements: &[Statement], parents: &mut Vec<u32>) -> b
             StatementKind::AssignMember(Expr::Variable(name), _, value) if name == "this" => vec![value],
             _ => expressions,
         };
-        expressions.into_iter().all(|expression| expression_keeps_this(expression, parents))
-            && lists.into_iter().all(|list| constructor_keeps_this(list, parents))
+        expressions.into_iter().all(|expression| expression_keeps_this(expression, holds_this, parents))
+            && lists.into_iter().all(|list| constructor_keeps_this(list, holds_this, parents))
     })
 }
 
-fn expression_keeps_this(expression: &Expr, parents: &mut Vec<u32>) -> bool {
+fn expression_keeps_this(expression: &Expr, holds_this: &dyn Fn(&str) -> bool, parents: &mut Vec<u32>) -> bool {
     match expression {
         Expr::Variable(name) => return name != "this",
-        Expr::Member(object, _) if matches!(&**object, Expr::Variable(name) if name == "this") => return true,
+        // `this->method` is a function that holds `this`.
+        Expr::Member(object, name) if matches!(&**object, Expr::Variable(this) if this == "this") => return !holds_this(name),
+        Expr::StaticProperty(target, name) if !matches!(target, StaticTarget::Class { forwards: false, .. }) => return !holds_this(name),
         Expr::Closure(closure) => return !closure_free_names(closure).contains("this"),
         Expr::StaticCall(StaticTarget::Parent { parent, .. }, name, _) if name == "__construct" => parents.push(*parent),
         // self::method() and parent::method() are calls on `this`.
         Expr::StaticCall(target, ..) if !matches!(target, StaticTarget::Class { forwards: false, .. }) => return false,
         _ => {}
     }
-    expression_parts(expression).into_iter().all(|part| expression_keeps_this(part, parents))
+    expression_parts(expression).into_iter().all(|part| expression_keeps_this(part, holds_this, parents))
 }
 
 fn statement_names(statement: &Statement, used: &mut std::collections::BTreeSet<String>, declared: &mut std::collections::BTreeSet<String>) {
@@ -22287,6 +22465,7 @@ impl ConstructorOrder<'_> {
                 match value {
                     Expr::Variable(this) if this == "this" => self.holding_this.push(name.clone()),
                     Expr::Closure(closure) if closure_free_names(closure).contains("this") => self.holding_this.push(name.clone()),
+                    _ if self.method_of_this(value).is_some() => self.holding_this.push(name.clone()),
                     _ => self.expression(value, &mut set, at),
                 }
                 set.insert(name.clone());
@@ -22333,6 +22512,17 @@ impl ConstructorOrder<'_> {
         }
     }
 
+    /// The method that `this->method`, or self:: or parent::, makes a value
+    /// of, which holds `this`.
+    fn method_of_this(&self, expression: &Expr) -> Option<String> {
+        let name = match expression {
+            Expr::Member(object, name) if matches!(&**object, Expr::Variable(this) if this == "this") => name,
+            Expr::StaticProperty(target, name) if !matches!(target, StaticTarget::Class { forwards: false, .. }) => name,
+            _ => return None,
+        };
+        self.emitter.holds_this(self.class, name).then(|| name.clone())
+    }
+
     /// Whether `name` is a static method of the class `target` names.
     fn is_static_method(&self, target: &StaticTarget, name: &str) -> bool {
         let (first, mut ancestor) = match target {
@@ -22363,6 +22553,10 @@ impl ConstructorOrder<'_> {
             Expr::Variable(_) if is_this(expression) => return self.fail(at, "this is used".to_string(), set),
             Expr::Member(object, name) if is_this(object) && self.holding_this.contains(name) => {
                 return self.fail(at, format!("property '{name}', which holds this or a closure that uses it, is read"), set);
+            }
+            _ if self.method_of_this(expression).is_some() => {
+                let name = self.method_of_this(expression).expect("checked above");
+                return self.fail(at, format!("method '{name}' is used as a value, which holds this,"), set);
             }
             Expr::Member(object, name) if is_this(object) => {
                 if let Some((_, value_type)) = self.own.iter().chain(&self.inherited).find(|(property, _)| property == name) {
@@ -26795,6 +26989,42 @@ mod tests {
             ("function f(int x = []): void {}", "default for 'x' must be an empty array [] or a literal"),
         ] {
             let error = compile_source(code).err().unwrap_or_else(|| panic!("{code}: compiled"));
+            assert!(error.contains(message), "{code}: expected '{message}', got '{error}'");
+        }
+    }
+
+    #[test]
+    fn method_references() {
+        let declarations = "class C { private int n = 1; public static int made = 0; function add(int x): int { return x + this->n; } private function hid(int x): int { return x; } static function st(int x): int { return x; } function gen<T>(T x): T { return x; } function size(): int { return 1; } } function call(function(int): int f): int { return f(1); } C c = new C();";
+        for code in [
+            "print(call(c->add), call(C::st));",
+            "function(): int f = c->size; print(f());",
+            // Constructors that use static members keep `this` to themselves.
+            "class P { function __construct() { self::count += 1; int x = self::ONE; } static int count = 0; const int ONE = 1; } class Q extends P { public string s; function __construct() { parent::__construct(); this->s = \"x\"; } } print(new Q()->s);",
+            "class K { string s; function(): void g; function __construct() { this->g = this->m; this->s = \"x\"; } function m(): void {} }",
+        ] {
+            let source = format!("{declarations} {code}");
+            assert!(compile_source(&source).is_ok(), "{code}: {:?}", compile_source(&source).err());
+        }
+        let cases = [
+            ("int n = c->size;", "'size' is a method, so call it with size(): without the parentheses it's a function, and int is expected here"),
+            ("int n = c->size + 1;", "'size' is a method, so call it with size()"),
+            ("print(1 == c->size);", "'size' is a method, so call it with size()"),
+            ("int n = C::st;", "'st' is a method, so call it with st()"),
+            ("call(c->size);", "expected function(int): int, found function(): int"),
+            ("call(c->hid);", "cannot access non-public member 'hid'"),
+            ("call(c->gen);", "method 'gen' has type parameters, so it can't be used as a value"),
+            ("call(c->st);", "method 'C::st' is static, so it's used as C::st, without an object"),
+            ("call(C::add);", "method 'C::add' isn't static, so it needs an object: use it as object->add"),
+            ("call(c->nope);", "class 'C' has no property 'nope'"),
+            ("c->size = 3;", "class 'C' has no property 'size'"),
+            ("class K { string s; function __construct() { f = this->m; this->s = \"x\"; } function m(): void {} }", "method 'm' is used as a value, which holds this, before property 's' is set"),
+            ("interface I { function m(): void; } abstract class K implements I { string s; function __construct() { f = this->m; this->s = \"x\"; } }", "method 'm' is used as a value, which holds this, before property 's' is set"),
+            ("class K { function i(): int { return 1; } static function z(): function(): int { return self::i; } }", "'this' is not available in static method 'z'"),
+            ("class K { function i(): int { return 1; } static function z(): function(): int { return fn() => self::i(); } }", "'this' is not available in static method 'z'"),
+        ];
+        for (code, message) in cases {
+            let error = compile_source(&format!("{declarations} {code}")).err().unwrap_or_else(|| panic!("{code}: compiled"));
             assert!(error.contains(message), "{code}: expected '{message}', got '{error}'");
         }
     }
