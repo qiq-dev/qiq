@@ -13,10 +13,10 @@
 </table>
 
 <h2>Installing qiq</h2>
-<p>Download the binary from the <a href="https://github.com/qiq-dev/qiq/releases">releases page</a>. Its file name includes the version and platform, for example <code>qiq-1.4.0-x86_64-linux</code>, or <code>qiq-1.4.0-aarch64-linux</code> for arm64 machines (AWS Graviton, a Raspberry Pi with a 64-bit system, or Docker on an Apple Silicon Mac). Rename it to <code>qiq</code>, make it executable, and move it to a directory on your <code>PATH</code>:</p>
+<p>Download the binary from the <a href="https://github.com/qiq-dev/qiq/releases">releases page</a>. Its file name includes the version and platform, for example <code>qiq-1.5.0-x86_64-linux</code>, or <code>qiq-1.5.0-aarch64-linux</code> for arm64 machines (AWS Graviton, a Raspberry Pi with a 64-bit system, or Docker on an Apple Silicon Mac). Rename it to <code>qiq</code>, make it executable, and move it to a directory on your <code>PATH</code>:</p>
 
 ```sh
-mv qiq-1.4.0-x86_64-linux qiq
+mv qiq-1.5.0-x86_64-linux qiq
 chmod +x qiq
 sudo mv qiq /usr/local/bin/
 qiq version                # check that it works
@@ -34,7 +34,7 @@ FROM debian:stable-slim
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl git \
     && rm -rf /var/lib/apt/lists/*
-# The latest release, or the one given with --build-arg QIQ_VERSION=1.4.0,
+# The latest release, or the one given with --build-arg QIQ_VERSION=1.5.0,
 # for the Mac's architecture: arm64 on Apple Silicon, x86-64 on Intel.
 ARG QIQ_VERSION
 ARG TARGETARCH
