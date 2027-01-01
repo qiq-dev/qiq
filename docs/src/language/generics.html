@@ -416,7 +416,7 @@ Linus
 <ul>
 <li>A generic class's static property can be read with its type arguments (<code>Box&lt;int&gt;::count</code>), but only assigned inside the class, with <code>self::</code>.</li>
 <li>A constructor's type parameters are its class's.</li>
-<li><code>instanceof</code> can't test for a generic class.</li>
+<li><code>instanceof</code> can't test for a generic class. In generic code, <code>value instanceof Shape</code> is <code>false</code> when <code>T</code> isn't a class, such as an <code>int</code> or an array.</li>
 <li>A generic function can't be used as a function value.</li>
 <li>Type arguments are exact: a <code>Stack&lt;Dog&gt;</code> isn't a <code>Stack&lt;Animal&gt;</code>, even when a <code>Dog</code> is an <code>Animal</code>.</li>
 </ul>

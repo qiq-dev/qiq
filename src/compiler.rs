@@ -6032,6 +6032,8 @@ struct Emitter {
     /// In an anonymous function inside a static method: the captured id of
     /// the class that method was called on.
     closure_called: Option<String>,
+    /// See is_generic_copy.
+    in_generic_copy: bool,
     /// The variables whose declarations' values are being emitted, for the
     /// error when one is used before it has a value (see own_declaration).
     declaring: Vec<(String, ValueType)>,
@@ -6366,6 +6368,7 @@ impl Emitter {
             called_never: false,
             closure_has_this: false,
             closure_called: None,
+            in_generic_copy: false,
             closure_functions: String::new(),
             compare_adapters: Vec::new(),
             last_closure: None,
@@ -6855,6 +6858,10 @@ impl Emitter {
         }
         let closure = self.closure_context.take();
         self.in_closure = closure.is_some();
+        // An anonymous function is part of the one it's in.
+        if closure.is_none() {
+            self.in_generic_copy = self.is_generic_copy(function, owner_class);
+        }
         self.closure_has_this = false;
         self.closure_called = None;
         self.entry_allocas.clear();
@@ -17888,6 +17895,22 @@ impl Emitter {
         }
     }
 
+    /// Whether `function`, a method of `owner_class` if that's given, is a
+    /// copy of generic code for the type arguments of some use of it, rather
+    /// than one made only to check the code (see check_generic_code).
+    fn is_generic_copy(&self, function: &Function, owner_class: Option<u32>) -> bool {
+        let class_types = owner_class.and_then(|class_id| self.classes[class_id as usize].instance_of.as_ref()).map(|(_, types)| types);
+        let own_types = match owner_class {
+            None if function.name.contains('<') => self.generics.function_instances.iter().find(|(.., symbol)| *symbol == function.symbol).map(|(_, types, _)| types),
+            Some(class_id) if self.generics.shown_names.contains_key(&function.name) => {
+                self.generics.method_instances.iter().find(|(owner, _, _, name)| *owner == class_id && *name == function.name).map(|(_, _, types, _)| types)
+            }
+            _ => None,
+        };
+        let mut types = class_types.into_iter().chain(own_types).flatten().peekable();
+        types.peek().is_some() && types.all(|value_type| !matches!(value_type, ValueType::Class(class_id) if self.stand_ins.contains(class_id)))
+    }
+
     /// The function being emitted, as a stack trace shows it: `name`,
     /// `Class::name`, `anonymous function`, or `main`.
     fn trace_function_name(&self) -> String {
@@ -19071,6 +19094,11 @@ impl Emitter {
                 let value = self.emit_borrowed(operand, None, variables, body)?;
                 // A null `?User` isn't an instance of anything.
                 let value = Value { value_type: self.without_null(value.value_type), ..value };
+                // `x instanceof Shape` for a T that is an int here. In the
+                // generic code itself, T could be an object.
+                if !matches!(value.value_type, ValueType::Class(_)) && self.in_generic_copy {
+                    return Ok(Value { value_type: ValueType::Bool, operand: "false".to_string(), slot: None });
+                }
                 let target = self.case_of_type(*target, value.value_type);
                 let target_name = self.classes[target as usize].name.clone();
                 let ValueType::Class(static_class) = value.value_type else {
@@ -19116,6 +19144,10 @@ impl Emitter {
             Expr::Downcast(operand, target) => {
                 let value = self.emit_expression(operand, variables, body)?;
                 let target = self.case_of_type(*target, self.without_null(value.value_type));
+                // After an instanceof that is always false (see above).
+                if !matches!(self.without_null(value.value_type), ValueType::Class(_)) {
+                    return Ok(Value { value_type: ValueType::Class(target), operand: "null".to_string(), slot: None });
+                }
                 Ok(Value { value_type: ValueType::Class(target), operand: value.operand, slot: value.slot })
             }
             Expr::Number(value) => Ok(Value {
@@ -27026,6 +27058,16 @@ mod tests {
         for (code, message) in cases {
             let error = compile_source(&format!("{declarations} {code}")).err().unwrap_or_else(|| panic!("{code}: compiled"));
             assert!(error.contains(message), "{code}: expected '{message}', got '{error}'");
+        }
+    }
+
+    #[test]
+    fn instanceof_in_generic_code() {
+        let code = "interface V {} class A implements V {} function is<T>(T x): bool { return x instanceof V; }";
+        assert!(compile_source(&format!("{code} print(is(1), is([new A()]), is(new A()));")).is_ok());
+        for wrong in ["int n = 1; print(n instanceof V);", "function f<T>(T x): bool { int n = 1; return n instanceof V; }"] {
+            let error = compile_source(&format!("{code} {wrong}")).err().unwrap_or_else(|| panic!("{wrong}: compiled"));
+            assert!(error.contains("instanceof needs an object, found int"), "{wrong}: {error}");
         }
     }
 

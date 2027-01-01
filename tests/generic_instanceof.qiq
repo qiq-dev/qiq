@@ -1,0 +1,40 @@
+// instanceof on a T: false when T isn't a class.
+interface Checked {
+    function check(): string;
+}
+
+class Good implements Checked {
+    function __construct(public int n) {}
+    function check(): string { return f"good {this->n}"; }
+}
+
+class Plain {}
+
+struct Point {
+    function __construct(public int x) {}
+}
+
+function describe<T>(T value): string {
+    if (value instanceof Checked checked) {
+        return checked->check();
+    }
+    return "not checked";
+}
+
+println(describe(new Good(1)), describe(new Plain()), describe(3), describe("s"), describe(2.5), describe(true));
+println(describe([new Good(2)]), describe(new Point(1)), describe((1, "a")), describe({"a" => 1}), describe('c'));
+?Good none = json_decode("null");
+println(describe(none), describe(fn(int x) => x));
+
+class Holder<T> {
+    function __construct(private T value) {}
+    function check(): string {
+        function(): string later = fn() => this->value instanceof Checked ? "yes" : "no";
+        return later();
+    }
+    function other<U>(U value): bool { return value instanceof Checked && this->value instanceof Checked; }
+}
+
+println(new Holder(1)->check(), new Holder(new Good(3))->check(), new Holder("x")->check());
+println(new Holder(new Good(3))->other(4), new Holder(new Good(3))->other(new Good(4)),
+    new Holder(3)->other(new Good(4)));
