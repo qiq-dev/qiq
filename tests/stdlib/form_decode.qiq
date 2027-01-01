@@ -1,0 +1,91 @@
+// form_decode, and Request::formFields.
+import Request, form_decode from "std/net/http/server";
+
+enum Plan: string { case Free = "free"; case Paid = "paid"; }
+enum Size: int { case Small = 1; case Large = 2; }
+enum Color { case Red; case Blue; }
+
+class Base {
+    public string source = "web";
+}
+
+class SignUp extends Base {
+    private int secret = 7;
+
+    function __construct(public string name, public int age, public double score, public bool news, public Plan plan,
+        public Size size = Size::Small, public ?string nick = null, public ?int year = null,
+        public ?bool maybe = null,
+        public ?double ratio = null, public ?Color color = null, public int count = 3, public bool on = true) {}
+
+    function secret(): int {
+        return this->secret;
+    }
+}
+
+function show(map[string, string] fields): void {
+    map[string, string] errors = {};
+    ?SignUp input = form_decode(fields, errors);
+    println(json_encode(errors));
+    if (input != null) {
+        println(json_encode(input), input->secret());
+    }
+}
+
+map[string, string] good = {"name" => " Ada ", "age" => " 36 ", "score" => "1e2", "news" => "on", "plan" => "paid"};
+show(good);
+show({"name" => "", "age" => "-5", "score" => "-.5", "plan" => "free", "size" => "2", "nick" => "", "year" => "1815",
+    "maybe" => "no", "ratio" => "+2.5", "color" => "Blue", "count" => "9223372036854775807", "on" => "true",
+    "source" => "app", "secret" => "9", "other" => "x"});
+show({"name" => "é漢", "age" => "1", "score" => "1", "plan" => "free", "nick" => " ", "year" => " ", "maybe" => "",
+    "ratio" => "", "color" => ""});
+// Everything that's wrong, at once.
+show({});
+show({"name" => "x", "age" => "x", "score" => "nan", "news" => "maybe", "plan" => "Free", "size" => "3",
+    "year" => "1.5",
+    "maybe" => "x", "ratio" => "0x1F", "color" => "blue", "count" => ""});
+foreach (["", "+", "-", "1 2", "0x10", "1e3", "9223372036854775808", "-9223372036854775809", "+7", "007", "٣"] as age) {
+    map[string, string] errors = {};
+    good["age"] = age;
+    ?SignUp input = form_decode(good, errors);
+    println(f"'{age}'", input == null ? errors["age"] : to_string(input->age));
+}
+foreach (["", "1e999", "-1e999", "1,5", "1.5.1", "inf", "e", ".", "1."] as score) {
+    map[string, string] errors = {};
+    good["age"] = "1";
+    good["score"] = score;
+    ?SignUp input = form_decode(good, errors);
+    println(f"'{score}'", input == null ? errors["score"] : to_string(input->score));
+}
+
+// Generic code, and structs.
+class Page {
+    public int page = 1;
+}
+struct Point {
+    public int x;
+    public int y;
+}
+function read<T: object>(map[string, string] fields, map[string, string] errors): ?T {
+    return form_decode(fields, errors);
+}
+map[string, string] wrong = {"kept" => "before"};
+?Page page = read({"page" => "4"}, wrong);
+println(page?->page ?? 0);
+?Page other = form_decode({"page" => "x"}, wrong);
+println(other == null, json_encode(wrong));
+?Point point = form_decode({"x" => "3", "y" => "4"}, wrong);
+println((point?->x ?? 0) + (point?->y ?? 0));
+?Point none = form_decode({"x" => "3"}, wrong);
+println(none == null, json_encode(wrong));
+
+// formFields: the body's fields only, in a map of its own.
+function post(string type, string body): Request {
+    return new Request("POST", "/", "q=1&a=query", "HTTP/1.1", {"content-type" => type}, string_to_bytes(body), "");
+}
+Request form = post("application/x-www-form-urlencoded", "a=1&b=two+words&a=2&c=%C3%A9&d=");
+println(json_encode(form->formFields()));
+form->formFields()["a"] = "changed";
+println(form->form("a"), form->form("q"));
+println(json_encode(post("multipart/form-data; boundary=x",
+    "--x\r\nContent-Disposition: form-data; name=\"t\"\r\n\r\nhi\r\n--x\r\nContent-Disposition: form-data; name=\"f\"; filename=\"a\"\r\n\r\nfile\r\n--x--\r\n")->formFields()));
+println(json_encode(post("application/json", "{}")->formFields()));

@@ -32,6 +32,20 @@ import __socket_write, __socket_write_more, __socket_write_more_bytes, __socket_
     __server_next, __server_keep, __server_close_idle, __server_count_request, __server_stopping, __server_cpu_count,
     __server_start, __server_file_info, __socket_send_file from "net";
 
+// An object of a class, from a form's text fields: each public property is
+// set from the field with its name, converted to its type.
+//
+//   map[string, string] errors = {};
+//   ?SignUp input = form_decode(request->formFields(), errors);
+//
+// Returns null if anything doesn't fit, having added what's wrong with each
+// field to `errors`, such as "must be a whole number". The properties must
+// be ints, doubles, bools, strings, or enums, or their ? forms, which are
+// null for an empty field. One that isn't given is its default, or false for
+// a bool, as an unchecked checkbox is. Other fields are ignored.
+// (The compiler handles form_decode, as it does json_decode.)
+extern function form_decode(map[string, string] fields, map[string, string] errors): ?(string[]);
+
 // A file sent with a form (multipart/form-data), from Request::file.
 final class UploadedFile {
     // The file's name on the client's computer, without any folders. The
@@ -87,7 +101,7 @@ class Request {
     // The path's wildcards, set by Router.
     public map[string, string] params;
     private map[string, string] queryFields;
-    private map[string, string] formFields;
+    private map[string, string] posted;
     private map[string, string] cookieFields;
     private map[string, UploadedFile[]] uploads;
     private bool queryParsed;
@@ -153,7 +167,19 @@ class Request {
     // string, or null.
     function form(string name): ?string {
         this->parseForm();
-        return this->formFields[name] ?? this->query(name);
+        return this->posted[name] ?? this->query(name);
+    }
+
+    // Every text field of a posted form, by name: the first of each. Without
+    // the query string's, and empty if the body isn't a form. Changing the
+    // map doesn't change the request.
+    function formFields(): map[string, string] {
+        this->parseForm();
+        map[string, string] fields = {};
+        foreach (this->posted as name => value) {
+            fields[name] = value;
+        }
+        return fields;
     }
 
     // The file sent in a form's field, the first if there are several, or
@@ -172,18 +198,18 @@ class Request {
     private function parseForm(): void {
         if (!this->formParsed) {
             this->formParsed = true;
-            this->formFields = {};
+            this->posted = {};
             this->uploads = {};
             string contentType = this->header("Content-Type") ?? "";
             string type = strtolower(contentType);
             if (str_starts_with(type, "application/x-www-form-urlencoded")) {
                 try {
-                    this->formFields = __http_parse_query(this->text());
+                    this->posted = __http_parse_query(this->text());
                 } catch (InvalidUtf8Exception e) {
                     // Not text: no fields.
                 }
             } else if (str_starts_with(type, "multipart/form-data")) {
-                __http_parse_multipart(this->bytes, contentType, this->formFields, this->uploads);
+                __http_parse_multipart(this->bytes, contentType, this->posted, this->uploads);
             }
         }
     }

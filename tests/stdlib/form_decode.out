@@ -1,0 +1,36 @@
+{}
+{"source":"web","name":" Ada ","age":36,"score":100,"news":true,"plan":"paid","size":1,"nick":null,"year":null,"maybe":null,"ratio":null,"color":null,"count":3,"on":false} 7
+{}
+{"source":"app","name":"","age":-5,"score":-0.5,"news":false,"plan":"free","size":2,"nick":null,"year":1815,"maybe":false,"ratio":2.5,"color":"Blue","count":9223372036854775807,"on":true} 7
+{}
+{"source":"web","name":"é漢","age":1,"score":1,"news":false,"plan":"free","size":1,"nick":" ","year":null,"maybe":null,"ratio":null,"color":null,"count":3,"on":false} 7
+{"name":"is required","age":"is required","score":"is required","plan":"is required"}
+{"age":"must be a whole number","score":"must be a number","news":"must be true or false","plan":"isn't one of the choices","size":"isn't one of the choices","year":"must be a whole number","maybe":"must be true or false","ratio":"must be a number","color":"isn't one of the choices","count":"is required"}
+'' is required
+'+' must be a whole number
+'-' must be a whole number
+'1 2' must be a whole number
+'0x10' must be a whole number
+'1e3' must be a whole number
+'9223372036854775808' is too large
+'-9223372036854775809' is too small
+'+7' 7
+'007' 7
+'٣' must be a whole number
+'' is required
+'1e999' is too large
+'-1e999' is too small
+'1,5' must be a number
+'1.5.1' must be a number
+'inf' must be a number
+'e' must be a number
+'.' must be a number
+'1.' 1
+4
+true {"kept":"before","page":"must be a whole number"}
+7
+true {"kept":"before","page":"must be a whole number","y":"is required"}
+{"a":"1","b":"two words","c":"é","d":""}
+1 1
+{"t":"hi"}
+{}

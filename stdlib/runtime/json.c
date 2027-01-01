@@ -41,6 +41,7 @@ extern void *const *const qiq_enum_cases[];
 // From map.c and memory.c.
 void *qiq_map_new(uint32_t key_type, int32_t value_references);
 void qiq_map_set(void *map, uint64_t key, uint64_t value);
+bool qiq_map_find(void *map, uint64_t key, uint64_t *value);
 void *qiq_object_new(int64_t field_count, int64_t class_id);
 
 #define QIQ_JSON_MAX_DEPTH 512
@@ -1924,6 +1925,147 @@ QIQ_GUARDED(uint64_t, qiq_json_decode, 0, (const char *text, const char *descrip
     }
     if (!ok) qiq_throw(QIQ_JSON_EXCEPTION, decoder.error);
     return value;
+}
+
+// ---------------------------------------------------------------------------
+// form_decode: an object from a form's text fields, for std/net/http/server.
+
+// Says what's wrong with field `name`, in form_decode's `errors`.
+static void qiq_form_error(void *errors, const QiqJsonField *field, const char *message) {
+    char *name = qiq_string_from(field->name, field->name_length);
+    qiq_map_set(errors, (uint64_t)(uintptr_t)name, (uint64_t)(uintptr_t)qiq_string_from(message, strlen(message)));
+}
+
+static bool qiq_form_is(const char *text, size_t length, const char *word) {
+    return strlen(word) == length && strncasecmp(text, word, length) == 0;
+}
+
+// `text` (a qiq string) as a value of type `kind` (i, d, b, s, or o for an
+// enum), into `out`, owned. Returns what's wrong with it, or NULL. Around
+// all but a string, spaces are ignored.
+static const char *qiq_form_value(const char *kind, const char *text, uint64_t *out) {
+    if (*kind == 's') {
+        qiq_retain((void *)(uintptr_t)text);
+        *out = (uint64_t)(uintptr_t)text;
+        return NULL;
+    }
+    const char *start = text + strspn(text, " \t\r\n");
+    size_t length = strlen(start);
+    while (length > 0 && strchr(" \t\r\n", start[length - 1])) length--;
+    const char *json = *kind == 'o' ? qiq_class_json[strtol(kind + 1, NULL, 10)] : "";
+    bool integer = *kind == 'i' || (json[0] == '!' && json[1] == 'E' && json[2] == 'I');
+    long long number = 0;
+    const char *wrong = NULL;
+    if (integer) {
+        size_t sign = length > 0 && (*start == '-' || *start == '+');
+        errno = 0;
+        number = strtoll(start, NULL, 10);
+        if (length == sign || strspn(start + sign, "0123456789") < length - sign) wrong = "must be a whole number";
+        else if (errno == ERANGE) wrong = number < 0 ? "is too small" : "is too large";
+    }
+    if (*kind == 'i') {
+        *out = (uint64_t)number;
+        return wrong;
+    }
+    if (*kind == 'd') {
+        // strtod alone would take "inf", "nan", and "0x1F".
+        char *end;
+        double value = strtod(start, &end);
+        if (length == 0 || strspn(start, "0123456789+-.eE") < length || end != start + length) return "must be a number";
+        if (!isfinite(value)) return value < 0 ? "is too small" : "is too large";
+        memcpy(out, &value, sizeof *out);
+        return NULL;
+    }
+    if (*kind == 'b') {
+        // "on" is what a checkbox without a value of its own sends.
+        static const char *const yes[] = {"on", "true", "1", "yes"};
+        static const char *const no[] = {"", "off", "false", "0", "no"};
+        for (size_t index = 0; index < 4; index++) {
+            if (qiq_form_is(start, length, yes[index])) return *out = 1, NULL;
+        }
+        for (size_t index = 0; index < 5; index++) {
+            if (qiq_form_is(start, length, no[index])) return *out = 0, NULL;
+        }
+        return "must be true or false";
+    }
+    // An enum: the case with this value, or name if its cases have none.
+    int64_t slot = strtol(json + 3, NULL, 10);
+    for (void *const *cases = qiq_enum_cases[strtol(kind + 1, NULL, 10)]; wrong == NULL && *cases != NULL; cases++) {
+        int64_t own = ((const int64_t *)*cases)[slot];
+        if (integer ? own == number : strcmp((const char *)(uintptr_t)own, text) == 0) {
+            // Cases live as long as the program does.
+            *out = (uint64_t)(uintptr_t)*cases;
+            return NULL;
+        }
+    }
+    return "isn't one of the choices";
+}
+
+// qiq_form_decode(fields, errors, descriptor): an object of the class in
+// `descriptor`, whose public properties (ints, doubles, bools, strings, and
+// enums: see form_class in src/compiler.rs) are set from the map `fields`
+// by name. Or NULL, if any didn't fit, having said why in the map `errors`.
+QIQ_GUARDED(uint64_t, qiq_form_decode, 0, (void *fields, void *errors, const char *descriptor), (fields, errors, descriptor)) {
+    if (fields == NULL || errors == NULL) qiq_throw(QIQ_RUNTIME_EXCEPTION, "form_decode: a map is null");
+    while (*descriptor != '\0' && !(*descriptor >= '0' && *descriptor <= '9')) descriptor++;
+    int64_t class_id = strtol(descriptor, NULL, 10);
+    const QiqJsonClass *class = qiq_json_class(class_id);
+    int64_t *slots = qiq_object_new(class->field_count, class_id);
+    uint8_t *seen = calloc((size_t)class->field_count, 1);
+    if (seen == NULL) qiq_fatal("out of memory");
+    bool ok = true;
+    for (size_t index = 0; index < class->count; index++) {
+        const QiqJsonField *field = &class->fields[index];
+        if (!field->first_of_name) continue;
+        const char *kind = field->descriptor;
+        // Strings and enums are marked when they can't be null, and ints,
+        // doubles, and bools when they can.
+        bool boxed = *kind == 'N';
+        bool nullable = boxed || *kind == 's' || *kind == 'o';
+        if (boxed || *kind == 'V') kind++;
+        char *name = qiq_string_from(field->name, field->name_length);
+        uint64_t found = 0;
+        bool given = qiq_map_find(fields, (uint64_t)(uintptr_t)name, &found);
+        qiq_release(name);
+        if (!given) {
+            // A checkbox that isn't checked isn't sent. Otherwise, it's the
+            // property's default or null (see below).
+            if (*kind == 'b' && !nullable) seen[field->slot] = 1;
+            continue;
+        }
+        const char *text = (const char *)(uintptr_t)found;
+        seen[field->slot] = 1;
+        bool blank = text[strspn(text, " \t\r\n")] == '\0';
+        // A field left empty. One of only spaces is text, for a string.
+        if (nullable && (*kind == 's' ? *text == '\0' : blank)) continue;
+        uint64_t value = 0;
+        const char *wrong = qiq_form_value(kind, text, &value);
+        if (wrong != NULL) {
+            qiq_form_error(errors, field, blank ? "is required" : wrong);
+            ok = false;
+            continue;
+        }
+        if (boxed) {
+            int64_t *box = qiq_object_new(1, qiq_box_classes[strchr("idby", *kind) - "idby"]);
+            box[0] = (int64_t)value;
+            value = (uint64_t)(uintptr_t)box;
+        }
+        slots[field->slot] = (int64_t)value;
+    }
+    // The defaults of the properties that weren't given, which marks them.
+    if (qiq_class_defaults[class_id] != NULL) qiq_class_defaults[class_id](slots, seen);
+    for (size_t index = 0; index < class->count; index++) {
+        const QiqJsonField *field = &class->fields[index];
+        bool nullable = strchr("Nso", *field->descriptor) != NULL;
+        if (field->first_of_name && !seen[field->slot] && !nullable) {
+            qiq_form_error(errors, field, "is required");
+            ok = false;
+        }
+    }
+    free(seen);
+    if (ok) return (uint64_t)(uintptr_t)slots;
+    qiq_release(slots);
+    return 0;
 }
 
 // The value that a worker process sent with qiq_wire_send, once
