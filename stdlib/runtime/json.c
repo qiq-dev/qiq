@@ -2001,11 +2001,34 @@ static const char *qiq_form_value(const char *kind, const char *text, uint64_t *
     return "isn't one of the choices";
 }
 
-// qiq_form_decode(fields, errors, descriptor): an object of the class in
-// `descriptor`, whose public properties (ints, doubles, bools, strings, and
-// enums: see form_class in src/compiler.rs) are set from the map `fields`
-// by name. Or NULL, if any didn't fit, having said why in the map `errors`.
-QIQ_GUARDED(uint64_t, qiq_form_decode, 0, (void *fields, void *errors, const char *descriptor), (fields, errors, descriptor)) {
+// The values of a field, `texts` (an array of qiq strings, or NULL for a
+// field that wasn't sent), as an array of `element`, a descriptor, into
+// `out`. Returns what's wrong with the first that doesn't fit, or NULL.
+static const char *qiq_form_list(const char *element, void *texts, uint64_t *out) {
+    const char *kind = *element == 'V' ? element + 1 : element;
+    int64_t count = texts == NULL ? 0 : QIQ_ARRAY_LENGTH(texts);
+    int64_t size = qiq_element_size(kind);
+    void *array = qiq_array_create(count, size, qiq_element_flags(element));
+    for (int64_t index = 0; index < count; index++) {
+        uint64_t value = 0;
+        const char *wrong = qiq_form_value(kind, ((const char *const *)QIQ_ARRAY_DATA(texts))[index], &value);
+        if (wrong != NULL) {
+            qiq_release(array);
+            return wrong;
+        }
+        if (size == 1) ((uint8_t *)QIQ_ARRAY_DATA(array))[index] = (uint8_t)value;
+        else ((uint64_t *)QIQ_ARRAY_DATA(array))[index] = value;
+    }
+    *out = (uint64_t)(uintptr_t)array;
+    return NULL;
+}
+
+// qiq_form_decode(fields, errors, descriptor, lists): an object of the class
+// in `descriptor`, whose public properties (ints, doubles, bools, strings,
+// enums, and arrays of them: see form_class in src/compiler.rs) are set from
+// the map `fields` by name. Its values are strings, or with `lists`, arrays
+// of them. Or NULL, if any didn't fit, having said why in the map `errors`.
+QIQ_GUARDED(uint64_t, qiq_form_decode, 0, (void *fields, void *errors, const char *descriptor, bool lists), (fields, errors, descriptor, lists)) {
     if (fields == NULL || errors == NULL) qiq_throw(QIQ_RUNTIME_EXCEPTION, "form_decode: a map is null");
     while (*descriptor != '\0' && !(*descriptor >= '0' && *descriptor <= '9')) descriptor++;
     int64_t class_id = strtol(descriptor, NULL, 10);
@@ -2027,6 +2050,25 @@ QIQ_GUARDED(uint64_t, qiq_form_decode, 0, (void *fields, void *errors, const cha
         uint64_t found = 0;
         bool given = qiq_map_find(fields, (uint64_t)(uintptr_t)name, &found);
         qiq_release(name);
+        void *texts = lists && given ? (void *)(uintptr_t)found : NULL;
+        if (*kind == 'a') {
+            // Without any, it's empty even if it has a default: that's what
+            // checkboxes that aren't checked, or a select with nothing
+            // chosen, send.
+            uint64_t list = 0;
+            const char *wrong = qiq_form_list(kind + 1, texts, &list);
+            seen[field->slot] = 1;
+            if (wrong != NULL) {
+                qiq_form_error(errors, field, wrong);
+                ok = false;
+            }
+            slots[field->slot] = (int64_t)list;
+            continue;
+        }
+        if (lists) {
+            given = texts != NULL && QIQ_ARRAY_LENGTH(texts) > 0;
+            if (given) found = ((const uint64_t *)QIQ_ARRAY_DATA(texts))[0];
+        }
         if (!given) {
             // A checkbox that isn't checked isn't sent. Otherwise, it's the
             // property's default or null (see below).

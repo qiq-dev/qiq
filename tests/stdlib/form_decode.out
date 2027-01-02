@@ -30,7 +30,23 @@
 true {"kept":"before","page":"must be a whole number"}
 7
 true {"kept":"before","page":"must be a whole number","y":"is required"}
+{}
+{"tags":["b",""," a ","b"],"sizes":[1,2,-3],"prices":[1.5,2],"flags":[true,false,false],"colors":["Blue","Red","Blue"],"plans":["paid"],"amounts":[2,1],"name":"first","year":1815,"gift":true,"extra":[]} kept
+5 4 true
+["b",""," a ","b"]
+{}
+{"tags":[],"sizes":[],"prices":[],"flags":[],"colors":[],"plans":[],"amounts":[],"name":"none","year":null,"gift":false,"extra":[]} kept
+1 1 true
+{}
+{"tags":[],"sizes":[],"prices":[],"flags":[],"colors":[],"plans":[],"amounts":[],"name":"none","year":null,"gift":false,"extra":[]} kept
+1 1 true
+{"sizes":"must be a whole number","prices":"must be a number","flags":"must be true or false","colors":"isn't one of the choices","plans":"isn't one of the choices","amounts":"isn't one of the choices","year":"must be a whole number"}
+[3,4]
+8
 {"a":"1","b":"two words","c":"é","d":""}
+{"a":["1","2"],"b":["two words"],"c":["é"],"d":[""]} {"q":["1"],"a":["query"]}
+["1","2"] 1 none
+{"t":["hi",""]}
 1 1
 {"t":"hi"}
 {}

@@ -43,6 +43,11 @@ import __socket_write, __socket_write_more, __socket_write_more_bytes, __socket_
 // be ints, doubles, bools, strings, or enums, or their ? forms, which are
 // null for an empty field. One that isn't given is its default, or false for
 // a bool, as an unchecked checkbox is. Other fields are ignored.
+//
+// With request->formValues(), a map[string, string[]], they can be arrays
+// too, such as string[], which get every value of the field: for a group of
+// checkboxes with the same name, or a <select multiple>. None is an empty
+// array.
 // (The compiler handles form_decode, as it does json_decode.)
 extern function form_decode(map[string, string] fields, map[string, string] errors): ?(string[]);
 
@@ -100,8 +105,8 @@ class Request {
     public string remoteAddress;
     // The path's wildcards, set by Router.
     public map[string, string] params;
-    private map[string, string] queryFields;
-    private map[string, string] posted;
+    private map[string, string[]] queryFields;
+    private map[string, string[]] posted;
     private map[string, string] cookieFields;
     private map[string, UploadedFile[]] uploads;
     private bool queryParsed;
@@ -155,11 +160,24 @@ class Request {
 
     // A query string field ("?page=2"), or null.
     function query(string name): ?string {
+        this->parseQuery();
+        string[] values = this->queryFields[name] ?? [];
+        return len(values) > 0 ? values[0] : null;
+    }
+
+    // Every field of the query string, by name, with all its values in the
+    // order sent: "?tag=a&tag=b" gives {"tag" => ["a", "b"]}. Changing the
+    // map doesn't change the request.
+    function queryValues(): map[string, string[]] {
+        this->parseQuery();
+        return __http_copy_values(this->queryFields);
+    }
+
+    private function parseQuery(): void {
         if (!this->queryParsed) {
             this->queryParsed = true;
             this->queryFields = __http_parse_query(this->rawQuery);
         }
-        return this->queryFields[name] ?? null;
     }
 
     // A field of a posted form (application/x-www-form-urlencoded, or
@@ -167,7 +185,8 @@ class Request {
     // string, or null.
     function form(string name): ?string {
         this->parseForm();
-        return this->posted[name] ?? this->query(name);
+        string[] values = this->posted[name] ?? [];
+        return len(values) > 0 ? values[0] : this->query(name);
     }
 
     // Every text field of a posted form, by name: the first of each. Without
@@ -176,10 +195,18 @@ class Request {
     function formFields(): map[string, string] {
         this->parseForm();
         map[string, string] fields = {};
-        foreach (this->posted as name => value) {
-            fields[name] = value;
+        foreach (this->posted as name => values) {
+            fields[name] = values[0];
         }
         return fields;
+    }
+
+    // Every text field of a posted form, by name, with all its values in
+    // the order sent, as a group of checkboxes or a <select multiple> can
+    // have several. Otherwise like formFields.
+    function formValues(): map[string, string[]] {
+        this->parseForm();
+        return __http_copy_values(this->posted);
     }
 
     // The file sent in a form's field, the first if there are several, or
@@ -1715,8 +1742,27 @@ function __server_header_text(string text): string {
     return text;
 }
 
-function __http_parse_query(string query): map[string, string] {
-    map[string, string] fields = {};
+// Adds `value` to those of the field `name`.
+function __http_add_value(map[string, string[]] fields, string name, string value): void {
+    if (map_key_exists(fields, name)) {
+        array_push(fields[name], value);
+    } else {
+        fields[name] = [value];
+    }
+}
+
+// A copy of `fields` and of the arrays in it.
+function __http_copy_values(map[string, string[]] fields): map[string, string[]] {
+    map[string, string[]] copy = {};
+    foreach (fields as name => values) {
+        copy[name] = values[:];
+    }
+    return copy;
+}
+
+// The fields of a query string or form, each with its values.
+function __http_parse_query(string query): map[string, string[]] {
+    map[string, string[]] fields = {};
     if (query == "") {
         return fields;
     }
@@ -1735,9 +1781,7 @@ function __http_parse_query(string query): map[string, string] {
         } catch (InvalidUtf8Exception e) {
             continue;
         }
-        if (!map_key_exists(fields, name)) {
-            fields[name] = value;
-        }
+        __http_add_value(fields, name, value);
     }
     return fields;
 }
@@ -1874,10 +1918,10 @@ function __http_parameter(string header, string wanted): ?string {
     return null;
 }
 
-// Reads a multipart/form-data body (RFC 7578) into `fields`, the first of
-// each name, and `uploads`. A body that isn't well formed gives the parts
+// Reads a multipart/form-data body (RFC 7578) into `fields` and `uploads`.
+// A body that isn't well formed gives the parts
 // before the mistake, and at most 1000 parts are read.
-function __http_parse_multipart(byte[] body, string contentType, map[string, string] fields,
+function __http_parse_multipart(byte[] body, string contentType, map[string, string[]] fields,
     map[string, UploadedFile[]] uploads): void {
     string boundary = __http_parameter(contentType, "boundary") ?? "";
     if (boundary == "" || len(boundary) > 200) {
@@ -1934,9 +1978,7 @@ function __http_parse_multipart(byte[] body, string contentType, map[string, str
             ?string filename = __http_parameter(disposition, "filename");
             byte[] content = end > start ? body[start : end]: [];
             if (name != null && filename == null) {
-                if (!map_key_exists(fields, name)) {
-                    fields[name] = bytes_to_string(content);
-                }
+                __http_add_value(fields, name, bytes_to_string(content));
             } else if (name != null && filename != null && (filename != "" || len(content) > 0)) {
                 // No name and no contents: a file field left empty.
                 UploadedFile file = new UploadedFile(__http_file_name(filename), type, content);

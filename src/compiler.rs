@@ -6733,7 +6733,7 @@ impl Emitter {
             ir.push_str(&self.emit_dispatch_table(*owner, method_name, Some(supplied)));
         }
         ir.push_str(
-            "\ndeclare i32 @printf(ptr, ...)\ndeclare i32 @strcmp(ptr, ptr)\ndeclare ptr @calloc(i64, i64)\ndeclare ptr @qiq_map_new(i32, i32)\ndeclare void @qiq_retain(ptr)\ndeclare void @qiq_release(ptr)\ndeclare ptr @qiq_object_new(i64, i64)\ndeclare void @qiq_map_set(ptr, i64, i64)\ndeclare i64 @qiq_map_get(ptr, i64)\ndeclare ptr @qiq_map_struct_place(ptr, i64)\ndeclare ptr @qiq_struct_box_unshared(ptr)\ndeclare i64 @qiq_map_iteration_end(ptr)\ndeclare i64 @qiq_map_version(ptr)\ndeclare zeroext i1 @qiq_map_entry_live(ptr, i64, i64)\ndeclare zeroext i1 @qiq_map_find(ptr, i64, ptr)\ndeclare zeroext i1 @qiq_map_has(ptr, i64)\ndeclare void @qiq_map_remove(ptr, i64)\ndeclare ptr @qiq_map_keys(ptr, i64, i32)\ndeclare ptr @qiq_map_values(ptr, i64, i32)\ndeclare zeroext i1 @qiq_map_contains_value(ptr, i64, ptr)\ndeclare zeroext i1 @qiq_values_equal(ptr, ptr, ptr)\ndeclare zeroext i1 @qiq_nullable_equals(ptr, ptr, i64)\ndeclare i64 @qiq_map_key_at(ptr, i64)\ndeclare i64 @qiq_map_value_at(ptr, i64)\ndeclare ptr @qiq_map_merge(ptr, ptr)\ndeclare ptr @qiq_array_sort(ptr, i64, i32, i32, i1 zeroext)\ndeclare ptr @qiq_array_usort_inline(ptr, i64, i32, ptr, ptr)\ndeclare i64 @qiq_array_index_of(ptr, i64, ptr, i64)\ndeclare ptr @qiq_array_slice(ptr, i64, i32, i64, i64, i1 zeroext)\ndeclare ptr @qiq_array_reverse(ptr, i64, i32)\ndeclare ptr @qiq_array_unique(ptr, i64, i32, ptr)\ndeclare i32 @qiq_struct_compare(ptr, ptr, ptr)\ndeclare i64 @qiq_array_sum_int(ptr)\ndeclare double @qiq_array_sum_double(ptr)\ndeclare i64 @qiq_array_sum_nullable_int(ptr)\ndeclare double @qiq_array_sum_nullable_double(ptr)\ndeclare ptr @qiq_map_filter_keys(ptr, ptr, i1 zeroext)\ndeclare ptr @qiq_map_filter_entries(ptr, ptr, ptr, i1 zeroext)\ndeclare ptr @qiq_map_flip(ptr, i32, i32)\ndeclare i64 @qiq_string_len(ptr)\ndeclare ptr @qiq_sprintf(ptr, ptr, ptr, i64)\ndeclare void @qiq_bind_values(ptr, ptr, i64)\ndeclare ptr @qiq_json_encode(ptr, i64, i1 zeroext)\ndeclare i64 @qiq_json_decode(ptr, ptr, i1 zeroext)\ndeclare void @qiq_wire_send(ptr, i64)\ndeclare i64 @qiq_wire_receive(i64, ptr)\ndeclare i64 @qiq_csv_decode(ptr, ptr, ptr)\ndeclare i64 @qiq_form_decode(ptr, ptr, ptr)\ndeclare ptr @qiq_csv_encode(ptr, ptr, ptr, ptr)\ndeclare i32 @qiq_string_equality(ptr, ptr)\ndeclare i32 @qiq_string_compare(ptr, ptr)\ndeclare ptr @qiq_string_char_at(ptr, i64)\ndeclare ptr @qiq_string_index(ptr, i64)\ndeclare ptr @qiq_string_index_or_null(ptr, i64)\ndeclare ptr @qiq_string_slice(ptr, i64, i64)\ndeclare ptr @qiq_array_slice_range(ptr, i64, i32, i64, i64)\ndeclare ptr @qiq_string_concat(ptr, ptr)\ndeclare ptr @qiq_string_join_parts(ptr, ptr, i64)\ndeclare i64 @qiq_int_divide(i64, i64)\ndeclare i64 @qiq_int_modulo(i64, i64)\ndeclare i64 @qiq_int_power(i64, i64)\ndeclare i64 @qiq_int_power_unchecked(i64, i64)\ndeclare i64 @qiq_int_shift_left(i64, i64)\ndeclare i64 @qiq_int_shift_right(i64, i64)\ndeclare double @llvm.pow.f64(double, double)\ndeclare double @llvm.fabs.f64(double)\ndeclare void @llvm.assume(i1)\ndeclare i64 @qiq_math_min_int(ptr)\ndeclare i64 @qiq_math_max_int(ptr)\ndeclare double @qiq_math_min_double(ptr)\ndeclare double @qiq_math_max_double(ptr)\ndeclare i64 @qiq_math_clamp_int(i64, i64, i64)\ndeclare double @qiq_math_clamp_double(double, double, double)\ndeclare void @qiq_uncaught(ptr, ptr, ptr, i64, ptr)\ndeclare void @qiq_fibers_finish()\ndeclare zeroext i1 @qiq_memory_debugging()\ndeclare void @qiq_memory_released()\ndeclare ptr @qiq_array_new(i64, i64, i32)\ndeclare void @qiq_set_arguments(i32, ptr)\ndeclare void @qiq_check_callable(ptr)\ndeclare void @qiq_array_push(ptr, i64, i64)\ndeclare ptr @qiq_array_append_slot(ptr, i64)\ndeclare ptr @qiq_array_insert_slot(ptr, i64, i64)\ndeclare void @qiq_array_pop_into(ptr, i64, ptr)\ndeclare void @qiq_array_shift_into(ptr, i64, ptr)\ndeclare i64 @qiq_range_plan(i64, i64, i64, i1 zeroext, ptr)\ndeclare ptr @qiq_range_int(i64, i64, i64, i1 zeroext)\ndeclare ptr @qiq_range_count(i64)\ndeclare ptr @qiq_range_double(double, double, double, i1 zeroext)\ndeclare ptr @qiq_range_char(ptr, ptr, i64, i1 zeroext)\ndeclare i64 @qiq_array_pop(ptr, i64)\ndeclare i64 @qiq_array_shift(ptr, i64)\ndeclare void @qiq_array_insert(ptr, i64, i64, i64)\ndeclare ptr @qiq_array_splice(ptr, i64, i64, i64, i1 zeroext, ptr)\ndeclare ptr @qiq_array_with_tail(i64, ptr, i64, i32)\ndeclare i64 @qiq_array_length(ptr)\ndeclare i64 @qiq_len_string(ptr)\ndeclare i64 @qiq_len_array(ptr)\ndeclare i64 @qiq_len_map(ptr)\ndeclare void @qiq_array_check_index(ptr, i64)\ndeclare void @qiq_print_value(ptr, i64)\ndeclare ptr @qiq_describe_value(ptr, i64)\ndeclare void @qiq_print_space()\ndeclare void @qiq_print_newline()\ndeclare i64 @qiq_double_to_int(double)\ndeclare zeroext i8 @qiq_int_to_byte(i64)\ndeclare i64 @qiq_string_to_int(ptr)\ndeclare double @qiq_string_to_double(ptr)\ndeclare ptr @qiq_int_to_string(i64)\ndeclare ptr @qiq_double_to_string(double)\n",
+            "\ndeclare i32 @printf(ptr, ...)\ndeclare i32 @strcmp(ptr, ptr)\ndeclare ptr @calloc(i64, i64)\ndeclare ptr @qiq_map_new(i32, i32)\ndeclare void @qiq_retain(ptr)\ndeclare void @qiq_release(ptr)\ndeclare ptr @qiq_object_new(i64, i64)\ndeclare void @qiq_map_set(ptr, i64, i64)\ndeclare i64 @qiq_map_get(ptr, i64)\ndeclare ptr @qiq_map_struct_place(ptr, i64)\ndeclare ptr @qiq_struct_box_unshared(ptr)\ndeclare i64 @qiq_map_iteration_end(ptr)\ndeclare i64 @qiq_map_version(ptr)\ndeclare zeroext i1 @qiq_map_entry_live(ptr, i64, i64)\ndeclare zeroext i1 @qiq_map_find(ptr, i64, ptr)\ndeclare zeroext i1 @qiq_map_has(ptr, i64)\ndeclare void @qiq_map_remove(ptr, i64)\ndeclare ptr @qiq_map_keys(ptr, i64, i32)\ndeclare ptr @qiq_map_values(ptr, i64, i32)\ndeclare zeroext i1 @qiq_map_contains_value(ptr, i64, ptr)\ndeclare zeroext i1 @qiq_values_equal(ptr, ptr, ptr)\ndeclare zeroext i1 @qiq_nullable_equals(ptr, ptr, i64)\ndeclare i64 @qiq_map_key_at(ptr, i64)\ndeclare i64 @qiq_map_value_at(ptr, i64)\ndeclare ptr @qiq_map_merge(ptr, ptr)\ndeclare ptr @qiq_array_sort(ptr, i64, i32, i32, i1 zeroext)\ndeclare ptr @qiq_array_usort_inline(ptr, i64, i32, ptr, ptr)\ndeclare i64 @qiq_array_index_of(ptr, i64, ptr, i64)\ndeclare ptr @qiq_array_slice(ptr, i64, i32, i64, i64, i1 zeroext)\ndeclare ptr @qiq_array_reverse(ptr, i64, i32)\ndeclare ptr @qiq_array_unique(ptr, i64, i32, ptr)\ndeclare i32 @qiq_struct_compare(ptr, ptr, ptr)\ndeclare i64 @qiq_array_sum_int(ptr)\ndeclare double @qiq_array_sum_double(ptr)\ndeclare i64 @qiq_array_sum_nullable_int(ptr)\ndeclare double @qiq_array_sum_nullable_double(ptr)\ndeclare ptr @qiq_map_filter_keys(ptr, ptr, i1 zeroext)\ndeclare ptr @qiq_map_filter_entries(ptr, ptr, ptr, i1 zeroext)\ndeclare ptr @qiq_map_flip(ptr, i32, i32)\ndeclare i64 @qiq_string_len(ptr)\ndeclare ptr @qiq_sprintf(ptr, ptr, ptr, i64)\ndeclare void @qiq_bind_values(ptr, ptr, i64)\ndeclare ptr @qiq_json_encode(ptr, i64, i1 zeroext)\ndeclare i64 @qiq_json_decode(ptr, ptr, i1 zeroext)\ndeclare void @qiq_wire_send(ptr, i64)\ndeclare i64 @qiq_wire_receive(i64, ptr)\ndeclare i64 @qiq_csv_decode(ptr, ptr, ptr)\ndeclare i64 @qiq_form_decode(ptr, ptr, ptr, i1 zeroext)\ndeclare ptr @qiq_csv_encode(ptr, ptr, ptr, ptr)\ndeclare i32 @qiq_string_equality(ptr, ptr)\ndeclare i32 @qiq_string_compare(ptr, ptr)\ndeclare ptr @qiq_string_char_at(ptr, i64)\ndeclare ptr @qiq_string_index(ptr, i64)\ndeclare ptr @qiq_string_index_or_null(ptr, i64)\ndeclare ptr @qiq_string_slice(ptr, i64, i64)\ndeclare ptr @qiq_array_slice_range(ptr, i64, i32, i64, i64)\ndeclare ptr @qiq_string_concat(ptr, ptr)\ndeclare ptr @qiq_string_join_parts(ptr, ptr, i64)\ndeclare i64 @qiq_int_divide(i64, i64)\ndeclare i64 @qiq_int_modulo(i64, i64)\ndeclare i64 @qiq_int_power(i64, i64)\ndeclare i64 @qiq_int_power_unchecked(i64, i64)\ndeclare i64 @qiq_int_shift_left(i64, i64)\ndeclare i64 @qiq_int_shift_right(i64, i64)\ndeclare double @llvm.pow.f64(double, double)\ndeclare double @llvm.fabs.f64(double)\ndeclare void @llvm.assume(i1)\ndeclare i64 @qiq_math_min_int(ptr)\ndeclare i64 @qiq_math_max_int(ptr)\ndeclare double @qiq_math_min_double(ptr)\ndeclare double @qiq_math_max_double(ptr)\ndeclare i64 @qiq_math_clamp_int(i64, i64, i64)\ndeclare double @qiq_math_clamp_double(double, double, double)\ndeclare void @qiq_uncaught(ptr, ptr, ptr, i64, ptr)\ndeclare void @qiq_fibers_finish()\ndeclare zeroext i1 @qiq_memory_debugging()\ndeclare void @qiq_memory_released()\ndeclare ptr @qiq_array_new(i64, i64, i32)\ndeclare void @qiq_set_arguments(i32, ptr)\ndeclare void @qiq_check_callable(ptr)\ndeclare void @qiq_array_push(ptr, i64, i64)\ndeclare ptr @qiq_array_append_slot(ptr, i64)\ndeclare ptr @qiq_array_insert_slot(ptr, i64, i64)\ndeclare void @qiq_array_pop_into(ptr, i64, ptr)\ndeclare void @qiq_array_shift_into(ptr, i64, ptr)\ndeclare i64 @qiq_range_plan(i64, i64, i64, i1 zeroext, ptr)\ndeclare ptr @qiq_range_int(i64, i64, i64, i1 zeroext)\ndeclare ptr @qiq_range_count(i64)\ndeclare ptr @qiq_range_double(double, double, double, i1 zeroext)\ndeclare ptr @qiq_range_char(ptr, ptr, i64, i1 zeroext)\ndeclare i64 @qiq_array_pop(ptr, i64)\ndeclare i64 @qiq_array_shift(ptr, i64)\ndeclare void @qiq_array_insert(ptr, i64, i64, i64)\ndeclare ptr @qiq_array_splice(ptr, i64, i64, i64, i1 zeroext, ptr)\ndeclare ptr @qiq_array_with_tail(i64, ptr, i64, i32)\ndeclare i64 @qiq_array_length(ptr)\ndeclare i64 @qiq_len_string(ptr)\ndeclare i64 @qiq_len_array(ptr)\ndeclare i64 @qiq_len_map(ptr)\ndeclare void @qiq_array_check_index(ptr, i64)\ndeclare void @qiq_print_value(ptr, i64)\ndeclare ptr @qiq_describe_value(ptr, i64)\ndeclare void @qiq_print_space()\ndeclare void @qiq_print_newline()\ndeclare i64 @qiq_double_to_int(double)\ndeclare zeroext i8 @qiq_int_to_byte(i64)\ndeclare i64 @qiq_string_to_int(ptr)\ndeclare double @qiq_string_to_double(ptr)\ndeclare ptr @qiq_int_to_string(i64)\ndeclare ptr @qiq_double_to_string(double)\n",
         );
         ir.push_str(&extern_declarations);
         ir.push('\n');
@@ -16912,8 +16912,9 @@ impl Emitter {
 
     /// The class of the object form_decode makes, from `target`, which must
     /// be a `?` type (null is for a form with something wrong), of a class
-    /// whose public properties a form's text can fill.
-    fn form_class(&self, target: ValueType) -> Result<u32, String> {
+    /// whose public properties a form's text can fill: arrays too if `lists`,
+    /// when every value of each field is known rather than the first.
+    fn form_class(&self, target: ValueType, lists: bool) -> Result<u32, String> {
         let (ValueType::Class(class_id) | ValueType::Struct(class_id)) = self.without_null(target) else {
             return Err(format!("form_decode makes an object, such as a ?SignUp, found {}", self.type_name(target)));
         };
@@ -16940,18 +16941,29 @@ impl Emitter {
             ));
         }
         for (property, _) in self.class_fields(class_id) {
-            let fits = match self.without_null(property.value_type) {
+            if property.visibility != Visibility::Public {
+                continue;
+            }
+            let single = |value_type: ValueType| match value_type {
                 ValueType::Int | ValueType::Double | ValueType::Bool | ValueType::String => true,
-                ValueType::Nullable(scalar) => matches!(scalar, Scalar::Int | Scalar::Double | Scalar::Bool),
                 ValueType::Class(id) => self.classes[id as usize].enumeration.is_some(),
                 _ => false,
             };
-            if property.visibility == Visibility::Public && !fits {
+            let fits = match self.without_null(property.value_type) {
+                ValueType::Nullable(scalar) => matches!(scalar, Scalar::Int | Scalar::Double | Scalar::Bool),
+                other => single(other),
+            };
+            // (A list that could be null, or hold nulls, isn't one.)
+            let list = self.element_of(property.value_type).is_some_and(single);
+            let what = format!("{}'s property '{}', a {}", class.name, property.name, self.type_name(property.value_type));
+            if list && !lists {
                 return Err(format!(
-                    "form_decode can't read {}'s property '{}', a {}: a form's fields fill ints, doubles, bools, strings, and enums, or their ? forms",
-                    class.name,
-                    property.name,
-                    self.type_name(property.value_type)
+                    "form_decode can't fill {what}, from a map[string, string], which has one value for each field: pass it a map[string, string[]], such as request->formValues()"
+                ));
+            }
+            if !fits && !list {
+                return Err(format!(
+                    "form_decode can't read {what}: a form's fields fill ints, doubles, bools, strings, and enums, their ? forms, and arrays of them such as string[]"
                 ));
             }
         }
@@ -16959,25 +16971,47 @@ impl Emitter {
     }
 
     /// `form_decode(fields, errors)` into `target`, a class or null: the
-    /// runtime (json.c) converts the fields and makes the object.
+    /// runtime (json.c) converts the fields and makes the object. `fields`
+    /// has one value for each (a map[string, string], as declared), or all
+    /// of them (a map[string, string[]]), so it's evaluated first, to learn
+    /// its type.
     fn emit_form_decode(&mut self, called: &str, arguments: &[Expr], target: ValueType, variables: &HashMap<String, Value>, body: &mut String) -> Result<Value, String> {
-        let parameters = self.signatures.get("qiq_stdlib_form_decode").ok_or("std/net/http/server isn't loaded")?.parameters.clone();
+        let mut parameters = self.signatures.get("qiq_stdlib_form_decode").ok_or("std/net/http/server isn't loaded")?.parameters.clone();
         let callee = format!("function '{called}'");
-        let resolved = Self::resolve_arguments(&parameters, arguments, &callee)?;
+        let mut resolved = Self::resolve_arguments(&parameters, arguments, &callee)?;
+        let strings = self.array_of(ValueType::String);
+        let all_values = ValueType::Map(self.map_type_id(MapType { key_type: ValueType::String, value_type: strings }));
+        let mut scope = variables.clone();
+        let mut lists = false;
+        let evaluated = Expr::Variable("#form.fields".to_string());
+        if let Some(position) = resolved.iter().position(|(index, _)| *index == 0) {
+            // A literal needs a type to be given: the one its values have.
+            let expected = match resolved[position].1 {
+                Expr::MapLiteral(entries) if entries.iter().any(|(_, value)| matches!(value, Expr::ArrayLiteral(_))) => all_values,
+                _ => parameters[0].value_type,
+            };
+            let fields = self.emit_expecting(resolved[position].1, Some(expected), variables, body)?;
+            lists = fields.value_type == all_values;
+            if lists {
+                parameters[0].value_type = all_values;
+            }
+            scope.insert("#form.fields".to_string(), Value { slot: None, ..fields });
+            resolved[position].1 = &evaluated;
+        }
         let stand_in = self.mentions_stand_in(target);
         if !stand_in {
             // (Generic code: the class is checked in each copy made for real types.)
-            let class_id = self.form_class(target)?;
+            let class_id = self.form_class(target, lists)?;
             self.use_class(class_id);
         }
-        let operands = self.emit_arguments(&parameters, &resolved, true, &callee, &format!("argument type mismatch calling '{called}'"), variables, body)?;
+        let operands = self.emit_arguments(&parameters, &resolved, true, &callee, &format!("argument type mismatch calling '{called}'"), &scope, body)?;
         if stand_in {
             return Ok(Self::stand_in_value(target));
         }
         let descriptor = self.json_descriptor(target, true);
         let descriptor = self.string_literal(descriptor.as_bytes());
         let payload = self.new_register();
-        body.push_str(&format!("  {payload} = call i64 @qiq_form_decode({}, ptr {descriptor})\n", operands.join(", ")));
+        body.push_str(&format!("  {payload} = call i64 @qiq_form_decode({}, ptr {descriptor}, i1 zeroext {lists})\n", operands.join(", ")));
         self.emit_exception_check(body);
         let value = self.decode_payload(target, &payload, body)?;
         Ok(self.own(value))
@@ -24346,14 +24380,22 @@ mod tests {
         assert!(error("print(form_decode(f, f));").contains("form_decode needs to know the class to make"));
         assert!(error("class P { public int n; } P p = form_decode(f, f);").contains("use ?P, not P"));
         assert!(error("?string s = form_decode(f, f);").contains("form_decode makes an object, such as a ?SignUp, found ?string"));
-        assert!(error("class P { public string[] tags; } ?P p = form_decode(f, f);").contains("form_decode can't read P's property 'tags', a string[]"));
+        let one = "form_decode can't fill P's property 'tags', a string[], from a map[string, string], which has one value for each field";
+        assert!(error("class P { public string[] tags; } ?P p = form_decode(f, f);").contains(one));
+        let all = |property: &str| compile(&format!("class P {{ public {property}; }} map[string, string[]] all = {{}}; ?P p = form_decode(all, f);"));
+        assert!(all("string[] tags").is_ok());
+        for property in ["?string[] tags", "(?string)[] tags", "string[][] tags", "byte[] tags", "map[string, string] tags"] {
+            let message = all(property).unwrap_err();
+            assert!(message.contains("form_decode can't read P's property 'tags'"), "{property}: {message}");
+        }
+        assert!(error("class P { public int n; } ?P p = form_decode([1], f);").contains("argument type mismatch calling 'form_decode'"));
         assert!(error("class B { public map[string, int] m; } class P extends B {} ?P p = form_decode(f, f);").contains("form_decode can't read P's property 'm'"));
         assert!(error("abstract class P { public int n; } ?P p = form_decode(f, f);").contains("form_decode can't create P, which is abstract"));
         assert!(error("enum E { case A; } ?E e = form_decode(f, f);").contains("form_decode can't create E"));
         assert!(error("class P { public int n; } ?P p = form_decode(f);").contains("form_decode"));
         let generic = "function read<T: object>(map[string, string] f): ?T { return form_decode(f, f); }\n";
         assert!(compile(&format!("{generic}class P {{ public int n; }} ?P p = read(f);")).unwrap().contains("@qiq_form_decode("));
-        assert!(error(&format!("{generic}class P {{ public int[] n; }} ?P p = read(f);")).contains("form_decode can't read P's property 'n'"));
+        assert!(error(&format!("{generic}class P {{ public int[] n; }} ?P p = read(f);")).contains("form_decode can't fill P's property 'n'"));
     }
 
     #[test]

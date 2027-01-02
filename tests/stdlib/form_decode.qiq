@@ -78,6 +78,53 @@ println((point?->x ?? 0) + (point?->y ?? 0));
 ?Point none = form_decode({"x" => "3"}, wrong);
 println(none == null, json_encode(wrong));
 
+// Every value of a field, for arrays.
+class Order {
+    private string[] own = ["kept"];
+
+    function __construct(public string[] tags, public int[] sizes, public double[] prices, public bool[] flags,
+        public Color[] colors, public Plan[] plans, public Size[] amounts, public string name = "none",
+        public ?int year = null, public bool gift = true, public string[] extra = []) {}
+
+    function own(): string {
+        return this->own[0];
+    }
+}
+function order(map[string, string[]] fields): void {
+    map[string, string] errors = {};
+    ?Order order = form_decode(fields, errors);
+    println(json_encode(errors));
+    if (order != null) {
+        println(json_encode(order), order->own());
+        // Arrays like any other.
+        array_push(order->tags, "more");
+        array_push(order->flags, true);
+        array_push(order->colors, Color::Blue);
+        println(len(order->tags), len(order->flags), order->colors[len(order->colors) - 1] == Color::Blue);
+    }
+}
+map[string, string[]] sent = {"tags" => ["b", "", " a ", "b"], "sizes" => ["1", " 2 ", "-3"], "prices" => ["1.5", "2"],
+    "flags" => ["on", "no", ""], "colors" => ["Blue", "Red", "Blue"], "plans" => ["paid"], "amounts" => ["2", "1"],
+    "name" => ["first", "second"], "year" => ["1815", "x"], "gift" => ["on"], "extra" => []};
+order(sent);
+println(json_encode(sent["tags"]));
+order({});
+order({"name" => []});
+order({"tags" => ["ok"], "sizes" => ["1", "x", ""], "prices" => [""], "flags" => ["on", "maybe"],
+    "colors" => ["Red", "Green"], "plans" => ["Paid"], "amounts" => ["1", "9223372036854775808"],
+    "year" => ["x", "1"]});
+// Named, and through generic code.
+function read_all<T: object>(map[string, string[]] fields, map[string, string] errors): ?T {
+    return form_decode(errors: errors, fields: fields);
+}
+struct Choice {
+    public int[] ids;
+}
+?Choice choice = form_decode({"ids" => ["3", "4"]}, wrong);
+println(json_encode(choice?->ids ?? [0]));
+?Page paged = read_all({"page" => ["8", "9"]}, wrong);
+println(paged?->page ?? 0);
+
 // formFields: the body's fields only, in a map of its own.
 function post(string type, string body): Request {
     return new Request("POST", "/", "q=1&a=query", "HTTP/1.1", {"content-type" => type}, string_to_bytes(body), "");
@@ -85,6 +132,13 @@ function post(string type, string body): Request {
 Request form = post("application/x-www-form-urlencoded", "a=1&b=two+words&a=2&c=%C3%A9&d=");
 println(json_encode(form->formFields()));
 form->formFields()["a"] = "changed";
+println(json_encode(form->formValues()), json_encode(form->queryValues()));
+form->formValues()["a"][0] = "changed";
+array_push(form->formValues()["a"], "changed");
+form->queryValues()["q"][0] = "changed";
+println(json_encode(form->formValues()["a"]), form->query("q"), form->query("none") ?? "none");
+println(json_encode(post("multipart/form-data; boundary=x",
+    "--x\r\nContent-Disposition: form-data; name=\"t\"\r\n\r\nhi\r\n--x\r\nContent-Disposition: form-data; name=\"t\"\r\n\r\n\r\n--x--\r\n")->formValues()));
 println(form->form("a"), form->form("q"));
 println(json_encode(post("multipart/form-data; boundary=x",
     "--x\r\nContent-Disposition: form-data; name=\"t\"\r\n\r\nhi\r\n--x\r\nContent-Disposition: form-data; name=\"f\"; filename=\"a\"\r\n\r\nfile\r\n--x--\r\n")->formFields()));
