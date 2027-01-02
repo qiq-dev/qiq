@@ -131,7 +131,9 @@ directory that has one. A file's own top-level code doesn't run. -run runs only
 the tests whose names contain <text>; -v lists every test, not just failures.
 
 `qiq run` and `qiq build` also take a program by its import path in a
-required module, such as github.com/qiq-dev/wisp/cmd/wisp.
+required module, such as github.com/qiq-dev/wisp/cmd/wisp. With a version,
+it's downloaded and needs no qiq.mod: github.com/qiq-dev/wisp/cmd/wisp@latest,
+or @v1.0.0.
 
 `qiq serve` serves the current directory (or the one given) at
 http://127.0.0.1:8000/, logging each request. --host 0.0.0.0 makes it
@@ -289,6 +291,53 @@ fn build_ir(ir: &str, output: &Path, emit_llvm: Option<&Path>, cpu: &Cpu) -> Res
     let object = work.0.join("program.o");
     emit_object(ir, &object, cpu)?;
     link(&work.0, &object, output, cpu.arch)
+}
+
+/// How long a program that `qiq run path@version` built is kept without
+/// being run.
+const KEEP_PROGRAMS: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 60 * 60);
+
+/// Builds `input`, a program at a version (`name`, for `qiq run name`), or finds
+/// the executable from the last time, since optimizing a large one takes a
+/// while. They're kept in the module cache, each named by a hash of all it's
+/// made from: the program's IR, the options, and this qiq. So one is only
+/// used again if building would make the same. None if it can't be kept
+/// there, such as on a read-only disk.
+fn build_kept(input: &str, name: &str, cpu: &Cpu) -> Result<Option<PathBuf>, String> {
+    let ir = compiler::compile_file(input)?;
+    let Some(qiq) = env::current_exe().and_then(std::fs::metadata).ok() else { return Ok(None) };
+    let changed = qiq.modified().ok().and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok()).unwrap_or_default();
+    let options = format!("{} {} {:?} {} {} {}", env!("CARGO_PKG_VERSION"), qiq.len(), changed, cpu.arch.triple(), cpu.name, cpu.features);
+    let passes = optimization_passes().unwrap_or_default();
+    let directory = modfile::cache_directory().join("programs");
+    let program = directory.join(fetch::digest(&[ir.as_bytes(), options.as_bytes(), passes.as_bytes()]));
+    let now = std::time::SystemTime::now();
+    if let Ok(file) = std::fs::File::open(&program) {
+        // When it was last used.
+        let _ = file.set_modified(now);
+        return Ok(Some(program));
+    }
+    if std::fs::create_dir_all(&directory).is_err() {
+        return Ok(None);
+    }
+    for entry in std::fs::read_dir(&directory).into_iter().flatten().flatten() {
+        let used = entry.metadata().and_then(|metadata| metadata.modified());
+        if used.is_ok_and(|used| now.duration_since(used).is_ok_and(|unused| unused > KEEP_PROGRAMS)) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+    // Moved into place once it's whole, as another qiq may look for it.
+    let temporary = directory.join(format!("building-{}", process::id()));
+    if std::fs::write(&temporary, b"").is_err() {
+        return Ok(None);
+    }
+    eprintln!("qiq: building {name}");
+    let built = build_ir(&ir, &temporary, None, cpu);
+    if built.is_err() || std::fs::rename(&temporary, &program).is_err() {
+        let _ = std::fs::remove_file(&temporary);
+        return built.map(|()| None);
+    }
+    Ok(Some(program))
 }
 
 /// How much code LLVM inlines: less than -O2's 225. Hot/cold splitting
@@ -453,6 +502,14 @@ fn link(work: &Path, object: &Path, output: &Path, arch: Arch) -> Result<(), Str
     libwild::run(args).map_err(|error| failed(error.to_string()))
 }
 
+/// What to call the executable of a program named by its import path: its
+/// last element, without a version or a major version suffix: `web` for
+/// github.com/ada/web/v2@latest.
+fn program_name(import: &str) -> &str {
+    let path = import.split('@').next().unwrap_or(import);
+    modfile::split_major(path).0.rsplit('/').next().unwrap_or(path)
+}
+
 /// `qiq build <file> [-o <output>] [--emit-llvm] [--target <os/arch>] [--cpu <level>]`
 fn command_build(mut args: impl Iterator<Item = String>) -> Result<(), String> {
     let mut input = None;
@@ -478,6 +535,7 @@ fn command_build(mut args: impl Iterator<Item = String>) -> Result<(), String> {
     // Like `go build main.go`: ./main by default.
     let output = match output {
         Some(output) => PathBuf::from(output),
+        None if compiler::is_module_program(&input) => PathBuf::from(program_name(&input)),
         None => PathBuf::from(
             Path::new(&input)
                 .file_stem()
@@ -615,8 +673,16 @@ fn command_run(mut args: impl Iterator<Item = String>) -> Result<i32, String> {
     let work = TempDir::new("run")?;
     let executable = work.0.join("program");
     // A module's program by its import path, as Go's `go run` takes one.
-    let source = if compiler::is_module_program(&input) { compiler::module_program(&input)?.display().to_string() } else { input.clone() };
-    build(&source, &executable, None, &cpu)?;
+    let from_module = compiler::is_module_program(&input);
+    let source = if from_module { compiler::module_program(&input)?.display().to_string() } else { input.clone() };
+    let kept = if from_module && input.contains('@') { build_kept(&source, &input, &cpu)? } else { None };
+    let executable = match kept {
+        Some(kept) => kept,
+        None => {
+            build(&source, &executable, None, &cpu)?;
+            executable
+        }
+    };
     // The program sees the source file as its name (argv()[0]), not the
     // temporary executable.
     if !can_run(&executable, cpu.arch) {

@@ -255,6 +255,16 @@ fn remove_tree(path: &Path) -> Result<(), String> {
     std::fs::remove_dir_all(path).map_err(|error| format!("could not remove {}: {error}", path.display()))
 }
 
+/// The SHA-256 of `parts`, each told from the next, as text.
+pub fn digest(parts: &[&[u8]]) -> String {
+    let mut hash = Sha256::new();
+    for part in parts {
+        hash.update((part.len() as u64).to_le_bytes());
+        hash.update(part);
+    }
+    hex(&hash.finalize())
+}
+
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
@@ -328,6 +338,115 @@ fn main_module() -> Result<(PathBuf, ModFile, Sums), String> {
             ));
         }
     }
+}
+
+/// Hosts whose repositories are always two elements below them, so a
+/// module's path is known from a longer one without asking.
+const HOSTS: &[&str] = &["github.com", "bitbucket.org", "codeberg.org"];
+
+/// The modules that the program `path` could be in, the likeliest first:
+/// github.com/ada/web for github.com/ada/web/cmd/tool, with a major version
+/// suffix if that comes next.
+fn program_modules(path: &str) -> Vec<String> {
+    let elements: Vec<&str> = path.split('/').collect();
+    let lengths: Vec<usize> = if HOSTS.contains(&elements[0]) { vec![3] } else { [3, 2].into_iter().chain(4..=elements.len()).collect() };
+    lengths
+        .into_iter()
+        .filter(|length| *length <= elements.len())
+        .map(|length| {
+            let suffixed = elements.get(length).is_some_and(|next| modfile::major_suffix(next).is_some());
+            elements[..length + usize::from(suffixed)].join("/")
+        })
+        .collect()
+}
+
+/// The file of the program that `qiq run path@version` names, for a path
+/// such as github.com/ada/web/cmd/tool, in a module that needn't be required
+/// by any qiq.mod: it's downloaded if it isn't in the cache yet. Its own
+/// qiq.mod and qiq.sum say which versions of other modules it uses. The
+/// module's path alone names its main.qiq.
+pub fn program(path: &str, version: &str) -> Result<PathBuf, String> {
+    if let Some(problem) = modfile::bad_major_suffix(path) {
+        return Err(problem);
+    }
+    let modules = program_modules(path);
+    if !modfile::valid_module_path(path, true) || modules.is_empty() {
+        return Err(format!("invalid program '{path}@{version}': expected a path such as github.com/ada/web/cmd/tool, then @ and a version, or @latest"));
+    }
+    let mut failure = None;
+    let mut found = None;
+    for module in modules {
+        // An exact version that's here already needs no network.
+        let cached = Version::parse(version).filter(|exact| modfile::has_major(&module, exact.major()) && cache_path(&module, exact).is_dir());
+        let chosen = match cached {
+            Some(exact) => Ok(exact),
+            None => chosen_version(&module, Some(version)),
+        };
+        match chosen {
+            Ok(chosen) => {
+                found = Some((module, chosen));
+                break;
+            }
+            Err(error) => failure = failure.or(Some(error)),
+        }
+    }
+    let Some((module, version)) = found else {
+        return Err(failure.expect("there's at least one module to try"));
+    };
+    let (directory, _) = download(&module, &version, None)?;
+    if let Ok(text) = std::fs::read_to_string(directory.join(MOD_FILE)) {
+        let parsed = modfile::parse(&text, &format!("{module}@{version}/{MOD_FILE}"))?;
+        if parsed.module != module {
+            return Err(format!("{module} {version}'s {MOD_FILE} says it's module {}{}", parsed.module, modfile::major_suffix_hint(&module, &parsed.module)));
+        }
+        // Directories next to its author's copy, which aren't here.
+        if let Some((replaced, target)) = parsed.replaces.first() {
+            return Err(format!("{module} {version} can't be run this way, because its {MOD_FILE} replaces {replaced} with the directory {target}"));
+        }
+    }
+    let rest = path[module.len()..].trim_start_matches('/');
+    let file = if rest.is_empty() { module_main(&module, &directory) } else { with_extension(directory.join(rest)) };
+    if !file.is_file() {
+        let programs = programs_of(&module, &directory);
+        let hint = if programs.is_empty() { String::new() } else { format!("; its programs are {}", programs.join(", ")) };
+        return Err(format!("{module} {version} has no {}{hint}", file.strip_prefix(&directory).unwrap_or(&file).display()));
+    }
+    Ok(file)
+}
+
+fn with_extension(mut file: PathBuf) -> PathBuf {
+    if file.extension().is_none() {
+        file.set_extension("qiq");
+    }
+    file
+}
+
+/// The program that a module's path alone names: main.qiq, or if it has
+/// none, the file that importing the path gives: web.qiq for
+/// github.com/ada/web.
+pub fn module_main(module: &str, directory: &Path) -> PathBuf {
+    let main = directory.join("main.qiq");
+    if main.is_file() {
+        return main;
+    }
+    directory.join(format!("{}.qiq", modfile::split_major(module).0.rsplit('/').next().unwrap_or("")))
+}
+
+/// The paths of a module's programs, as far as their places show it: the
+/// files in cmd, and main.qiq.
+fn programs_of(module: &str, directory: &Path) -> Vec<String> {
+    let mut programs = Vec::new();
+    if directory.join("main.qiq").is_file() {
+        programs.push(module.to_string());
+    }
+    for entry in std::fs::read_dir(directory.join("cmd")).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if let Some(name) = name.strip_suffix(".qiq").filter(|name| !name.ends_with("_test")) {
+            programs.push(format!("{module}/cmd/{name}"));
+        }
+    }
+    programs.sort();
+    programs
 }
 
 /// The modules a build uses, by minimal version selection: starting from
@@ -714,6 +833,17 @@ mod tests {
         // Imports inside a block comment don't count.
         let source = "/*\nimport A from \"github.com/old/a\";\n*/ import B from \"github.com/new/b\";\n/* x */ import C from \"std/json\"; /* y";
         assert_eq!(imports_of(source), vec!["github.com/new/b", "std/json"]);
+    }
+
+    #[test]
+    fn programs_are_in_the_module_their_path_starts_with() {
+        let modules = program_modules;
+        assert_eq!(modules("github.com/ada/web/cmd/tool"), ["github.com/ada/web"]);
+        assert_eq!(modules("github.com/ada/web"), ["github.com/ada/web"]);
+        assert_eq!(modules("github.com/ada/web/v2/cmd/tool"), ["github.com/ada/web/v2"]);
+        assert!(modules("github.com/ada").is_empty());
+        assert_eq!(modules("git.example.com/a/b/c"), ["git.example.com/a/b", "git.example.com/a", "git.example.com/a/b/c"]);
+        assert_eq!(modules("example.com/tool/v3"), ["example.com/tool/v3", "example.com/tool/v3"]);
     }
 
     #[test]

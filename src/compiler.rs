@@ -23975,10 +23975,15 @@ pub fn is_module_program(path: &str) -> bool {
 }
 
 /// The file of a program named by its import path, for `qiq run` and
-/// qiq.mod's commands: in the main module (found from the current
+/// qiq.mod's commands. With a version (`github.com/you/tool@latest`), it's
+/// in that version of its module, whatever the current directory is
+/// (see fetch::program). Without one, it's in the main module (found from the current
 /// directory) or a module it requires, which is downloaded first if it
 /// isn't yet, and checked against qiq.sum, as an import would be.
 pub fn module_program(import: &str) -> Result<PathBuf, String> {
+    if let Some((path, version)) = import.split_once('@') {
+        return fetch::program(path, version);
+    }
     let read = |path: &Path| std::fs::read_to_string(path).map_err(|error| format!("could not read {}: {error}", path.display()));
     let mut loader = Loader::new(&read);
     let directory = std::env::current_dir().map_err(|error| format!("could not find the current directory: {error}"))?;
@@ -23986,7 +23991,16 @@ pub fn module_program(import: &str) -> Result<PathBuf, String> {
     // found from there, as for a program in it.
     let here = directory.join(MOD_FILE);
     loader.find_main_module(&here, directory.components().count())?;
-    let (file, _) = loader.resolve(&here, 0, import)?;
+    let (file, package) = loader.resolve(&here, 0, import).map_err(|error| {
+        // No module that the project requires has it, if there's a project.
+        if loader.required.keys().any(|module| import == module || import.starts_with(&format!("{module}/"))) {
+            error
+        } else {
+            format!("{import} isn't in this project or a module it requires; to run it without that, add a version: {import}@latest")
+        }
+    })?;
+    let package = &loader.packages[package as usize];
+    let file = if package.path == import { fetch::module_main(import, &package.root) } else { file };
     if !file.is_file() {
         return Err(format!("there's no program {import}: {} doesn't exist", file.display()));
     }
