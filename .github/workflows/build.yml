@@ -1,7 +1,7 @@
 # Builds and tests qiq natively on x86-64 and arm64 Linux, on every push to
 # main and every pull request (or by hand, from the Actions tab). For a
 # version tag (v0.9.0), it also makes a draft GitHub release with both
-# binaries attached, qiq-1.5.0-x86_64-linux and qiq-1.5.0-aarch64-linux, to
+# binaries attached, qiq-1.6.0-x86_64-linux and qiq-1.6.0-aarch64-linux, to
 # write the release notes for and publish.
 name: build
 
